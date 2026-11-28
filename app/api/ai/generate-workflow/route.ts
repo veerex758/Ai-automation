@@ -10,6 +10,7 @@ import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { aiGateway } from "@/lib/ai/gateway";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
+import type { AIProviderAttempt } from "@/lib/ai/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,10 +34,7 @@ export async function POST(request: NextRequest) {
   let latestSuccessfulModel = "";
   let latestAttemptProvider = "gemini";
   let latestAttemptModel = "";
-  let providerAttemptObserver: ((attempt: {
-    provider?: string; model?: string; attempt?: number; status?: number; retryAfterMs?: number; errorCode?: string;
-    providerReason?: string; providerType?: string; providerRequestId?: string; fallbackUsed?: boolean;
-  }) => void) | undefined;
+  let providerAttemptObserver: ((attempt: AIProviderAttempt) => void) | undefined;
   const aiAttemptBudget = {
     remainingProviderAttempts: 8,
     totalProviderAttempts: 0,
@@ -216,12 +214,7 @@ export async function POST(request: NextRequest) {
       return releaseResult;
     };
 
-    const onProviderAttempt = (attempt: {
-      provider?: "gemini" | "groq" | "cloudflare"; model?: string; attempt?: number; status?: number; retryAfterMs?: number; errorCode?: string;
-      providerReason?: string; providerType?: string; providerRequestId?: string;
-      inputTokens?: number; outputTokens?: number; totalTokens?: number; providerCostUsd?: number;
-      fallbackUsed?: boolean;
-    }) => {
+    const onProviderAttempt = (attempt: AIProviderAttempt) => {
       const provider = attempt.provider || "gemini";
       latestAttemptProvider = provider;
       latestAttemptModel = typeof attempt.model === "string" ? attempt.model : latestAttemptModel;
