@@ -87,7 +87,7 @@ select throws_ok(
   )$query$,
   '42501',
   'AI operation belongs to another user',
-  'another workspace member cannot take over another user's active operation ID'
+  'another workspace member cannot take over an operation ID created by another member'
 );
 select throws_ok(
   $query$select public.release_ai_generation_usage(
