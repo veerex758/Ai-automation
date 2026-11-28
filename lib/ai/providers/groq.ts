@@ -87,7 +87,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           providerModel: model,
         });
         reportAttempt(context, {
-          provider: "groq", model, attempt, status: response.status, retryAfterMs: error.retryAfterMs,
+          provider: "groq", model, attempt, status: response.status, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
           errorCode: error.code, providerReason: error.providerReason,
           providerType: error.providerType, providerRequestId: error.providerRequestId,
           fallbackUsed,
@@ -118,6 +118,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
         reportAttempt(context, {
           provider: "groq", model, attempt,
           status: error.providerStatus ?? error.status ?? (error.code === "AI_TIMEOUT" ? 504 : 502),
+          durationMs: Math.max(0, Date.now() - startedAt),
           errorCode: error.code, retryAfterMs: error.retryAfterMs,
           providerRequestId: error.providerRequestId, fallbackUsed,
         });
@@ -178,11 +179,11 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     return { text, finishReason, toolCalls };
   }
 
-  function reportOutput(context: AIRequestContext, result: { model: string; requestId?: string; status: number; usage: AIUsage }, error?: unknown): void {
+  function reportOutput(context: AIRequestContext, result: { model: string; requestId?: string; status: number; durationMs: number; usage: AIUsage }, error?: unknown): void {
     const code = error instanceof AIProviderError ? error.code : undefined;
     reportAttempt(context, {
       provider: "groq", model: result.model, attempt: context.providerAttempt ?? 1,
-      status: result.status, providerRequestId: result.requestId,
+      status: result.status, durationMs: result.durationMs, providerRequestId: result.requestId,
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
       totalTokens: result.usage.totalTokens,

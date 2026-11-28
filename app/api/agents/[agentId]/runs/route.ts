@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 import { executeAgentTool, getAgentToolByName, getAgentTools } from "@/lib/agents/tool-runtime";
 
 export const runtime = "nodejs";
@@ -111,6 +112,9 @@ export async function POST(request: NextRequest, context: Context) {
   });
   if (usageError) return NextResponse.json({ error: "Usage metering unavailable. Apply Phase 5 billing migration." }, { status: 503, headers });
   if (!usage?.allowed) return NextResponse.json({ error: "Monthly agent run limit reached. Upgrade your plan.", entitlement: usage }, { status: 402, headers });
+  const metricProvider = agent.model_provider === "gemini" ? "gemini" : "openai";
+  const metricModel = /^[A-Za-z0-9@._:/-]{1,120}$/.test(agent.model_name) ? agent.model_name : (metricProvider === "gemini" ? "gemini-2.5-flash" : "gpt-4o-mini");
+  await recordAIProviderCreditLifecycle({workspaceId:agent.workspace_id,provider:metricProvider,model:metricModel,task:"agent_tool_calling",action:"charged",credits:1});
   const { data: run, error: insertError } = await a.supabase.from("agent_runs").insert({
     workspace_id: agent.workspace_id, agent_id: agent.id, actor_user_id: a.user.id,
     status: "running", input, model_provider: agent.model_provider, model_name: agent.model_name,
@@ -132,16 +136,26 @@ export async function POST(request: NextRequest, context: Context) {
       const model = /^[a-zA-Z0-9._-]{1,120}$/.test(agent.model_name) ? agent.model_name : "gemini-2.5-flash";
       const contents: Array<Record<string, unknown>> = [{ role: "user", parts: [{ text: input }] }];
       for (let round = 0; round < 4; round++) {
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        const attemptStartedAt = Date.now();
+        let response: Response;
+        try { response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
           method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: system }] }, contents,
             ...(toolDefinitions.length ? { tools: [{ functionDeclarations: toolDefinitions.map((tool) => ({ name: tool.name, description: tool.description, parameters: geminiSchema(tool.parameters) })) }] } : {}),
             generationConfig: { maxOutputTokens: 1400, temperature: 0.2 },
           }), signal: timeout,
-        });
-        if (!response.ok) throw new Error(response.status === 429 ? "AI_RATE_LIMITED" : response.status === 401 || response.status === 403 ? "AI_PROVIDER_AUTH_ERROR" : "AI_PROVIDER_ERROR");
-        const payload = await response.json() as { candidates?: Array<{ content?: { role?: string; parts?: Array<{ text?: string; functionCall?: { name?: string; args?: Record<string, unknown> } }> } }> };
+        }); } catch {
+          await recordAIProviderAttemptMetric({workspaceId:agent.workspace_id,provider:"gemini",model,task:"agent_tool_calling",outcome:"failure",statusCode:502,latencyMs:Date.now()-attemptStartedAt,fallbackUsed:false,schemaEvaluated:false,schemaFailure:false,inputTokens:0,outputTokens:0});
+          throw new Error("AI_PROVIDER_ERROR");
+        }
+        if (!response.ok) {
+          await recordAIProviderAttemptMetric({workspaceId:agent.workspace_id,provider:"gemini",model,task:"agent_tool_calling",outcome:"failure",statusCode:response.status,latencyMs:Date.now()-attemptStartedAt,fallbackUsed:false,schemaEvaluated:false,schemaFailure:false,inputTokens:0,outputTokens:0});
+          throw new Error(response.status === 429 ? "AI_RATE_LIMITED" : response.status === 401 || response.status === 403 ? "AI_PROVIDER_AUTH_ERROR" : "AI_PROVIDER_ERROR");
+        }
+        const payload = await response.json() as { candidates?: Array<{ content?: { role?: string; parts?: Array<{ text?: string; functionCall?: { name?: string; args?: Record<string, unknown> } }> } }>; usageMetadata?: {promptTokenCount?:number;candidatesTokenCount?:number} };
+        const metricParts = payload.candidates?.[0]?.content?.parts ?? [];
+        await recordAIProviderAttemptMetric({workspaceId:agent.workspace_id,provider:"gemini",model,task:"agent_tool_calling",outcome:metricParts.some(part=>Boolean(part.functionCall?.name)||(typeof part.text==="string"&&part.text.trim().length>0))?"success":"failure",statusCode:response.status,latencyMs:Date.now()-attemptStartedAt,fallbackUsed:false,schemaEvaluated:false,schemaFailure:false,inputTokens:payload.usageMetadata?.promptTokenCount??0,outputTokens:payload.usageMetadata?.candidatesTokenCount??0});
         const candidate = payload.candidates?.[0]?.content;
         const parts = candidate?.parts ?? [];
         const calls = parts.flatMap((part) => part.functionCall?.name ? [{ name: part.functionCall.name, args: isRecord(part.functionCall.args) ? part.functionCall.args : {} }] : []);
@@ -162,12 +176,22 @@ export async function POST(request: NextRequest, context: Context) {
       const messages: Array<Record<string, unknown>> = [{ role: "system", content: system }, { role: "user", content: input }];
       const tools = toolDefinitions.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters, strict: false } }));
       for (let round = 0; round < 4; round++) {
-        const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        const attemptStartedAt = Date.now();
+        let response: Response;
+        try { response = await fetch("https://api.openai.com/v1/chat/completions", {
           method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
           body: JSON.stringify({ model: agent.model_name, messages, ...(tools.length ? { tools, tool_choice: "auto" } : {}), max_tokens: 1400, temperature: 0.2 }), signal: timeout,
-        });
-        if (!response.ok) throw new Error(response.status === 429 ? "AI_RATE_LIMITED" : response.status === 401 || response.status === 403 ? "AI_PROVIDER_AUTH_ERROR" : "AI_PROVIDER_ERROR");
-        const payload = await response.json() as { choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> } }> };
+        }); } catch {
+          await recordAIProviderAttemptMetric({workspaceId:agent.workspace_id,provider:"openai",model:metricModel,task:"agent_tool_calling",outcome:"failure",statusCode:502,latencyMs:Date.now()-attemptStartedAt,fallbackUsed:false,schemaEvaluated:false,schemaFailure:false,inputTokens:0,outputTokens:0});
+          throw new Error("AI_PROVIDER_ERROR");
+        }
+        if (!response.ok) {
+          await recordAIProviderAttemptMetric({workspaceId:agent.workspace_id,provider:"openai",model:metricModel,task:"agent_tool_calling",outcome:"failure",statusCode:response.status,latencyMs:Date.now()-attemptStartedAt,fallbackUsed:false,schemaEvaluated:false,schemaFailure:false,inputTokens:0,outputTokens:0});
+          throw new Error(response.status === 429 ? "AI_RATE_LIMITED" : response.status === 401 || response.status === 403 ? "AI_PROVIDER_AUTH_ERROR" : "AI_PROVIDER_ERROR");
+        }
+        const payload = await response.json() as { choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> } }>; usage?: {prompt_tokens?:number;completion_tokens?:number} };
+        const metricMessage = payload.choices?.[0]?.message;
+        void recordAIProviderAttemptMetric({workspaceId:agent.workspace_id,provider:"openai",model:agent.model_name,task:"agent_tool_calling",outcome:(Boolean(metricMessage?.content?.trim())||(metricMessage?.tool_calls?.length??0)>0)?"success":"failure",statusCode:response.status,latencyMs:Date.now()-attemptStartedAt,fallbackUsed:false,schemaEvaluated:false,schemaFailure:false,inputTokens:payload.usage?.prompt_tokens??0,outputTokens:payload.usage?.completion_tokens??0});
         const message = payload.choices?.[0]?.message;
         const calls = message?.tool_calls ?? [];
         if (!calls.length) { output = message?.content?.trim() ?? ""; break; }
