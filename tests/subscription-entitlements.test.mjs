@@ -35,12 +35,13 @@ test("active workflow caps are enforced and AI credit is charged only for valida
   assert.match(workflowRoute, /AIVANTA_WORKFLOW_LIMIT_REACHED/);
   assert.match(agentRunRoute, /consume_agent_run_usage/);
 
-  const preflight = aiRoute.indexOf('supabase.rpc("get_workspace_entitlements"');
+  const reservation = aiRoute.indexOf('supabase.rpc("reserve_ai_generation_usage"');
   const generation = aiRoute.indexOf("await generateWorkflow(");
   const graphValidation = aiRoute.indexOf("validateRegisteredSteps(rebuilt)");
   const creditMetering = aiRoute.indexOf('supabase.rpc("consume_ai_generation_usage"');
   const successLog = aiRoute.indexOf('outcome: "success"');
-  assert.ok(preflight >= 0 && generation > preflight && graphValidation > generation);
+  assert.equal(aiRoute.includes('supabase.rpc("get_workspace_entitlements"'), false);
+  assert.ok(reservation >= 0 && generation > reservation && graphValidation > generation);
   assert.ok(creditMetering > graphValidation && successLog > creditMetering);
   assert.match(aiRoute, /consume_ai_generation_usage/);
   assert.match(usageHardeningMigration, /workflow_draft_generation/);
