@@ -6,7 +6,7 @@ const route = readFileSync(new URL("../app/api/ai/generate-workflow/route.ts", i
 const gateway = readFileSync(new URL("../lib/ai/gateway.ts", import.meta.url), "utf8");
 const circuitStore = readFileSync(new URL("../lib/ai/circuit-breaker.ts", import.meta.url), "utf8");
 const usageModule = readFileSync(new URL("../lib/ai/usage.ts", import.meta.url), "utf8");
-const reservationMigration = readFileSync(new URL("../supabase/migrations/20261128130000_rexnora_ai_generation_credit_reservations.sql", import.meta.url), "utf8");
+const reservationMigration = readFileSync(new URL("../supabase/migrations/20261128141622_rexnora_ai_generation_credit_reservations.sql", import.meta.url), "utf8");
 
 test("workflow generation reserves before provider work and consumes only after the complete graph validates", () => {
   const reservation = route.indexOf('supabase.rpc("reserve_ai_generation_usage"');

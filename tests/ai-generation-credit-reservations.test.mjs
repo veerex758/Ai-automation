@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 const [migration, route, builder, playbook, safeLog, providerTypes, gemini, groq] = await Promise.all([
-  read("supabase/migrations/20261128130000_rexnora_ai_generation_credit_reservations.sql"),
+  read("supabase/migrations/20261128141622_rexnora_ai_generation_credit_reservations.sql"),
   read("app/api/ai/generate-workflow/route.ts"),
   read("app/dashboard/workflows/[workflowId]/page.tsx"),
   read("app/dashboard/playbooks/new/page.tsx"),
