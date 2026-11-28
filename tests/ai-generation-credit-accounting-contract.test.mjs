@@ -24,7 +24,7 @@ test("workflow generation reserves before provider work and consumes only after 
   assert.equal((route.match(/consume_ai_generation_usage/g) || []).length, 1);
   assert.equal((route.match(/release_ai_generation_usage/g) || []).length, 1);
   assert.match(route, /AI_CREDIT_LIMIT_REACHED/);
-  assert.match(route, /Your AI credit was not charged/);
+  assert.match(route, /No Rexnora AI credit was charged/);
   assert.match(route, /AI_SUBSCRIPTION_INACTIVE/);
 });
 
@@ -41,12 +41,13 @@ test("all provider attempts, schema repair, reservation and settlement share one
 test("a failed or malformed generation releases the hold in finally without consuming usage", () => {
   const reserve = route.indexOf('supabase.rpc("reserve_ai_generation_usage"');
   const consume = route.indexOf('supabase.rpc("consume_ai_generation_usage"');
-  const catchBlock = route.indexOf("} catch (error)");
   const finallyBlock = route.lastIndexOf("} finally");
-  const release = route.indexOf('supabase.rpc("release_ai_generation_usage"');
+  const releaseHelper = route.indexOf("releaseReservation = async");
   assert.ok(reserve >= 0 && consume > reserve);
-  assert.ok(catchBlock > consume && finallyBlock > catchBlock && release > finallyBlock);
+  assert.ok(releaseHelper > reserve && releaseHelper < consume);
+  assert.ok(finallyBlock > consume);
   assert.match(route, /if \(releaseReservation && !reservationConsumed\)/);
+  assert.match(route, /await releaseReservation\(\);/);
   assert.match(reservationMigration, /expires_at timestamptz not null default now\(\) \+ interval '10 minutes'/);
 });
 
@@ -89,16 +90,16 @@ test("provider telemetry remains separate from customer credit accounting", () =
 
 test("provider usage is collected per actual provider/model, not charged as separate customer credits", () => {
   assert.match(route, /providerUsageByModel = new Map/);
-  assert.match(route, /recordedUsage\.inputTokens \+= result\.usage\.inputTokens/);
-  assert.match(route, /recordedUsage\.outputTokens \+= result\.usage\.outputTokens/);
-  assert.match(route, /recordedUsage\.fallbackUsed \|\|= result\.fallbackUsed/);
+  assert.match(route, /recordedUsage\.inputTokens \+= Number\(attempt\.inputTokens\)/);
+  assert.match(route, /recordedUsage\.outputTokens \+= Number\(attempt\.outputTokens\)/);
+  assert.match(route, /recordedUsage\.fallbackUsed \|\|= attempt\.fallbackUsed === true/);
   assert.match(route, /p_provider_usage: Array\.from\(providerUsageByModel\.values\(\)\)/);
   assert.equal((route.match(/consume_ai_generation_usage/g) || []).length, 1);
   assert.doesNotMatch(usageModule, /consume_ai_generation_usage/);
 });
 
 test("shared AI provider attempts keep using the same operation identifier across retries and repair", () => {
-  assert.match(gateway, /operationId: context\.operationId/);
+  assert.match(gateway, /\.\.\.context,\s*fallbackUsed,/);
   assert.match(gateway, /withProviderRetries/);
   assert.match(route, /operationId,\s*signal: request\.signal/);
   assert.match(route, /await repairRegistryStepInputs\([\s\S]*onProviderAttempt,[\s\S]*gatewayGenerateStructured/);
