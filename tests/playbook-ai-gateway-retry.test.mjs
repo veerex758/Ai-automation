@@ -24,7 +24,7 @@ test("Playbook generation offers retry only for known transient provider failure
 test("Playbook retry is explicit and reuses the exact prompt and CRM captured by the failed request", () => {
   assert.match(page, /type RetryRequest = \{/);
   assert.match(page, /prompt,\s*crmProvider: selectedCrmProvider/);
-  assert.match(page, /onClick=\{\(\) => void generateDraft\(retryRequest\.prompt, retryRequest\.crmProvider\)\}/);
+  assert.match(page, /onClick=\{\(\) => void generateDraft\(retryRequest\.prompt, retryRequest\.crmProvider, retryRequest\.operationId\)\}/);
   assert.match(page, /type="button"[^>]*onClick=/);
   assert.match(page, /Retry AI generation/);
   assert.match(page, /disabled=\{generating\}/);

@@ -94,8 +94,8 @@ test("AI-generated graph drafts remain review-only and are not auto-executed", (
 test("AI draft retry is an explicit user action and reuses the saved prompt", () => {
   assert.match(page, /aiDraftRetryPrompt/);
   assert.match(page, /aiDraftRetryable/);
-  assert.match(page, /generateDraftOnCanvas\(retryPrompt\?: string\)/);
-  assert.match(page, /generateDraftOnCanvas\(aiDraftRetryPrompt\)/);
+  assert.match(page, /generateDraftOnCanvas\(retryPrompt\?: string,\s*retryOperationId\?: string\)/);
+  assert.match(page, /generateDraftOnCanvas\(aiDraftRetryPrompt,\s*aiDraftOperationId\)/);
   assert.match(page, /Retry AI draft/);
   assert.match(page, /disabled=\{aiDraftGenerating\}/);
   assert.match(page, /setAiDraftRetryPrompt\(prompt\)/);
