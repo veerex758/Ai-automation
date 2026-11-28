@@ -5,7 +5,7 @@ Phase 4 keeps model quality qualification separate from provider availability an
 ## Run a real benchmark
 
 Run one provider, model, and task at a time after deploying migration
-`20261128130000_rexnora_ai_model_quality_qualification.sql` to the benchmark database:
+`20261128141629_rexnora_ai_model_quality_qualification.sql` to the benchmark database:
 
 ```sh
 AI_PRIMARY_PROVIDER=gemini npm run benchmark:ai-quality -- --task=lead_qualification --provider=gemini
