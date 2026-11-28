@@ -86,7 +86,7 @@ export function createGeminiProvider(options: {
           payload, providerRequestId: requestId, providerModel: model,
         });
         reportAttempt(context, {
-          model, attempt, status: response.status, retryAfterMs: error.retryAfterMs,
+          model, attempt, status: response.status, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
           errorCode: error.code, providerReason: error.providerReason,
           providerType: error.providerType, providerRequestId: error.providerRequestId,
           fallbackUsed,
@@ -118,6 +118,7 @@ export function createGeminiProvider(options: {
           model,
           attempt,
           status: error.providerStatus ?? error.status ?? (error.code === "AI_TIMEOUT" ? 504 : 502),
+          durationMs: Math.max(0, Date.now() - startedAt),
           errorCode: error.code,
           retryAfterMs: error.retryAfterMs,
           providerRequestId: error.providerRequestId,
@@ -146,7 +147,7 @@ export function createGeminiProvider(options: {
 
   function reportOutputResult(
     context: AIRequestContext,
-    result: { model: string; requestId?: string; status: number; usage: AIUsage },
+    result: { model: string; requestId?: string; status: number; durationMs: number; usage: AIUsage },
     error?: unknown,
   ): void {
     const code = error instanceof AIProviderError ? error.code : undefined;
@@ -154,6 +155,7 @@ export function createGeminiProvider(options: {
       model: result.model,
       attempt: context.providerAttempt ?? 1,
       status: result.status,
+      durationMs: result.durationMs,
       providerRequestId: result.requestId,
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,

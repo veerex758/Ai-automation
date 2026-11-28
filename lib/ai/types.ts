@@ -46,6 +46,7 @@ export type AIProviderAttempt = {
   model: string;
   attempt: number;
   status: number;
+  durationMs?: number;
   retryAfterMs?: number;
   errorCode?: AIErrorCode;
   providerReason?: string;

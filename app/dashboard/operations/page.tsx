@@ -9,7 +9,7 @@ export default function OperationsPage(){
  const load=useCallback(async()=>{setLoading(true);setError("");try{const r=await fetch("/api/operations",{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load operations.");setData(d as Ops);}catch(e){setError(e instanceof Error?e.message:"Could not load operations.");}finally{setLoading(false);}},[]);
  useEffect(()=>{void load()},[load]);
  return <main className="operations-shell">
-  <header className="operations-header"><div><Link href="/dashboard">← Workspace</Link><p>PLATFORM CONTROL</p><h1>Operational monitoring</h1><span>Queue, worker, execution and integration health for this workspace.</span></div><button onClick={()=>void load()} disabled={loading}>↻ Refresh diagnostics</button></header>
+  <header className="operations-header"><div><Link href="/dashboard">← Workspace</Link><p>PLATFORM CONTROL</p><h1>Operational monitoring</h1><span>Queue, worker, execution and integration health for this workspace.</span></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><Link className="operations-link-button" href="/dashboard/operations/providers">AI provider health ↗</Link><button onClick={()=>void load()} disabled={loading}>↻ Refresh diagnostics</button></div></header>
   {error&&<p className="operations-error" role="alert">{error}</p>}
   {loading&&!data?<p>Loading operational diagnostics…</p>:data&&<>
    {data.alerts.length>0&&<section className="operations-panel operations-alerts"><h2>Active alerts</h2>{data.alerts.map(alert=><p key={alert}>⚠ {alert}</p>)}</section>}

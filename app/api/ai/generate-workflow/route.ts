@@ -11,6 +11,7 @@ import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { aiGateway } from "@/lib/ai/gateway";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
 import type { AIProviderAttempt } from "@/lib/ai/types";
+import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,13 +29,14 @@ export async function POST(request: NextRequest) {
     : randomUUID();
   const invalidOperationId = Boolean(suppliedOperationId) && !IDEMPOTENCY_UUID.test(suppliedOperationId);
   const startedAt = Date.now();
+  const pendingMetricWrites: Promise<void>[] = [];
   let releaseReservation: (() => Promise<{ released?: boolean; duplicate?: boolean; reason?: string }>) | null = null;
   let reservationConsumed = false;
   let latestSuccessfulProvider = "gemini";
   let latestSuccessfulModel = "";
   let latestAttemptProvider = "gemini";
   let latestAttemptModel = "";
-  let providerAttemptObserver: ((attempt: AIProviderAttempt) => void) | undefined;
+  let providerAttemptObserver: ((attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair") => void) | undefined;
   const aiAttemptBudget = {
     remainingProviderAttempts: 8,
     totalProviderAttempts: 0,
@@ -71,7 +73,7 @@ export async function POST(request: NextRequest) {
         timeoutMs: 16_000,
         deadlineAt: aiAttemptBudget.deadlineAt,
         attemptBudget: aiAttemptBudget,
-        onProviderAttempt: (attempt) => providerAttemptObserver?.(attempt),
+        onProviderAttempt: (attempt) => providerAttemptObserver?.(attempt, args.task),
       },
     );
     providerUsage.inputTokens += result.usage.inputTokens;
@@ -209,12 +211,18 @@ export async function POST(request: NextRequest) {
       const releaseResult = data && typeof data === "object"
         ? data as { released?: boolean; duplicate?: boolean; reason?: string }
         : {};
-      if (releaseResult.reason === "already_consumed") reservationConsumed = true;
+      if (releaseResult.reason === "already_consumed") {
+        reservationConsumed = true;
+        pendingMetricWrites.push(recordAIProviderCreditLifecycle({workspaceId:workspace.id,provider:"platform",model:"credit-reservation",task:"workflow_generation",action:"charged",credits:1}));
+      }
+      if (releaseResult.released === true && releaseResult.duplicate !== true) {
+        pendingMetricWrites.push(recordAIProviderCreditLifecycle({workspaceId:workspace.id,provider:"platform",model:"credit-reservation",task:"workflow_generation",action:"rolled_back",credits:1}));
+      }
       releaseReservation = null;
       return releaseResult;
     };
 
-    const onProviderAttempt = (attempt: AIProviderAttempt) => {
+    const onProviderAttempt = (attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair" = "workflow_generation") => {
       const provider = attempt.provider || "gemini";
       latestAttemptProvider = provider;
       latestAttemptModel = typeof attempt.model === "string" ? attempt.model : latestAttemptModel;
@@ -245,6 +253,14 @@ export async function POST(request: NextRequest) {
       }
       const status = Number(attempt.status);
       const failure = status >= 400 || Boolean(attempt.errorCode);
+      pendingMetricWrites.push(recordAIProviderAttemptMetric({
+        workspaceId: workspace.id, provider, model: attempt.model, task,
+        outcome: failure ? "failure" : "success", statusCode: status >= 100 && status <= 599 ? status : null,
+        latencyMs: attempt.durationMs ?? 0, fallbackUsed: attempt.fallbackUsed === true,
+        schemaEvaluated: status >= 200 && status < 300 && !["AI_INVALID_RESPONSE", "AI_EMPTY_RESPONSE", "AI_SAFETY_REJECTED"].includes(attempt.errorCode || ""),
+        schemaFailure: ["AI_INVALID_JSON", "AI_INVALID_OUTPUT"].includes(attempt.errorCode || ""),
+        inputTokens: attempt.inputTokens ?? 0, outputTokens: attempt.outputTokens ?? 0,
+      }));
       const providerCode = attempt.errorCode ||
         (status === 429 ? "AI_RATE_LIMITED"
           : status === 401 || status === 403 ? "AI_PROVIDER_AUTH_ERROR"
@@ -535,6 +551,9 @@ export async function POST(request: NextRequest) {
     }
     reservationConsumed = true;
     releaseReservation = null;
+    if (!usageError && usage?.allowed && usage.duplicate !== true) {
+      pendingMetricWrites.push(recordAIProviderCreditLifecycle({workspaceId:workspace.id,provider:"platform",model:"credit-reservation",task:"workflow_generation",action:"charged",credits:1}));
+    }
 
     const { providerModelUsed, providerFallbackUsed, providerUsage, ...publicResult } = result;
     logOperationalEvent({
@@ -623,5 +642,6 @@ export async function POST(request: NextRequest) {
         }, console.error);
       }
     }
+    await Promise.allSettled(pendingMetricWrites);
   }
 }
