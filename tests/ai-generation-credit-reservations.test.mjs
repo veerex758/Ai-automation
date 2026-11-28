@@ -63,7 +63,8 @@ test("settlement atomically inserts one credit, one generation and actual provid
   assert.match(consumeBody, /v_period := v_reservation\.period_start/);
   assert.match(consumeBody, /'ai_generation'/);
   assert.match(consumeBody, /'ai_credit'/);
-  assert.match(consumeBody, /insert into private\.ai_provider_usage_events/);
+  assert.match(consumeBody, /private\.record_ai_provider_usage_events\(/);
+  assert.match(migration, /insert into private\.ai_provider_usage_events/);
   assert.match(consumeBody, /p_provider_usage/);
   assert.match(consumeBody, /provider_cost_usd/);
   assert.match(consumeBody, /update private\.ai_generation_credit_reservations/);
