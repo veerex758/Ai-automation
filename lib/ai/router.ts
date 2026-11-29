@@ -25,7 +25,7 @@ function capabilityForTask(task: AITask): keyof AIProvider["capabilities"] {
 
 function configuredModel(value: string | undefined, fallback: string, provider: AIProviderId): string {
   const model = (value || fallback).trim();
-  if (!/^[a-zA-Z0-9._:/-]{1,100}$/.test(model)) {
+  if (!/^[a-zA-Z0-9@._:/-]{1,100}$/.test(model)) {
     throw new AIProviderError({
       provider,
       code: "AI_INVALID_REQUEST",
@@ -81,7 +81,7 @@ export function routeAIRequests(
       const fallback = configuredModel(env.GROQ_FALLBACK_MODEL, DEFAULT_GROQ_FALLBACK_MODEL, providerId);
       fallbackModels = fallback === primaryModel ? [] : [fallback];
     } else {
-      primaryModel = configuredModel(env.CLOUDFLARE_AI_MODEL, "@cf/meta/llama-3.1-8b-instruct", providerId);
+      primaryModel = configuredModel(env.CLOUDFLARE_AI_MODEL, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", providerId);
       fallbackModels = [];
     }
     routes.push({ provider, primaryModel, fallbackModels });

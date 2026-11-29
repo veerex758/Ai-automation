@@ -1,5 +1,6 @@
 import { createGeminiProvider } from "./providers/gemini";
 import { createGroqProvider } from "./providers/groq";
+import { createCloudflareProvider } from "./providers/cloudflare";
 import type { AIProvider, AIProviderId } from "./types";
 
 export class AIProviderRegistry {
@@ -19,10 +20,11 @@ export class AIProviderRegistry {
   }
 }
 
-/** Gemini is primary by default; Groq is the first configured alternate provider. */
+/** Gemini is primary by default; Groq and Cloudflare Workers AI are configured alternates. */
 export function createDefaultAIProviderRegistry(env: Record<string, string | undefined> = process.env): AIProviderRegistry {
   const registry = new AIProviderRegistry();
   registry.register(createGeminiProvider({ env }));
   registry.register(createGroqProvider({ env }));
+  registry.register(createCloudflareProvider({ env }));
   return registry;
 }

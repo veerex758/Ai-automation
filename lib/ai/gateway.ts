@@ -334,7 +334,7 @@ export function createAIGateway(
           }
         } catch (caught) {
           let error = normalizeProviderError(caught, provider.id, context.signal);
-          if (!admission.probe && canUseSameProviderModelFallback(error)) {
+          if (!admission.probe && route.fallbackModels.length > 0 && canUseSameProviderModelFallback(error)) {
             try {
               const fallbackAttempt = claimProviderAttempt(provider.id, context);
               const fallbackContext = providerContext({

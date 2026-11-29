@@ -11,6 +11,9 @@ import { retryDelayMs } from "../lib/ai/retry";
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
+import { AI_QUALITY_BENCHMARK_VERSION, AI_QUALITY_THRESHOLDS } from "../lib/ai/quality/policy";
+import { getAIQualityDatasetSha256 } from "../lib/ai/quality/benchmark-dataset";
+import type { AIModelQualification, AIModelQualityStore } from "../lib/ai/quality/types";
 
 const env = {
   NODE_ENV: "test",
@@ -219,7 +222,7 @@ test("default routing prefers configured Gemini and retains Groq as an alternate
   assert.equal(route.provider.id, "gemini");
   assert.equal(route.primaryModel, "gemini-test-model");
   assert.deepEqual(route.fallbackModels, ["gemini-test-fallback"]);
-  assert.deepEqual(registry.list().map((provider) => provider.id), ["gemini", "groq"]);
+  assert.deepEqual(registry.list().map((provider) => provider.id), ["gemini", "groq", "cloudflare"]);
 });
 
 test("failover order remains reversible when Groq or Cloudflare is configured as primary", () => {
@@ -239,22 +242,156 @@ test("retry delay honors Retry-After as a minimum while preserving jittered back
   assert.equal(retryDelayMs(3, 0, policy, () => 0.5), 1_000);
 });
 
-test("Groq is available only with a server key while Cloudflare remains explicitly disabled", async () => {
+test("Groq and Cloudflare require their server credentials and Cloudflare uses the Workers AI compatible endpoint", async () => {
   const groq = createGroqProvider({ env: { NODE_ENV: "test" } });
-  const cloudflare = createCloudflareProvider();
+  const cloudflareMissing = createCloudflareProvider({ env: { NODE_ENV: "test" } });
   assert.equal(groq.isConfigured(), false);
   assert.equal(groq.capabilities.structuredOutput, true);
   assert.equal(groq.capabilities.toolCalling, true);
-  assert.equal(cloudflare.isConfigured(), false);
-  assert.equal(cloudflare.capabilities.structuredOutput, false);
+  assert.equal(cloudflareMissing.isConfigured(), false);
+  assert.equal(cloudflareMissing.capabilities.structuredOutput, true);
+  assert.equal(cloudflareMissing.capabilities.toolCalling, true);
   await assert.rejects(
     groq.generateText({ prompt: "No key." }, { ...context, task: "summarization" }),
     (error: unknown) => error instanceof AIProviderError && error.code === "AI_NOT_CONFIGURED",
   );
   await assert.rejects(
-    cloudflare.generateText({ prompt: "Not enabled." }, { ...context, task: "summarization" }),
-    (error: unknown) => error instanceof AIProviderError && error.code === "AI_PROVIDER_DISABLED",
+    cloudflareMissing.generateText({ prompt: "No key." }, { ...context, task: "summarization" }),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_NOT_CONFIGURED",
   );
+
+  let requestedUrl = "";
+  let authorization = "";
+  let requestBody: Record<string, unknown> | undefined;
+  const accountId = "a".repeat(32);
+  const cloudflare = createCloudflareProvider({
+    env: {
+      NODE_ENV: "test",
+      CLOUDFLARE_ACCOUNT_ID: accountId,
+      CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+      CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    },
+    fetchImpl: async (input, init) => {
+      requestedUrl = String(input);
+      authorization = String((init?.headers as Record<string, string>)?.Authorization);
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return fakeFetch({
+        choices: [{ message: { content: "Cloudflare answered." }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+      })();
+    },
+  });
+  assert.equal(cloudflare.isConfigured(), true);
+  const result = await cloudflare.generateText({ prompt: "Test Workers AI." }, context);
+  assert.equal(result.provider, "cloudflare");
+  assert.equal(result.output, "Cloudflare answered.");
+  assert.equal(result.model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  assert.equal(requestedUrl, "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/ai/v1/chat/completions");
+  assert.equal(authorization, "Bearer test-cloudflare-token");
+  assert.equal(requestBody?.model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  assert.equal(requestBody?.max_tokens, 1600);
+});
+test("one Gemini 503 attempt falls back to qualified Groq on the same logical operation", async () => {
+  const operationId = context.operationId;
+  const requestedOperationIds: string[] = [];
+  const attemptedProviders: string[] = [];
+  let geminiCalls = 0;
+  let groqCalls = 0;
+
+  const goodMetrics = {
+    schemaValidRate: 1,
+    workflowGraphCorrectness: 1,
+    toolCallAccuracy: null,
+    taskAccuracy: .99,
+    p95LatencyMs: 900,
+    costPerSuccessfulOperationUsd: .001,
+    recoveryRate: 1,
+    successfulOperations: 20,
+  };
+  const fallbackMetrics = {
+    schemaValidRate: .99,
+    workflowGraphCorrectness: .96,
+    toolCallAccuracy: null,
+    taskAccuracy: .95,
+    p95LatencyMs: 1500,
+    costPerSuccessfulOperationUsd: .002,
+    recoveryRate: .75,
+    successfulOperations: 19,
+  };
+  const qualify = (provider: "gemini" | "groq", model: string, metrics: typeof goodMetrics): AIModelQualification => ({
+    provider,
+    model,
+    task: "workflow_generation",
+    benchmarkVersion: AI_QUALITY_BENCHMARK_VERSION,
+    datasetSha256: getAIQualityDatasetSha256("workflow_generation"),
+    sampleCount: 20,
+    recoverySampleCount: 4,
+    metrics,
+    thresholds: AI_QUALITY_THRESHOLDS.workflow_generation,
+    eligible: true,
+    evaluatedAt: new Date().toISOString(),
+  });
+  const qualifications = [
+    qualify("gemini", "gemini-test-model", goodMetrics),
+    qualify("groq", "openai/gpt-oss-120b", fallbackMetrics),
+  ];
+  const qualityStore: AIModelQualityStore = {
+    listEligibleModels: async () => qualifications,
+    recordEvaluation: async () => ({ eligible: true, reasons: [] }),
+  };
+
+  const registry = new AIProviderRegistry();
+  registry.register(createGeminiProvider({
+    env,
+    fetchImpl: async (_input, init) => {
+      geminiCalls += 1;
+      requestedOperationIds.push(String((init?.headers as Record<string,string>)["X-Rexnora-Operation-Id"]));
+      return new Response(JSON.stringify({ error: { status: "UNAVAILABLE" } }), {
+        status: 503,
+        headers: { "Retry-After": "60" },
+      });
+    },
+  }));
+  const groqEnv = { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" };
+  registry.register(createGroqProvider({
+    env: groqEnv,
+    fetchImpl: async (_input, init) => {
+      groqCalls += 1;
+      requestedOperationIds.push(String((init?.headers as Record<string,string>)["X-Rexnora-Operation-Id"]));
+      return fakeFetch({
+        choices: [{ message: { content: '{"registrySteps":[{"id":"trigger"}],"edges":[]}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 6, completion_tokens: 4, total_tokens: 10 },
+      })();
+    },
+  }));
+
+  const gateway = createAIGateway(
+    registry,
+    { ...env, ...groqEnv, AI_CIRCUIT_FAILURE_THRESHOLD: "4" },
+    new InMemoryCircuitBreakerStore(),
+    qualityStore,
+  );
+  const budget = { remainingProviderAttempts: 5, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 };
+  const result = await gateway.generateStructured(
+    { prompt: "Return a valid workflow draft." },
+    {
+      ...context,
+      operationId,
+      attemptBudget: budget,
+      deadlineAt: budget.deadlineAt,
+      onProviderAttempt: (event) => { if (event.provider) attemptedProviders.push(event.provider); },
+    },
+  );
+
+  assert.equal(geminiCalls, 1);
+  assert.equal(groqCalls, 1);
+  assert.deepEqual(attemptedProviders, ["gemini", "groq"]);
+  assert.deepEqual(requestedOperationIds, [operationId, operationId]);
+  assert.equal(result.provider, "groq");
+  assert.equal(result.fallbackUsed, true);
+  assert.equal(result.usage.totalTokens, 10);
+  assert.equal(budget.totalProviderAttempts, 2);
+  assert.equal(budget.remainingProviderAttempts, 3);
 });
 
 test("gateway uses the same registry and operation context for a successful structured request", async () => {

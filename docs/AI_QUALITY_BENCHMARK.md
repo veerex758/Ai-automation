@@ -10,6 +10,7 @@ Run one provider, model, and task at a time after deploying migration
 ```sh
 AI_PRIMARY_PROVIDER=gemini npm run benchmark:ai-quality -- --task=lead_qualification --provider=gemini
 AI_PRIMARY_PROVIDER=groq npm run benchmark:ai-quality -- --task=lead_qualification --provider=groq --model=openai/gpt-oss-120b
+AI_PRIMARY_PROVIDER=cloudflare npm run benchmark:ai-quality -- --task=lead_qualification --provider=cloudflare --model=@cf/meta/llama-3.3-70b-instruct-fp8-fast
 ```
 
 A run executes all 20 independently graded cases for the selected task, then performs at least
@@ -28,8 +29,16 @@ and token-derived cost only when an operator supplies an explicit pricing record
     "outputUsdPer1MTokens": 0.4
   },
   "groq/openai/gpt-oss-120b": {
-    "inputUsdPer1MTokens": 0.1,
-    "outputUsdPer1MTokens": 0.4
+    "inputUsdPer1MTokens": 0.15,
+    "outputUsdPer1MTokens": 0.6
+  },
+  "groq/openai/gpt-oss-20b": {
+    "inputUsdPer1MTokens": 0.075,
+    "outputUsdPer1MTokens": 0.3
+  },
+  "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast": {
+    "inputUsdPer1MTokens": 0.293,
+    "outputUsdPer1MTokens": 2.253
   }
 }
 ```
@@ -39,9 +48,9 @@ you have independently verified for the exact model and date. Without provider-r
 a configured price, cost remains null and the model cannot qualify. Missing costs are never
 treated as zero.
 
-Persistence requires `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the secure benchmark
-environment. Use `--dry-run` to evaluate without writing qualification records. Never place
-provider keys or Supabase service-role credentials in source control.
+Persistence requires a Supabase URL and service-role key in the secure benchmark environment. The staging Vercel project resolves these from `NEXT_PUBLIC_SUPABASE_URL` and `CODED_SUPABASE_SERVICE_ROLE_KEY` (or `CODED_SUPABASE_SECRET_KEY`); the runner accepts those names as well as `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Use `--dry-run` to evaluate without writing qualification records. Never place provider keys or Supabase service-role credentials in source control.
+
+Cloudflare Workers AI uses the account-scoped OpenAI-compatible endpoint. Configure Preview-only `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (Workers AI Read permission), and `CLOUDFLARE_AI_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast`. The runner accepts Cloudflare as a benchmark provider; it does not automatically qualify or enable Cloudflare merely because the credentials exist.
 
 ## Qualification policy
 
