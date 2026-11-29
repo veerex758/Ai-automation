@@ -33,7 +33,7 @@ function parseCli(argv: string[]): Cli {
   if (!AI_QUALITY_TASKS.includes(task as AITask)) {
     throw new Error("Pass --task=<" + AI_QUALITY_TASKS.join("|") + ">; use one task per benchmark run.");
   }
-  if (!["gemini", "groq"].includes(provider)) throw new Error("Cloudflare benchmarking is disabled until its provider adapter and compatibility gates are enabled. Choose gemini or groq.");
+  if (!["gemini", "groq", "cloudflare"].includes(provider)) throw new Error("Choose gemini, groq, or cloudflare.");
   const recoveryProbes = Number(values.get("recovery-probes") ?? "4");
   if (!Number.isSafeInteger(recoveryProbes) || recoveryProbes < 3 || recoveryProbes > 10) {
     throw new Error("--recovery-probes must be an integer from 3 to 10.");
@@ -173,7 +173,7 @@ async function runRecoveryProbe(
 ): Promise<boolean> {
   const registry = new AIProviderRegistry();
   registry.register(faultOnce(provider));
-  const modelVariable = provider.id === "gemini" ? "GEMINI_AI_MODEL" : "GROQ_AI_MODEL";
+  const modelVariable = provider.id === "gemini" ? "GEMINI_AI_MODEL" : provider.id === "groq" ? "GROQ_AI_MODEL" : "CLOUDFLARE_AI_MODEL";
   const probeEnv = {
     ...env, [modelVariable]: model, NODE_ENV: "test", AI_PRIMARY_PROVIDER: provider.id, AI_FAILOVER_ORDER: "",
     AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION: "false",
@@ -199,7 +199,7 @@ async function main(): Promise<void> {
     const route = routes.find((candidate) => candidate.provider.id === cli.provider);
     if (!route || !route.provider.isConfigured()) throw new Error("Selected provider is not configured for this task.");
     const model = cli.model || route.primaryModel;
-    if (!/^[a-zA-Z0-9._:/-]{1,100}$/.test(model)) throw new Error("Invalid model identifier.");
+    if (!/^[a-zA-Z0-9@._:/-]{1,100}$/.test(model)) throw new Error("Invalid model identifier.");
     const cases = getAIQualityCases(cli.task);
     if (cases.length < 20) throw new Error("The task dataset must contain at least 20 cases before qualification.");
     const pricing = pricingFor(cli.provider, model);
@@ -224,8 +224,11 @@ async function main(): Promise<void> {
       persisted: false,
     };
     if (!cli.dryRun) {
-      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
-        throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required to persist a benchmark. Use --dry-run for evaluation without persistence.");
+      const supabaseUrl = env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || env.CODED_SUPABASE_URL;
+      const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY ||
+        env.CODED_SUPABASE_SERVICE_ROLE_KEY || env.CODED_SUPABASE_SECRET_KEY;
+      if (!supabaseUrl || !serviceRoleKey) {
+        throw new Error("A Supabase URL and service-role key are required in the secure benchmark environment. Use --dry-run for evaluation without persistence.");
       }
       const saved = await new SupabaseAIModelQualityStore().recordEvaluation({
         provider: cli.provider, model, task: cli.task, benchmarkVersion: qualification.benchmarkVersion,

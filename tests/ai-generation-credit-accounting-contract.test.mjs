@@ -38,6 +38,19 @@ test("all provider attempts, schema repair, reservation and settlement share one
   assert.match(route, /p_provider_usage: Array\.from\(providerUsageByModel\.values\(\)\)/);
 });
 
+test("Gemini-to-Groq fallback stays inside one credit reservation and one settlement", () => {
+  const reserveCalls = route.match(/reserve_ai_generation_usage/g) || [];
+  const consumeCalls = route.match(/consume_ai_generation_usage/g) || [];
+  const releaseCalls = route.match(/release_ai_generation_usage/g) || [];
+  assert.equal(reserveCalls.length, 1, "provider fallback must not create another reservation");
+  assert.equal(consumeCalls.length, 1, "provider fallback must still have one final customer charge site");
+  assert.equal(releaseCalls.length, 1, "a failed logical operation has one idempotent release site");
+  assert.match(route, /const operationId = suppliedOperationId/);
+  assert.match(route, /operationId,\s*signal: request\.signal/);
+  assert.match(gateway, /providerContext\(context, provider\.id, providerFallback\)/);
+  assert.match(gateway, /continue;/);
+});
+
 test("a failed or malformed generation releases the hold in finally without consuming usage", () => {
   const reserve = route.indexOf('supabase.rpc("reserve_ai_generation_usage"');
   const consume = route.indexOf('supabase.rpc("consume_ai_generation_usage"');
