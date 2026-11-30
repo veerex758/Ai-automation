@@ -72,6 +72,9 @@ export default function WorkflowBuilderPage() {
   const [connectionLabel, setConnectionLabel] = useState<"true" | "false" | "next">("next");
 
   const selectedNode = definition.nodes.find((node) => node.id === selectedId) ?? definition.nodes[0] ?? null;
+  const isWebhookTrigger = definition.nodes.some((node) =>
+    node.type === "trigger" && (node.registryNodeId === "webhooks" || node.settings.provider === "webhooks")
+  );
   const variableOptions = useMemo(() => {
     if (!selectedNode) return [];
     const incoming = definition.edges ?? [];
