@@ -1,80 +1,89 @@
-# Rexnora AI Gateway — Phases 0–3
+# Rexnora AI Gateway — implementation and operations guide
 
-This document records the implemented gateway scope through Phase 3. It does not claim Phase 4 quality-aware model selection or external production-provider acceptance.
+Last reconciled against `integration/saas-core-stage3-realestate-20261123`.
 
-## Phase 0 — Shared gateway foundation
+## 1. Provider support
 
-The server-side gateway contract is centralized in `lib/ai/types.ts`, `errors.ts`, `usage.ts`, and `validation/workflow-schema.ts`.
+The server-side registry currently includes three adapters:
 
-- Requests declare a task and stable logical-operation ID.
-- Provider capabilities distinguish text, structured output and tool calling.
-- Normalized provider errors and token usage have a provider-independent shape.
-- Structured output is validated by Rexnora before it is accepted.
-- Retry/deadline budgets can be shared by a logical operation, including a controlled workflow schema-repair request.
+| Provider | Adapter | Default model | Configuration |
+|---|---|---|---|
+| Gemini | Google Gemini adapter | `gemini-3.8-flash` | `GEMINI_API_KEY` |
+| Groq | OpenAI-compatible Chat Completions adapter | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
+| Cloudflare Workers AI | Workers AI OpenAI-compatible Chat Completions adapter | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` |
 
-## Phase 1 — Provider adapters and capability-aware routing
+Cloudflare is an implemented provider, not a placeholder. Its adapter uses the account-scoped Workers AI endpoint:
 
-- Gemini is the default primary provider.
-- Groq is a real server-side OpenAI-compatible Chat Completions adapter. It is eligible only when `GROQ_API_KEY` is configured.
-- Cloudflare Workers AI is deliberately unavailable and is not registered as an eligible adapter. Its circuit-row placeholder does not mean the provider is usable.
-- `AI_PRIMARY_PROVIDER` selects Gemini or Groq as the primary. `AI_FAILOVER_ORDER` controls the ordered alternates. The default order reverses when Groq is selected as primary.
-- The router filters providers that are unconfigured, excluded by health state, or lack the capability required by the requested task.
-- Default Gemini models are `gemini-3.8-flash` and `gemini-3.5-flash-lite`. Default Groq models are `openai/gpt-oss-120b` and `openai/gpt-oss-20b`; model IDs can be overridden server-side.
-- Groq structured output uses JSON-object mode followed by Rexnora validation. The adapter does not claim provider-enforced JSON Schema conformance.
-- Tool calls are parsed and returned to the caller. The adapter never executes returned tools itself.
+`https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1/chat/completions`
 
-## Phase 2 — Bounded automatic retries and provider failover
+The account ID must be 32 hexadecimal characters. The token is sent as a server-side bearer credential. The adapter supports text, structured JSON output (validated by Rexnora), and tool-call parsing. Returned tool calls are data only; the gateway does not execute tools.
 
-- **429:** honour `Retry-After`, allow at most one bounded same-provider retry, then fail over when another provider is eligible.
-- **500/502/503/504/408:** bounded exponential backoff with full jitter; at most three primary-model calls before a single eligible alternate-model attempt and cross-provider failover.
-- **Timeout:** retry only while the shared operation deadline allows it.
-- **Network/DNS/socket failure:** do not retry the unreachable host; try the next eligible provider.
-- **401/403:** record the provider configuration as unhealthy through the shared circuit and try another eligible provider.
-- **400/404/413/422 and invalid request configuration:** stop instead of replaying the same invalid request against another provider.
-- **Safety refusals:** preserve refusal metadata/text; never bypass a refusal through provider switching.
-- **Malformed structured output:** do not repeat the same malformed request against the same provider. Use an eligible alternate; the workflow route retains one separately bounded registered-node input repair pass.
-- **Cancellation, deadline exhaustion and attempt-budget exhaustion:** terminal.
-- **Hard ceilings:** three calls to one provider's primary model, at most one same-provider alternate-model call, four calls per provider across all gateway invocations in the logical operation, and eight provider calls total. The workflow route shares its 54-second deadline and attempt budget across generation and repair. Standalone gateway requests default to 30 seconds.
+The default primary is Gemini. `AI_PRIMARY_PROVIDER` can select `gemini`, `groq`, or `cloudflare`; `AI_FAILOVER_ORDER` controls alternates. An adapter is eligible only when configured and capable of the requested task. Provider keys and routing variables must never use a `NEXT_PUBLIC_*` prefix.
 
-## Phase 3 — Shared provider health, safe recovery and UI integration
+## 2. Retry, failover, and circuit safety
 
-- Production uses Supabase-backed shared provider health state rather than per-Vercel-instance memory. In-memory circuit state is used for isolated tests only.
-- Gemini, Groq and Cloudflare circuit rows are distinct. Only Gemini and Groq are currently registered as usable adapters; Cloudflare remains disabled.
-- The shared service-role RPC controls admission, failure recording, cooldown, a row-locked half-open probe lease, and recovery after a successful probe.
-- Circuit storage failure is fail-closed: a request is not sent using an uncoordinated local health decision.
-- Thresholds and cooldowns are controlled server-side with `AI_CIRCUIT_FAILURE_THRESHOLD`, `AI_CIRCUIT_FAILURE_RATE_THRESHOLD`, `AI_CIRCUIT_MINIMUM_REQUESTS`, `AI_CIRCUIT_WINDOW_SECONDS`, `AI_CIRCUIT_BASE_COOLDOWN_MS`, `AI_CIRCUIT_MAX_COOLDOWN_MS`, and `AI_CIRCUIT_AUTH_COOLDOWN_MS`.
-- The workflow canvas and Playbook starter expose explicit, user-triggered retry for recognized transient provider errors. They preserve the original prompt and CRM choice and display `Retry-After` guidance when the server provides it. They do not create automatic retry loops.
-- Provider keys and routing configuration stay server-side. The frontend does not expose provider secrets or permit arbitrary provider selection.
-- Operational logs allowlist provider IDs, provider-specific model IDs, request/status metadata and token totals. Prompts, responses, credentials and arbitrary provider payloads are excluded.
+- 429 responses respect `Retry-After`; the gateway permits one bounded same-provider retry when the remaining deadline allows it.
+- Transient overload, server, timeout, and network errors use bounded retries/backoff and can move to another eligible provider.
+- Invalid request configuration, provider safety refusals, cancellation, and exhausted deadlines are terminal. An unsafe workflow result can be sent to another provider only through the same downstream workflow validation path; no unvalidated result is accepted.
+- Malformed structured output is not replayed unchanged against the same provider. The workflow generator has one separately bounded input-repair pass for already-registered operations.
+- The logical operation has hard attempt ceilings: eight provider calls total and four per provider across all gateway invocations, including schema repair.
+- Production circuit state is shared through Supabase. Admission, cooldown and half-open probe leases are coordinated; failure to read/write shared circuit state fails closed instead of bypassing the circuit with local instance state.
+- A half-open recovery probe gets one real provider call, without a retry burst or same-provider model fallback.
 
-## Billing and workflow safety
+The gateway records the actual provider/model, status, latency, fallback state and token counters through an allowlisted observer. Prompts, generated content, customer leads, credentials and raw provider payloads are not part of provider-health telemetry.
 
-The gateway reports provider token usage; it does not debit customer AI credits. The workflow generation endpoint checks entitlements before calling a provider and keeps the atomic `consume_ai_generation_usage` RPC after a complete registered graph has passed validation. Provider errors and invalid graphs return before that charge site.
+## 3. Customer-credit invariant
 
-Generation remains draft-only. It does not save, activate or execute a workflow. A user must review and save the generated result separately.
+Workflow generation uses one idempotent logical operation:
 
-Real-estate tenant-owned Gemini credentials and the separate agent tool loop remain server-side and are not redirected to the platform Gemini key. Those flows have their own credential ownership and approvals.
+1. The endpoint validates the request and obtains a stable operation UUID from `Idempotency-Key` (or creates one).
+2. It fingerprints the request and calls `reserve_ai_generation_usage` once, before provider work. Reusing an operation key with different request input is rejected.
+3. Gemini, Groq, Cloudflare, same-provider retries and the one controlled schema-repair pass all share that operation ID and the same reservation.
+4. Provider token/cost usage is collected per provider/model for observability. It is not a second customer-credit debit.
+5. After the complete registry graph and operation inputs validate, the endpoint calls `consume_ai_generation_usage` once to settle the reservation.
+6. Any failure before settlement releases the reservation. Ambiguous settlement responses are resolved against the same operation reservation; callers are told to retry with the same idempotency key, never to start a second operation.
 
-## Server configuration
+The database migration and tests enforce one reservation and one final customer usage event for Gemini-to-Groq fallback. Provider usage telemetry is stored separately from customer usage. A passing contract or database test is not a substitute for observing a live request with real provider credentials.
 
-Required for the default Gemini-only path:
-- `GEMINI_API_KEY`
+## 4. Phase 4 — quality-aware model selection
 
-Optional to enable Groq failover:
-- `GROQ_API_KEY`
+Phase 4 is implemented in the current staging tree:
 
-Optional routing/model controls:
-- `AI_PRIMARY_PROVIDER` (`gemini` or `groq`)
-- `AI_FAILOVER_ORDER` (comma-separated provider IDs)
-- `GEMINI_AI_MODEL`, `GEMINI_FALLBACK_MODEL`
-- `GROQ_AI_MODEL`, `GROQ_FALLBACK_MODEL`
+- The benchmark catalogue contains 20 deterministic, gradable cases per supported task, with task-specific grading and dataset fingerprints.
+- The runner evaluates one provider/model/task at a time, then runs controlled transient-failure recovery probes.
+- Qualification is bound to provider, model, task, benchmark version and exact dataset SHA-256. Qualifications expire after 30 days and are rechecked against current hard thresholds before routing.
+- The qualification policy considers task accuracy, schema validity, graph correctness, tool-call accuracy where applicable, p95 latency, cost per successful operation and recovery rate.
+- Only qualified model/task candidates participate in quality-ranked routing. The configured primary is retained as the limited compatibility route when no qualifications are available and strict primary qualification is disabled. Set `AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION=true` to require a current qualification for the configured primary.
+- If the quality store is unavailable, strict qualification mode does not route a request. Compatibility mode retains only the configured primary without unqualified fallback models.
 
-Optional circuit controls are listed in Phase 3. All provider keys and AI gateway configuration must be server-side environment variables. Do not put provider keys in `NEXT_PUBLIC_*` variables.
+A benchmark run does not automatically prove a provider is production-ready. Use accurate server-side provider pricing in `AI_QUALITY_PRICING_JSON` when the provider response does not report cost. Missing cost coverage intentionally prevents a model from passing the cost qualification threshold.
 
-## Verification boundaries
+## 5. Benchmarking without a local CLI
 
-The PR includes unit/contract tests for adapters, routing, attempt limits, refusal handling, structured output, credit-accounting boundaries, shared circuit behavior, safe logs and the explicit Playbook retry control.
+The repository includes `.github/workflows/ai-quality-benchmark.yml`, a manual-only GitHub Actions workflow. It runs on a GitHub-hosted runner, not on the developer phone. Select one provider and one task, optionally override the model, and choose whether to persist the resulting qualification.
 
-A CI migration replay is not the same as an authenticated Supabase Preview branch. A skipped Supabase Preview check must remain recorded as skipped until an equivalent staging database verification is supplied. No real external Gemini-to-Groq failover, customer acceptance, or feature-branch Vercel deployment is claimed by these tests.
+- The default is a dry-run: it reports metrics but does not write a qualification.
+- Persistence requires the staging Supabase URL and service-role secret, plus the selected provider's secret.
+- The workflow is restricted to the configured staging ref and does not run on every push or pull request.
+- Benchmark inference uses provider tokens and may incur provider charges. Run only the provider/task combinations you intend to qualify.
 
-Phase 4 — quality-aware model selection and task-specific benchmarking — remains separate work.
+**GitHub limitation:** GitHub only exposes the `Run workflow` button when a `workflow_dispatch` workflow file exists on the repository's default branch. This change is staged on the integration branch; making the button available from the Actions tab requires a separate, deliberate addition to the default branch. Do not promote the workflow to `main` as part of this staging-only change.
+
+## 6. Provider health
+
+The workspace Operations area contains **AI provider health** at `/dashboard/operations/providers`. It reads aggregate hourly metrics only and requires the workspace `operations.manage` permission. It reports success rate, 429/503 frequency, average latency, fallback frequency, schema failure rate, token counts, model breakdown, generation credits charged and reservations released.
+
+The health dashboard is observational; it does not allow arbitrary provider selection, expose provider secrets, or trigger external workflow execution. Empty metrics mean no instrumented calls have been recorded in the selected time window—not that a provider is healthy.
+
+## 7. Verification boundaries
+
+The staging code includes adapter, router, failover, circuit, provider-health, quality-routing, benchmark, idempotency and credit-reservation tests. The required integration sequence remains:
+
+1. Exact-head GitHub Actions: tests, lint, type-check and production build.
+2. Exact-head migration replay and pgTAP tests.
+3. Exact-head database service integration.
+4. Provider benchmark runs for each intended provider/task using real server-side credentials; persist only qualifications that pass.
+5. A controlled staging request confirming actual Gemini-to-Groq or Cloudflare failover, one operation ID, one reservation, and one final customer-credit settlement.
+6. Confirm provider-health aggregates show the attempts without recording prompts, credentials or lead data.
+
+Source code and mocked adapter tests establish the implementation contract. They do not establish live provider credentials, external network success, benchmark eligibility, customer acceptance or production readiness. Keep live workflow execution and production changes separately gated.

@@ -8,11 +8,8 @@ on:
       - 'supabase/migrations/**'
       - 'supabase/config.toml'
       - '.github/workflows/migration-replay.yml'
+  # Replay the complete schema on every PR: code-only changes can still depend on SQL contracts.
   pull_request:
-    paths:
-      - 'supabase/migrations/**'
-      - 'supabase/config.toml'
-      - '.github/workflows/migration-replay.yml'
   workflow_dispatch:
 
 permissions:
