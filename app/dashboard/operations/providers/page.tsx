@@ -146,15 +146,20 @@ export default function AIProviderHealthPage(){
     </div>
     <div className="ai-provider-policy">
      <div><label htmlFor="ai-primary-provider">Primary provider</label><select id="ai-primary-provider" value={config.settings.primaryProvider} onChange={e=>changePrimary(e.target.value as ProviderId)}>
-      {providerIds.map(id=><option key={id} value={id} disabled={!providers.find(p=>p.id===id)?.configured}>{label(id)}{providers.find(p=>p.id===id)?.configured?"":" — unconfigured"}</option>)}
+      {providerIds.map(id=>{
+       const optionProvider=providers.find(p=>p.id===id);
+       const unavailable=!optionProvider?.configured;
+       const unqualified=config.strictPrimaryQualification&&optionProvider?.fallbackQualified!==true;
+       return <option key={id} value={id} disabled={unavailable||unqualified}>{label(id)}{unavailable?" — unconfigured":unqualified?" — not qualified":""}</option>;
+      })}
      </select><small>The primary is attempted first for eligible workflow-generation requests.</small></div>
-     <div className="ai-fallback-toggle"><label htmlFor="ai-auto-fallback">Automatic fallback</label><label className="ai-switch"><input id="ai-auto-fallback" type="checkbox" checked={config.settings.autoFallbackEnabled} onChange={e=>setConfig(current=>current?{...current,settings:{...current.settings,autoFallbackEnabled:e.target.checked}}:current)}/><span>{config.settings.autoFallbackEnabled?"Enabled":"Disabled"}</span></label><small>When enabled, eligible alternate providers are attempted after a recoverable primary failure. Quality qualification and circuit protection still apply.</small></div>
+     <div className="ai-fallback-toggle"><label htmlFor="ai-auto-fallback">Automatic fallback</label><label className="ai-switch"><input id="ai-auto-fallback" type="checkbox" checked={config.settings.autoFallbackEnabled} onChange={e=>setConfig(current=>current?{...current,settings:{...current.settings,autoFallbackEnabled:e.target.checked}}:current)}/><span>{config.settings.autoFallbackEnabled?"Enabled":"Disabled"}</span></label><small>When disabled, Rexnora uses only the selected provider and skips alternate providers and backup models. When enabled, alternate providers still need current quality qualification and an available circuit.</small></div>
      <div><label htmlFor="ai-fallback-first">Fallback priority 1</label><select id="ai-fallback-first" value={config.settings.fallbackOrder[0]} onChange={e=>changeFallbackOrder(0,e.target.value as ProviderId)}>{providerIds.filter(id=>id!==config.settings.primaryProvider).map(id=><option key={id} value={id}>{label(id)}</option>)}</select></div>
      <div><label htmlFor="ai-fallback-second">Fallback priority 2</label><select id="ai-fallback-second" value={config.settings.fallbackOrder[1]} onChange={e=>changeFallbackOrder(1,e.target.value as ProviderId)}>{providerIds.filter(id=>id!==config.settings.primaryProvider).map(id=><option key={id} value={id}>{label(id)}</option>)}</select></div>
     </div>
-    {config.strictPrimaryQualification&&<p className="ai-provider-help">Strict primary qualification is enabled. The selected primary must also have a current passing benchmark.</p>}
+    {config.strictPrimaryQualification&&<p className="ai-provider-help">Strict primary qualification is enabled. The selected primary must have a current passing workflow-generation benchmark. Providers without one cannot be selected.</p>}
     {saveMessage&&<p className="ai-provider-good" role="status">{saveMessage}</p>}
-    <div className="ai-provider-save-row"><span>Connection tests do not use Rexnora customer credits. The provider may charge its own API usage.</span><button onClick={()=>void saveSettings()} disabled={saving||!providers.find(p=>p.id===config.settings.primaryProvider)?.configured}>{saving?"Saving…":"Save provider policy"}</button></div>
+    <div className="ai-provider-save-row"><span>Connection tests do not use Rexnora customer credits. The provider may charge its own API usage.</span><button onClick={()=>void saveSettings()} disabled={saving||!providers.find(p=>p.id===config.settings.primaryProvider)?.configured||(config.strictPrimaryQualification&&providers.find(p=>p.id===config.settings.primaryProvider)?.fallbackQualified!==true)}>{saving?"Saving…":"Save provider policy"}</button></div>
     <p className="ai-provider-footnote">Groq and Cloudflare can be configured and connection-tested but will not become automatic workflow-generation fallbacks until their selected models pass the current quality benchmark. A successful connection test is not a quality qualification.</p>
    </>}
   </section>
