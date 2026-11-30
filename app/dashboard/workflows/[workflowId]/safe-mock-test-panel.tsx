@@ -420,6 +420,7 @@ export default function SafeMockTestPanel({
         </button>
         <span>Configuration validation → read-only connection checks → dry-run simulation</span>
       </div>
+      <p className="dry-run-hint">Quota note: every saved mock run uses one workflow execution from the workspace allowance. No AI generation credits are used by the mock-data generator.</p>
 
       {integrationChecks.length === 0 && checkedAt && <p className="dry-run-hint">No external integrations are required by this workflow. Its actions are internal registry operations.</p>}
       {integrationChecks.length > 0 && <div className="mock-integration-results" aria-live="polite">
@@ -432,7 +433,7 @@ export default function SafeMockTestPanel({
           <span><b>{check.label}</b><small>{check.message}</small></span>
           <em>{check.status === "connected" ? "READY" : check.status === "missing" ? "MISSING" : check.status === "unsupported" ? "UNVERIFIED" : "FAILED"}</em>
         </li>)}</ul>
-        {checkedAt && <p className="dry-run-hint">Checked {new Date(checkedAt).toLocaleTimeString()}. Credential checks are read-only; they do not invoke workflow actions.</p>}
+        {checkedAt && <p className="dry-run-hint">Checked {new Date(checkedAt).toLocaleTimeString()}. Credential probes do not invoke workflow actions or change provider business data. They may refresh an expiring token and update Rexnora's internal connection-verification metadata.</p>}
       </div>}
       {integrationCheckError && <p className="dry-run-error" role="alert">{integrationCheckError}</p>}
 
