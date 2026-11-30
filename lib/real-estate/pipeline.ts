@@ -491,7 +491,8 @@ async function sendAgentNotifications(
 
   for (const recipient of recipients) {
     const hash = createHash("sha256").update(recipient, "utf8").digest("hex");
-    if (acceptedHashes.has(hash)) continue;
+    const alreadyAccepted = acceptedHashes.has(hash);
+    let providerResult: { messageId?: string } | null = null;
     const text = [
       "A new real-estate enquiry needs your attention.",
       "",
@@ -513,34 +514,38 @@ async function sendAgentNotifications(
       "Next action: review the enquiry, assign an agent and contact the customer in line with the recorded consent.",
       dashboardUrl,
     ].join("\n");
-    const providerResult = await operation.run(
-      makeNodeContext(
-        { resend: configured.credentials },
-        "real-estate-agent-alert:" + lead.id + ":" + hash.slice(0, 24),
-      ),
-      {
-        to: recipient,
-        subject: "New property enquiry · " + lead.full_name + " · " + score + "/100",
-        text,
-      },
-    );
-    acceptedHashes.add(hash);
-    await updateClaim(db, claim, {
-      agent_notification_accepted_recipient_hashes: [...acceptedHashes],
-    });
+    if (!alreadyAccepted) {
+      providerResult = await operation.run(
+        makeNodeContext(
+          { resend: configured.credentials },
+          "real-estate-agent-alert:" + lead.id + ":" + hash.slice(0, 24),
+        ),
+        {
+          to: recipient,
+          subject: "New property enquiry · " + lead.full_name + " · " + score + "/100",
+          text,
+        },
+      ) as { messageId?: string };
+    }
     const { data: priorAcceptedEvent, error: eventLookupError } = await db.from("real_estate_lead_activities")
       .select("id").eq("workspace_id", claim.workspace_id).eq("lead_id", lead.id)
       .eq("activity_type", "lead.agent_notification_accepted")
       .contains("details", { recipientHash: hash }).limit(1).maybeSingle();
     if (eventLookupError) throw new Error("AGENCY_NOTIFICATION_AUDIT_LOOKUP_FAILED");
     if (!priorAcceptedEvent) {
-      const messageId = providerResult && typeof providerResult === "object" && "messageId" in providerResult && typeof providerResult.messageId === "string" ? providerResult.messageId : null;
+      const messageId = typeof providerResult?.messageId === "string" ? providerResult.messageId : null;
       const { error: eventError } = await db.from("real_estate_lead_activities").insert({
         workspace_id: claim.workspace_id, lead_id: lead.id, actor_user_id: null,
         activity_type: "lead.agent_notification_accepted",
         details: { provider: "resend", recipientHash: hash, providerMessageId: messageId, acceptedAt: new Date().toISOString() },
       });
       if (eventError) throw new Error("AGENCY_NOTIFICATION_AUDIT_WRITE_FAILED");
+    }
+    if (!alreadyAccepted) {
+      acceptedHashes.add(hash);
+      await updateClaim(db, claim, {
+        agent_notification_accepted_recipient_hashes: [...acceptedHashes],
+      });
     }
   }
   return { ok: true as const };
@@ -612,10 +617,6 @@ async function processTerminalFailureNotification(db: ServiceClient, claim: Pipe
         );
         messageId = result && typeof result === "object" && "messageId" in result && typeof result.messageId === "string"
           ? result.messageId : null;
-        acceptedHashes.add(hash);
-        await updateClaim(db, claim, {
-          terminal_failure_notification_accepted_recipient_hashes: [...acceptedHashes],
-        });
       } catch (sendError) {
         return {
           ok: false as const,
@@ -650,6 +651,12 @@ async function processTerminalFailureNotification(db: ServiceClient, claim: Pipe
         },
       });
       if (eventError) throw new Error("TERMINAL_FAILURE_AUDIT_WRITE_FAILED");
+    }
+    if (!acceptedHashes.has(hash)) {
+      acceptedHashes.add(hash);
+      await updateClaim(db, claim, {
+        terminal_failure_notification_accepted_recipient_hashes: [...acceptedHashes],
+      });
     }
   }
 
