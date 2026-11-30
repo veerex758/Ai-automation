@@ -384,3 +384,29 @@ test("normalized provider rejection code and parameter remain allowlisted withou
   assert.equal("prompt" in record, false);
   assert.equal("apiKey" in record, false);
 });
+
+
+test("provider rejection reason code is a strict enum and never permits raw message text", () => {
+  let output = "";
+  logOperationalEvent({
+    event: "workflow_generation",
+    requestId,
+    route: "/api/ai/generate-workflow",
+    outcome: "failure",
+    statusCode: 400,
+    errorCode: "AI_INVALID_REQUEST",
+    provider: "groq",
+    model: "openai/gpt-oss-120b",
+    providerParam: "reasoning_format",
+    providerMessageCategory: "unsupported_parameter",
+    providerMessageCode: "unsupported_reasoning_format",
+    providerMessage: "raw text with account or customer details",
+    prompt: "must not be included",
+  }, value => { output = value; });
+  const record = JSON.parse(output);
+  assert.equal(record.providerParam, "reasoning_format");
+  assert.equal(record.providerMessageCode, "unsupported_reasoning_format");
+  assert.equal(record.providerMessageCategory, "unsupported_parameter");
+  assert.equal("providerMessage" in record, false);
+  assert.equal("prompt" in record, false);
+});
