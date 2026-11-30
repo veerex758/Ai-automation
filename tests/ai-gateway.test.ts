@@ -1361,20 +1361,21 @@ test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict loc
     },
   }, context);
   assert.equal(sent?.temperature, 0.6);
-  assert.equal("response_format" in (sent || {}), false);
+  assert.deepEqual(sent?.response_format, { type: "json_object" });
+  assert.equal(sent?.reasoning_format, "hidden");
   const messages = sent?.messages as Array<{ role: string; content: string }>;
   assert.match(messages[0].content, /exactly one valid JSON object/i);
   assert.equal(result.output && typeof result.output, "object");
 });
 
-test("provider error classifier preserves exact normalized unsupported parameter and response-format codes", async () => {
+test("provider error classifier preserves exact normalized reasoning-format requirements", async () => {
   const provider = createGroqProvider({
     env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
     fetchImpl: async () => new Response(JSON.stringify({
       error: {
-        message: "The response_format parameter is not supported for this model.",
+        message: "reasoning_format must be hidden or parsed when response_format is json_object.",
         type: "invalid_request_error",
-        param: "response_format",
+        param: "reasoning_format",
       },
     }), { status: 400, headers: { "x-request-id": "groq-response-format-400" } }),
   });
@@ -1382,8 +1383,8 @@ test("provider error classifier preserves exact normalized unsupported parameter
     provider.generateStructured({ systemPrompt: "Return JSON.", prompt: "Create a plan." }, context),
     (error: unknown) => error instanceof AIProviderError &&
       error.code === "AI_INVALID_REQUEST" &&
-      error.providerParam === "response_format" &&
-      error.providerMessageCode === "unsupported_response_format" &&
+      error.providerParam === "reasoning_format" &&
+      error.providerMessageCode === "unsupported_reasoning_format" &&
       error.providerMessageCategory === "unsupported_parameter" &&
       error.providerRequestId === "groq-response-format-400",
   );
