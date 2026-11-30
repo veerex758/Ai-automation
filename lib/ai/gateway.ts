@@ -285,6 +285,8 @@ export function createAIGateway(
           result = await invoke(provider, model, attemptContext);
         } catch (caught) {
           const error = normalizeProviderError(caught, provider.id, context.signal);
+          // This circuit measures transport availability. A provider 2xx with
+          // invalid JSON/schema is a model-quality failure, not an outage.
           const countAsFailure = isCircuitFailure(error);
           let snapshot;
           try {
