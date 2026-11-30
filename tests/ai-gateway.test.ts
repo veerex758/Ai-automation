@@ -1097,6 +1097,40 @@ test("gateway fails over from malformed Gemini structured JSON to validated Groq
 });
 
 
+
+test("workspace-scoped in-memory circuits do not cross-contaminate BYOK credentials", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const policy = { ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 };
+  await store.record("cloudflare", {
+    success: false, statusCode: 429, retryAfterMs: 60_000, probe: false, policy,
+  }, "11111111-1111-4111-8111-111111111111");
+
+  const affectedWorkspace = await store.acquire(
+    "cloudflare", policy, "11111111-1111-4111-8111-111111111111",
+  );
+  const otherWorkspace = await store.acquire(
+    "cloudflare", policy, "22222222-2222-4222-8222-222222222222",
+  );
+  const platform = await store.acquire("cloudflare", policy, "platform");
+
+  assert.equal(affectedWorkspace.allowed, false);
+  assert.equal(affectedWorkspace.state, "open");
+  assert.equal(otherWorkspace.allowed, true);
+  assert.equal(otherWorkspace.state, "closed");
+  assert.equal(platform.allowed, true);
+  assert.equal(platform.state, "closed");
+});
+
+test("provider 2xx output-quality failures do not poison the infrastructure circuit", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const policy = { ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 };
+  const storeFailure = await store.record("groq", {
+    success: true, statusCode: 200, probe: false, policy,
+  }, "platform");
+  assert.equal(storeFailure.state, "closed");
+  assert.equal(storeFailure.consecutiveFailures, 0);
+});
+
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
   const store = new InMemoryCircuitBreakerStore();
   const policy = {
