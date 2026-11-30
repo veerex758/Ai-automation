@@ -127,6 +127,22 @@ test("workspace BYOK provider keys are only marked ready after a successful dire
   assert.match(route, /customerCreditsCharged: 0/);
 });
 
+test("provider connection tests acquire and record the same scoped health circuit as generation", () => {
+  const route = read("app/api/operations/providers/test/route.ts");
+  const gateway = read("lib/ai/gateway.ts");
+  assert.match(route, /new SupabaseCircuitBreakerStore\(circuitScopeKey\)/);
+  assert.match(route, /credentialSource === "workspace" \? access\.workspace\.id : "platform"/);
+  assert.match(route, /await circuitStore\.acquire\(provider, circuitPolicy, circuitScopeKey\)/);
+  assert.match(route, /if \(!circuitAdmission\.allowed\)/);
+  assert.match(route, /probe: circuitAdmission\.probe/);
+  assert.match(route, /await circuitStore\.record\(provider/);
+  assert.match(route, /success: !isAIProviderAvailabilityFailure\(error\)/);
+  assert.match(route, /getAICircuitPolicy\(process\.env\)/);
+  assert.match(gateway, /export function isAIProviderAvailabilityFailure/);
+  assert.match(gateway, /export function getAICircuitPolicy/);
+  assert.match(route, /customerCreditsCharged: 0/);
+});
+
 
 test("Cloudflare Workers AI uses a read-only credential validation endpoint in workspace connections", () => {
   const route = read("app/api/integrations/workspace/test/route.ts");

@@ -6,6 +6,8 @@ import { getWorkspaceAIProviderSettings } from "@/lib/ai/provider-settings";
 import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import { createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { normalizeProviderError } from "@/lib/ai/errors";
+import { SupabaseCircuitBreakerStore, type CircuitAdmission } from "@/lib/ai/circuit-breaker";
+import { getAICircuitPolicy, isAIProviderAvailabilityFailure } from "@/lib/ai/gateway";
 import { AI_PROVIDER_IDS, type ManagedAIProviderId } from "@/lib/ai/provider-settings";
 
 export const runtime = "nodejs";
@@ -75,6 +77,39 @@ export async function POST(request: Request) {
     }, { headers });
   }
 
+  // Connectivity tests are real provider probes, not merely credential checks.
+  // Use the exact same health scope as generation: workspace UUID for saved BYOK,
+  // and platform for Rexnora-managed credentials.
+  const circuitScopeKey = credentialSource === "workspace" ? access.workspace.id : "platform";
+  const circuitStore = new SupabaseCircuitBreakerStore(circuitScopeKey);
+  const circuitPolicy = getAICircuitPolicy(process.env);
+  let circuitAdmission: CircuitAdmission;
+  try {
+    circuitAdmission = await circuitStore.acquire(provider, circuitPolicy, circuitScopeKey);
+  } catch {
+    return NextResponse.json({
+      success: false,
+      provider,
+      code: "AI_PROVIDER_CIRCUIT_UNAVAILABLE",
+      reason: "Rexnora could not safely read shared provider health. The provider test was not sent.",
+      billingMode: settings.billingMode,
+      credentialSource,
+      customerCreditsCharged: 0,
+    }, { status: 503, headers });
+  }
+  if (!circuitAdmission.allowed) {
+    return NextResponse.json({
+      success: false,
+      provider,
+      code: "AI_PROVIDER_COOLDOWN",
+      retryAfterMs: circuitAdmission.retryAfterMs,
+      reason: "Another health probe is active or this provider is still cooling down. Retry after the indicated delay.",
+      billingMode: settings.billingMode,
+      credentialSource,
+      customerCreditsCharged: 0,
+    }, { status: 503, headers });
+  }
+
   const started = Date.now();
   try {
     const result = await adapter.generateText({
@@ -91,6 +126,20 @@ export async function POST(request: Request) {
       timeoutMs: 8_000,
       deadlineAt: started + 8_500,
     });
+    try {
+      await circuitStore.record(provider, {
+        success: true,
+        statusCode: 200,
+        probe: circuitAdmission.probe,
+        policy: circuitPolicy,
+      }, circuitScopeKey);
+    } catch {
+      return NextResponse.json({
+        success: false, provider, code: "AI_PROVIDER_CIRCUIT_UNAVAILABLE",
+        reason: "The provider answered, but Rexnora could not persist its health result. The connection was not marked recovered.",
+        customerCreditsCharged: 0,
+      }, { status: 503, headers });
+    }
     if (useWorkspaceCredential && keyStatus.connectionId) {
       const { error: updateError } = await createAdminClient().from("workspace_integrations").update({
         status: "connected",
@@ -121,8 +170,27 @@ export async function POST(request: Request) {
   } catch (caught) {
     const error = normalizeProviderError(caught, provider);
     const providerStatus = error.providerStatus ?? error.status ?? null;
+    try {
+      // HTTP 4xx request/model incompatibilities prove endpoint availability,
+      // while auth/rate-limit/overload/timeout/network failures count against health.
+      await circuitStore.record(provider, {
+        success: !isAIProviderAvailabilityFailure(error),
+        statusCode: providerStatus ?? 502,
+        retryAfterMs: error.retryAfterMs,
+        probe: circuitAdmission.probe,
+        policy: circuitPolicy,
+      }, circuitScopeKey);
+    } catch {
+      return NextResponse.json({
+        success: false, provider, code: "AI_PROVIDER_CIRCUIT_UNAVAILABLE",
+        reason: "The provider test failed and Rexnora could not persist the health result.",
+        billingMode: settings.billingMode,
+        credentialSource,
+        customerCreditsCharged: 0,
+      }, { status: 503, headers });
+    }
     if (useWorkspaceCredential && keyStatus.connectionId &&
-        (providerStatus === 401 || providerStatus === 403 || !keyStatus.verified)) {
+        (providerStatus === 401 || providerStatus === 403 || error.code === "AI_INVALID_REQUEST" || !keyStatus.verified)) {
       await createAdminClient().from("workspace_integrations").update({
         status: "needs_attention",
         last_tested_at: new Date().toISOString(),
