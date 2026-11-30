@@ -12,6 +12,7 @@ test("workspace provider settings are private and seeded for existing and future
   assert.match(sql, /grant all on public\.workspace_ai_provider_settings to service_role/i);
   assert.match(sql, /insert into public\.workspace_ai_provider_settings\(workspace_id\)/i);
   assert.match(sql, /after insert on public\.workspaces/i);
+  assert.match(sql, /set search_path = ''/i);
   assert.match(sql, /primary_provider in \('gemini', 'groq', 'cloudflare'\)/);
   assert.match(sql, /auto_fallback_enabled boolean not null default true/i);
 });
