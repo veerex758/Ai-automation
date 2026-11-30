@@ -6,6 +6,8 @@ import type { AIProviderId, AITextRequest } from "./types";
  * recovery because Rexnora cannot prove that they can fit the request.
  */
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
+  "gemini:gemini-3.8-flash": 1_048_576,
+  "gemini:gemini-3.5-flash-lite": 1_048_576,
   "gemini:gemini-3.5-flash": 1_048_576,
   "gemini:gemini-3.6-flash": 1_048_576,
   "gemini:gemini-3.7-flash": 1_048_576,
