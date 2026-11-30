@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-type ActivePage = "overview" | "ai-assistant" | "workflows" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces" | "dashboards" | "operations" | "providers" | "recovery" | "marketplace-review";
+type ActivePage = "overview" | "workflows" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces" | "dashboards" | "operations" | "providers" | "recovery" | "marketplace-review";
 
 const groups = [
   { label: "WORKSPACE", items: [
@@ -10,7 +10,6 @@ const groups = [
     { label: "Activity logs", icon: "◷", href: "/dashboard/activity", key: "activity" },
   ] },
   { label: "BUILD", items: [
-    { label: "AI builder", icon: "✳", href: "/dashboard/ai-assistant", key: "ai-assistant" },
     { label: "Playbooks", icon: "◇", href: "/dashboard/playbooks", key: "playbooks" },
     { label: "AI agents", icon: "✺", href: "/dashboard/agents", key: "agents" },
     { label: "Templates", icon: "▧", href: "/dashboard/templates", key: "templates" },
@@ -44,6 +43,6 @@ export default function DashboardSidebar({ activePage, workspaceName = "Your wor
         {group.items.map(item => <Link key={item.key} href={item.href} aria-current={activePage === item.key ? "page" : undefined} className={activePage === item.key ? "side-link selected" : "side-link"}><span className="side-icon">{item.icon}</span>{item.label}</Link>)}
       </section>)}
     </nav>
-    <div className="sidebar-bottom"><div className="help-card"><span className="help-icon">✳</span><strong>Build with confidence</strong><p>Describe a task, review the workflow draft, then choose what happens next.</p><Link href="/dashboard/ai-assistant">Open AI builder ↗</Link></div></div>
+    <div className="sidebar-bottom"><div className="help-card"><span className="help-icon">✳</span><strong>Build with confidence</strong><p>Describe the outcome, review the process, and choose what happens next.</p><Link href="/dashboard/playbooks/new">Create a Playbook ↗</Link></div></div>
   </aside>;
 }
