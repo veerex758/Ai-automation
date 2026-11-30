@@ -1,54 +1,118 @@
 import type { AIProviderId, AITextRequest } from "./types";
 
 /**
- * Conservative model context ceilings used only for deciding whether a
- * different provider can safely receive an input rejected with HTTP 413.
- * Unknown/custom models fail closed and are never selected for this recovery.
- *
- * Sources:
- * - Groq GPT-OSS 120B/20B: 131,072-token context windows
- *   (https://console.groq.com/docs/model/openai/gpt-oss-120b).
- * - Cloudflare Llama 3.3 70B: 24,000-token context window
- *   (https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/).
+ * Context windows are provider/model facts, not inferred from a model family.
+ * Unknown/custom models are measured but fail closed for alternate-provider
+ * recovery because Rexnora cannot prove that they can fit the request.
  */
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
+  "gemini:gemini-3.8-flash": 1_048_576,
+  "gemini:gemini-3.5-flash-lite": 1_048_576,
+  "gemini:gemini-3.5-flash": 1_048_576,
+  "gemini:gemini-3.6-flash": 1_048_576,
+  "gemini:gemini-3.7-flash": 1_048_576,
   "groq:openai/gpt-oss-120b": 131_072,
   "groq:openai/gpt-oss-20b": 131_072,
+  "groq:llama-3.3-70b-versatile": 131_072,
   "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast": 24_000,
 };
 
+export const AI_CONTEXT_UTILIZATION_LIMIT = 0.82;
+export const AI_CONTEXT_FIXED_SAFETY_TOKENS = 512;
+
+export type SerializedRequestBudget = {
+  requestBytes: number;
+  estimatedInputTokens: number;
+  outputTokenBudget: number;
+  contextWindowTokens?: number;
+  maxSafeInputTokens?: number;
+  fitsContext: boolean;
+};
+
 /**
- * UTF-8 bytes are a deliberately conservative upper bound for token count:
- * unlike a heuristic chars/4 estimate, this does not undercount compact code,
- * JSON schemas, or non-English content. Add fixed room for message framing.
+ * A tokenizer-independent conservative estimate for JSON-heavy prompts.
+ * Long identifier/key runs are split at three characters, while JSON
+ * punctuation and non-whitespace symbols each count as a token. We deliberately
+ * bias high; the provider's returned usage remains the authoritative count.
  */
+export function estimateSerializedInputTokens(serializedRequest: string): number {
+  const pieces = serializedRequest.match(/[\p{L}\p{N}_]+|[^\s]/gu) ?? [];
+  let estimated = 0;
+  for (const piece of pieces) {
+    if (/^[\p{L}\p{N}_]+$/u.test(piece)) {
+      estimated += Math.max(1, Math.ceil(Array.from(piece).length / 3));
+    } else {
+      estimated += 1;
+    }
+  }
+  return Math.ceil(estimated * 1.12) + AI_CONTEXT_FIXED_SAFETY_TOKENS;
+}
+
 export function estimateInputTokenUpperBound(request: AITextRequest & {
   schema?: unknown;
   tools?: unknown;
 }): number {
-  const parts = [
-    request.systemPrompt ?? "",
-    request.prompt ?? "",
-    request.schema === undefined ? "" : JSON.stringify(request.schema),
-    request.tools === undefined ? "" : JSON.stringify(request.tools),
-  ];
-  const content = parts.join("\n");
-  return new TextEncoder().encode(content).length + 512;
+  const serialized = JSON.stringify({
+    systemPrompt: request.systemPrompt ?? "",
+    prompt: request.prompt ?? "",
+    schema: request.schema,
+    tools: request.tools,
+  });
+  return estimateSerializedInputTokens(serialized);
 }
 
-/** True only when a known model has room for the full input and output budget. */
+export function measureSerializedAIRequest(
+  provider: AIProviderId,
+  model: string,
+  serializedRequestBody: string,
+  outputTokenBudget: number,
+): SerializedRequestBudget {
+  const requestBytes = new TextEncoder().encode(serializedRequestBody).length;
+  const estimatedInputTokens = estimateSerializedInputTokens(serializedRequestBody);
+  const contextWindowTokens = MODEL_CONTEXT_LIMITS[provider + ":" + model];
+  if (contextWindowTokens === undefined) {
+    return {
+      requestBytes,
+      estimatedInputTokens,
+      outputTokenBudget,
+      fitsContext: true,
+    };
+  }
+
+  const maxSafeInputTokens = Math.max(
+    0,
+    Math.floor(contextWindowTokens * AI_CONTEXT_UTILIZATION_LIMIT) -
+      Math.max(0, outputTokenBudget) -
+      AI_CONTEXT_FIXED_SAFETY_TOKENS,
+  );
+  return {
+    requestBytes,
+    estimatedInputTokens,
+    outputTokenBudget,
+    contextWindowTokens,
+    maxSafeInputTokens,
+    fitsContext: estimatedInputTokens <= maxSafeInputTokens,
+  };
+}
+
+/** True only when a known model can hold input, output reserve and safety margin. */
 export function modelCanFitRequest(
   provider: AIProviderId,
   model: string,
-  inputTokenUpperBound: number,
+  estimatedInputTokens: number,
   maxOutputTokens: number,
 ): boolean {
-  const limit = MODEL_CONTEXT_LIMITS[provider + ":" + model];
-  if (limit === undefined) return false;
-  return Number.isSafeInteger(limit) &&
-    Number.isSafeInteger(inputTokenUpperBound) &&
-    Number.isSafeInteger(maxOutputTokens) &&
-    inputTokenUpperBound >= 0 &&
-    maxOutputTokens >= 0 &&
-    inputTokenUpperBound + maxOutputTokens <= limit;
+  const contextWindowTokens = MODEL_CONTEXT_LIMITS[provider + ":" + model];
+  if (contextWindowTokens === undefined ||
+      !Number.isSafeInteger(estimatedInputTokens) ||
+      !Number.isSafeInteger(maxOutputTokens) ||
+      estimatedInputTokens < 0 ||
+      maxOutputTokens < 0) return false;
+  const maxSafeInputTokens = Math.max(
+    0,
+    Math.floor(contextWindowTokens * AI_CONTEXT_UTILIZATION_LIMIT) -
+      maxOutputTokens -
+      AI_CONTEXT_FIXED_SAFETY_TOKENS,
+  );
+  return estimatedInputTokens <= maxSafeInputTokens;
 }

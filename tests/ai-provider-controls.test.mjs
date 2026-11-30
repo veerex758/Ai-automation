@@ -142,7 +142,7 @@ test("oversized provider responses preserve credit reservations in credits mode 
   const route = read("app/api/ai/generate-workflow/route.ts");
   const gateway = read("lib/ai/workspace-gateway.ts");
   assert.match(route, /AI_REQUEST_TOO_LARGE: \{ status: 413,/);
-  assert.match(route, /selected AI provider rejected this request because its payload is too large/i);
+  assert.match(route, /measured the complete Business outcome request and it exceeds this model’s safe context capacity/i);
   assert.match(route, /if \(providerSettings\.billingMode === "rexnora_credits"\)/);
   assert.match(route, /rpc\("reserve_ai_generation_usage"/);
   assert.match(route, /rpc\("release_ai_generation_usage"/);

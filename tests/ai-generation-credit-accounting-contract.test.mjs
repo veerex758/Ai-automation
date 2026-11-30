@@ -127,3 +127,21 @@ test("ambiguous settlement responses are resolved with the same operation reserv
   assert.match(route, /Reuse the same Idempotency-Key/);
   assert.doesNotMatch(route, /Usage settlement is unavailable\. Your AI credit was not charged/);
 });
+
+test("Business outcome planning uses the same measured generation stage in BYOK and credit billing modes", async () => {
+  const generator = readFileSync(new URL("../lib/workflows/ai-workflow-generator.cjs", import.meta.url), "utf8");
+  const billingGate = route.indexOf('if (providerSettings.billingMode === "rexnora_credits")');
+  const generation = route.indexOf("await generateWorkflow({");
+  assert.ok(billingGate > 0 && generation > billingGate);
+  assert.match(route, /stage: args\.stage/);
+  assert.match(route, /providerAttemptObserver\?\.\(attempt, args\.task, args\.stage\)/);
+  assert.match(generator, /stage: "business_outcome"/);
+  assert.match(generator, /stage: "schema_repair"/);
+  // Provider request construction is outside the billing-mode conditional;
+  // credits mode adds one reservation/settlement lifecycle, while BYOK skips it.
+  assert.match(route, /const gatewayGenerateStructured = async \(args:/);
+  assert.match(route, /const result = await gatewayForRequest\.generateStructured\(/);
+  assert.match(route, /if \(providerSettings\.billingMode === "rexnora_credits"\) \{/);
+  assert.equal((route.match(/reserve_ai_generation_usage/g) || []).length, 1);
+  assert.equal((route.match(/consume_ai_generation_usage/g) || []).length, 1);
+});
