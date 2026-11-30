@@ -1163,6 +1163,11 @@ test("workspace fallback policy keeps only its selected primary when automatic f
   const routes = routeAIRequests("workflow_generation", registry, primaryEnv);
   assert.deepEqual(routes.map((route) => route.provider.id), ["gemini"]);
   assert.deepEqual(routes[0].fallbackModels, []);
+
+  const groqEnv = { ...primaryEnv, AI_PRIMARY_PROVIDER: "groq", AI_FAILOVER_ORDER: "gemini,cloudflare" };
+  const groqRoutes = routeAIRequests("workflow_generation", createDefaultAIProviderRegistry(groqEnv), groqEnv);
+  assert.deepEqual(groqRoutes.map((route) => route.provider.id), ["groq"]);
+  assert.deepEqual(groqRoutes[0].fallbackModels, []);
 });
 
 test("workspace primary selection and fallback ordering are respected when fallback is enabled", () => {
