@@ -1131,6 +1131,28 @@ test("provider 2xx output-quality failures do not poison the infrastructure circ
   assert.equal(storeFailure.consecutiveFailures, 0);
 });
 
+
+test("HTTP 200 malformed structured output does not open the provider availability circuit", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const registry = new AIProviderRegistry();
+  registry.register(createGeminiProvider({
+    env,
+    fetchImpl: fakeFetch({
+      choices: [{ message: { content: "not-json" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 },
+    }),
+  }));
+  const gateway = createAIGateway(registry, env, store);
+  await assert.rejects(
+    gateway.generateStructured({ prompt: "Return JSON." }, { ...context, task: "workflow_generation" }),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_INVALID_JSON",
+  );
+  const admission = await store.acquire("gemini", DEFAULT_CIRCUIT_POLICY);
+  assert.equal(admission.allowed, true);
+  assert.equal(admission.state, "closed");
+  assert.equal(admission.consecutiveFailures, 0);
+});
+
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
   const store = new InMemoryCircuitBreakerStore();
   const policy = {
