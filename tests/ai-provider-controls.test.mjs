@@ -114,3 +114,13 @@ test("workspace BYOK provider keys are only marked ready after a successful dire
   assert.match(route, /last_test_status: "failed"/);
   assert.match(route, /customerCreditsCharged: 0/);
 });
+
+
+test("Cloudflare Workers AI uses a read-only credential validation endpoint in workspace connections", () => {
+  const route = read("app/api/integrations/workspace/test/route.ts");
+  const page = read("app/dashboard/connections/page.tsx");
+  assert.match(route, /"groq", "cloudflare", "perplexity"/);
+  assert.match(route, /accounts\/" \+ encodeURIComponent\(account\) \+ "\/ai\/models\/search\?per_page=1/);
+  assert.match(route, /Workers AI Read or Write permission/);
+  assert.match(page, /cloudflare: \{ label: "Cloudflare Workers AI"/);
+});
