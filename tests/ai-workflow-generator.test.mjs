@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateWorkflow, repairRegistryStepInputs, extractJson } from "../lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, repairRegistryStepInputs, extractJson, compactPlanningCatalog, MAX_REGISTRY_SYSTEM_PROMPT_BYTES } from "../lib/workflows/ai-workflow-generator.cjs";
 const validDefinition = { version: 1, edges: [], nodes: [{ id: "trigger-1", type: "trigger", title: "Start manually", description: "Start event", settings: { event: "manual" } }] };
 const env = { GEMINI_API_KEY: "test-secret", GEMINI_API_BASE_URL: "https://ai.example.test/v1", GEMINI_AI_MODEL: "gemini-test-model", NODE_ENV: "test" };
 const fakeFetch = (payload, status = 200) => async (_url, options) => {
@@ -633,4 +633,107 @@ test("schema repair rejects changed step identities and does not retry malformed
     },
   }), /AI_SCHEMA_REPAIR_INVALID_RESPONSE/);
   assert.equal(calls, 1);
+});
+
+
+test("planner catalog compaction preserves every registered operation and validation schema", () => {
+  const catalog = [{
+    id: "crm",
+    name: "CRM",
+    icon: "database",
+    category: "sales",
+    auth: { type: "oauth2", scopes: ["contacts.write"] },
+    triggers: [{
+      id: "created",
+      name: "Contact created",
+      description: "A new CRM contact is created.",
+      inputSchema: {
+        title: "Trigger input",
+        type: "object",
+        properties: {
+          email: { type: "string", format: "email", description: "Contact email", default: "sample@example.com" },
+        },
+        required: ["email"],
+        additionalProperties: false,
+        examples: [{ email: "sample@example.com" }],
+      },
+      outputSchema: {
+        type: "object",
+        properties: { contactId: { type: "string", minLength: 1 } },
+        readOnly: true,
+      },
+    }],
+    actions: [
+      {
+        id: "search_contacts",
+        name: "Search contacts",
+        description: "Find a contact by exact email.",
+        inputSchema: {
+          type: "object",
+          properties: { email: { type: "string", format: "email", minLength: 3, maxLength: 254 } },
+          required: ["email"],
+          additionalProperties: false,
+          title: "Search input",
+        },
+        outputSchema: { type: "object", properties: { matches: { type: "array", items: { type: "object" } } } },
+      },
+      {
+        id: "execute",
+        name: "Create contact",
+        description: "Create one contact.",
+        inputSchema: {
+          type: "object",
+          properties: { email: { type: "string" }, firstName: { type: "string", minLength: 1 } },
+          required: ["email", "firstName"],
+          additionalProperties: false,
+        },
+        outputSchema: { type: "object", properties: { id: { type: "string" } } },
+      },
+    ],
+  }];
+
+  const compact = compactPlanningCatalog(catalog);
+  assert.equal(compact.length, 1);
+  assert.equal(compact[0].id, "crm");
+  assert.deepEqual(compact[0].triggers.map((operation) => operation.id), ["created"]);
+  assert.deepEqual(compact[0].actions.map((operation) => operation.id), ["search_contacts", "execute"]);
+  assert.deepEqual(compact[0].actions[0].inputSchema.required, ["email"]);
+  assert.equal(compact[0].actions[0].inputSchema.properties.email.format, "email");
+  assert.equal(compact[0].actions[0].inputSchema.properties.email.maxLength, 254);
+  assert.equal(compact[0].triggers[0].outputSchema.properties.contactId.minLength, 1);
+  assert.equal(compact[0].triggers[0].inputSchema.properties.email.description, "Contact email");
+  assert.equal("default" in compact[0].triggers[0].inputSchema.properties.email, false);
+  assert.equal("title" in compact[0].actions[0].inputSchema, false);
+  assert.equal("examples" in compact[0].triggers[0].inputSchema, false);
+  assert.equal("readOnly" in compact[0].triggers[0].outputSchema, false);
+  assert.equal("icon" in compact[0], false);
+  assert.equal("auth" in compact[0], false);
+  assert.ok(JSON.stringify(compact).length < JSON.stringify(catalog).length);
+});
+
+test("registry planner refuses an over-budget context instead of truncating operations", async () => {
+  let called = false;
+  const largeCatalog = [{
+    id: "large",
+    name: "Large node",
+    triggers: [],
+    actions: [{
+      id: "all_fields",
+      name: "All fields",
+      description: "x".repeat(MAX_REGISTRY_SYSTEM_PROMPT_BYTES + 1000),
+      inputSchema: { type: "object", properties: { value: { type: "string" } } },
+      outputSchema: { type: "object", properties: { result: { type: "string" } } },
+    }],
+  }];
+  await assert.rejects(generateWorkflow({
+    prompt: "Build a workflow",
+    nodeCatalog: largeCatalog,
+    mode: "registry",
+    env,
+    gatewayGenerateStructured: async () => {
+      called = true;
+      return { parsed: { registrySteps: [], edges: [] }, modelUsed: "test", fallbackUsed: false };
+    },
+  }), /AI_CONTEXT_TOO_LARGE/);
+  assert.equal(called, false);
 });
