@@ -32,7 +32,7 @@ test("benchmark offers one provider and one task per run, with bounded recovery 
 
 test("benchmark defaults to dry-run and requires secure metering configuration before persistence", () => {
   assert.match(workflow, /persist_qualification:[\s\S]*default: false/);
-  assert.match(workflow, /args\.\+=\s*\(\s*"--dry-run=true"\s*\)/);
+  assert.match(workflow, /args\+=\s*\(\s*"--dry-run=true"\s*\)/);
   assert.match(workflow, /SUPABASE_SERVICE_ROLE_KEY/);
   assert.match(workflow, /AI_QUALITY_PRICING_JSON/);
   assert.match(workflow, /secrets\.GEMINI_API_KEY/);
