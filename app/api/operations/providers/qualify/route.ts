@@ -111,6 +111,7 @@ async function runBusinessOutcome(
   provider: AIProvider,
   env: Record<string, string | undefined>,
   benchmarkCase: AIQualityCase,
+  workspaceId: string,
   circuitStore: ProviderCircuitBreakerStore,
   faultOnce = false,
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
@@ -139,6 +140,7 @@ async function runBusinessOutcome(
     env,
     circuitStore,
     noQualificationStore,
+    workspaceId,
   );
   const operationId = randomUUID();
   const startedAt = Date.now();
@@ -278,7 +280,7 @@ export async function POST(request: NextRequest) {
   const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
   const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
     try {
-      return await runBusinessOutcome(provider, env, benchmarkCase, circuitStore);
+      return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore);
     } catch {
       return {
         observation: { schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false, latencyMs: 8_500, costUsd: null } as Observation,
@@ -290,11 +292,11 @@ export async function POST(request: NextRequest) {
 
   const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, circuitStore, true);
+      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, true);
       return true;
     } catch {
       try {
-        await runBusinessOutcome(provider, env, benchmarkCase, circuitStore, false);
+        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, false);
         return true;
       } catch {
         return false;
