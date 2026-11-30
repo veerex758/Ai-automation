@@ -9,7 +9,12 @@ type ProviderStatus = {
   name: string;
   model: string;
   configured: boolean;
-  configurationStatus: "configured" | "unconfigured";
+  configurationStatus: "configured" | "unconfigured" | "unavailable";
+  credentialSource?: "workspace" | "rexnora";
+  keySaved?: boolean;
+  keyVerified?: boolean;
+  keyConnectionId?: string | null;
+  credentialError?: string | null;
   missingCredentials: string[];
   capabilities: { text: boolean; structuredOutput: boolean; toolCalling: boolean };
   circuitState: "closed" | "open" | "half_open" | "unknown";
@@ -24,6 +29,7 @@ type ProviderStatus = {
   reasons: string[];
 };
 type Settings = {
+  billingMode: "rexnora_credits" | "byok";
   primaryProvider: ProviderId;
   autoFallbackEnabled: boolean;
   fallbackOrder: ProviderId[];
@@ -43,7 +49,9 @@ type TestResult = {
   durationMs?: number;
   customerCreditsCharged?: number;
   note?: string;
+  billingMode?: "rexnora_credits" | "byok";
 };
+type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
 type Model={model:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number};
 type Provider={provider:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number;totalTokens:number;creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;models:Model[]};
 type HealthData={windowHours:number;since:string;until:string;generatedAt:string;providers:Provider[];creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;note:string};
@@ -57,6 +65,8 @@ export default function AIProviderHealthPage(){
  const [config,setConfig]=useState<ConfigData|null>(null),[configLoading,setConfigLoading]=useState(true),[configError,setConfigError]=useState("");
  const [saving,setSaving]=useState(false),[saveMessage,setSaveMessage]=useState("");
  const [testing,setTesting]=useState<ProviderId|null>(null),[testResults,setTestResults]=useState<Partial<Record<ProviderId,TestResult>>>({});
+ const [credentialInputs,setCredentialInputs]=useState<Record<ProviderId,CredentialInput>>({gemini:{apiKey:"",accountId:"",apiToken:""},groq:{apiKey:"",accountId:"",apiToken:""},cloudflare:{apiKey:"",accountId:"",apiToken:""}});
+ const [savingCredential,setSavingCredential]=useState<ProviderId|null>(null),[credentialMessages,setCredentialMessages]=useState<Partial<Record<ProviderId,string>>>({});
  const loadHealth=useCallback(async()=>{
   setLoading(true);setError("");
   try{const r=await fetch("/api/operations/providers?hours="+hours,{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load provider health.");setData(d as HealthData);}
@@ -87,8 +97,27 @@ export default function AIProviderHealthPage(){
    const r=await fetch("/api/operations/providers/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider:id})});
    const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not test provider.");
    setTestResults(current=>({...current,[id]:d as TestResult}));
+   await loadConfig();
   }catch(e){setTestResults(current=>({...current,[id]:{success:false,reason:e instanceof Error?e.message:"Provider test failed."}}));}
   finally{setTesting(null);}
+ };
+ const saveProviderCredential=async(id:ProviderId)=>{
+  const input=credentialInputs[id];
+  if(id==="cloudflare"&&(!input.accountId.trim()||!input.apiToken.trim())){setCredentialMessages(current=>({...current,[id]:"Enter the Cloudflare account ID and API token."}));return;}
+  if(id!=="cloudflare"&&!input.apiKey.trim()){setCredentialMessages(current=>({...current,[id]:"Enter the provider API key."}));return;}
+  setSavingCredential(id);setCredentialMessages(current=>({...current,[id]:""}));setConfigError("");
+  try{
+   const provider=providers.find(item=>item.id===id);
+   const credentials=id==="cloudflare"?{accountId:input.accountId.trim(),apiToken:input.apiToken.trim()}:{apiKey:input.apiKey.trim()};
+   const payload={provider:id,displayName:label(id),credentials,...(provider?.keyConnectionId?{connectionId:provider.keyConnectionId}:{})};
+   const r=await fetch("/api/integrations/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+   const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save provider key.");
+   setCredentialInputs(current=>({...current,[id]:{apiKey:"",accountId:"",apiToken:""}}));
+   setCredentialMessages(current=>({...current,[id]:"Key encrypted and saved. Run a connection test before using it."}));
+   await loadConfig();
+   if(config?.settings.billingMode==="byok")await testProvider(id);
+  }catch(e){setCredentialMessages(current=>({...current,[id]:e instanceof Error?e.message:"Could not save provider key."}));}
+  finally{setSavingCredential(null);}
  };
  const changePrimary=(value:ProviderId)=>{
   if(!config)return;
@@ -116,12 +145,12 @@ export default function AIProviderHealthPage(){
  const tokens=data?.providers.reduce((s,p)=>s+p.totalTokens,0)??0;
  const charged=data?.creditsCharged??0,rolled=data?.creditsRolledBack??0;
  return <main className="operations-shell">
-  <header className="operations-header"><div><Link href="/dashboard/operations">← Operations</Link><p>AI PLATFORM CONTROL</p><h1>AI provider controls</h1><span>Configure workflow-generation routing and inspect provider reliability.</span></div>
+  <header className="operations-header"><div><Link href="/dashboard/operations">← Operations</Link><p>AI PLATFORM CONTROL</p><h1>AI provider controls</h1><span>Choose the workspace billing source, provider routing and reliability policy.</span></div>
    <div className="provider-health-actions"><select aria-label="Metrics period" value={hours} onChange={e=>setHours(Number(e.target.value))}><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option><option value={720}>Last 30 days</option></select><button onClick={()=>{void loadHealth();void loadConfig();}} disabled={loading||configLoading}>↻ Refresh</button></div>
   </header>
 
   <section className="operations-panel ai-provider-controls">
-   <div className="ai-provider-section-heading"><div><h2>Provider configuration</h2><p>These controls apply to AI workflow generation in this workspace. API credentials remain server-side deployment secrets.</p></div><span className="ops-state">Workspace policy</span></div>
+   <div className="ai-provider-section-heading"><div><h2>Provider configuration</h2><p>These controls apply to the shared workspace AI gateway, including workflow generation and real-estate lead qualification. Workspace API keys are encrypted in the existing integration vault.</p></div><span className="ops-state">Workspace policy</span></div>
    {configError&&<p className="operations-error" role="alert">{configError}</p>}
    {configLoading&&!config?<p>Loading provider configuration…</p>:config&&<>
     <div className="ai-provider-cards">
@@ -129,8 +158,11 @@ export default function AIProviderHealthPage(){
       const provider=providers.find(item=>item.id===id);
       const test=testResults[id];
       return <article className="ai-provider-card" key={id}>
-       <div className="ai-provider-card-top"><div><h3>{label(id)}</h3><small>{provider?.model??"Model information unavailable"}</small></div><span className={"ai-status "+(provider?.configured?"is-configured":"is-unconfigured")}>{provider?.configured?"Configured":"Unconfigured"}</span></div>
-       <p className="ai-provider-model-note">{provider?.configured?"Server-side credentials are present. This does not mean the provider has passed a live connection test.":"Missing: "+(provider?.missingCredentials.join(", ")||"provider credentials")}</p>
+       <div className="ai-provider-card-top"><div><h3>{label(id)}</h3><small>{provider?.model??"Model information unavailable"}</small></div><span className={"ai-status is-"+(provider?.configurationStatus??"unconfigured")}>{provider?.configurationStatus==="configured"?"Configured":provider?.configurationStatus==="unavailable"?"Unavailable":"Unconfigured"}</span></div>
+       <p className="ai-provider-model-note">{config.settings.billingMode==="byok"
+        ? provider?.keySaved?(provider.keyVerified?"Workspace key saved and verified.":"Workspace key saved but unavailable until its connection test passes."):"No workspace API key saved."
+        : provider?.configured?"Rexnora-managed provider credentials are present.":"Missing: "+(provider?.missingCredentials.join(", ")||"provider credentials")}</p>
+       {provider?.credentialError&&<p className="ai-provider-help">{provider.credentialError}</p>}
        <div className="ai-provider-facts">
         <div><span>Runtime circuit</span><strong className={"circuit-"+(provider?.circuitState??"unknown")}>{provider?.circuitState==="closed"?"Closed":provider?.circuitState==="open"?"Open":provider?.circuitState==="half_open"?"Recovery probe":"Unknown"}</strong></div>
         <div><span>Workflow fallback qualification</span><strong>{provider?.fallbackQualified===true?"Qualified":provider?.fallbackQualified===false?"Not qualified":"Unknown"}</strong></div>
@@ -138,13 +170,25 @@ export default function AIProviderHealthPage(){
        </div>
        {provider?.reasons?.length? <ul className="ai-provider-reasons">{provider.reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>:<p className="ai-provider-good">No current configuration or circuit blocker is reported.</p>}
        {provider?.fallbackQualified===false&&provider.qualificationReasons.length>0&&<p className="ai-provider-help">Qualification: {provider.qualificationReasons[0]}</p>}
-       <div className="ai-provider-card-footer"><button onClick={()=>void testProvider(id)} disabled={!provider?.configured||testing!==null}>{testing===id?"Testing…":"Test connection"}</button>
-        {test&&<span className={"ai-test-result "+(test.success?"test-ok":"test-failed")}>{test.success?"Connection successful":test.reason||"Connection failed"}{test.success&&typeof test.durationMs==="number"?" · "+test.durationMs+" ms":""}{!test.success&&test.providerStatus?" · HTTP "+test.providerStatus:""}</span>}
+       <div className="ai-provider-card-footer"><button onClick={()=>void testProvider(id)} disabled={testing!==null||(config.settings.billingMode==="byok"?!provider?.keySaved:!provider?.configured)}>{testing===id?"Testing…":"Test connection"}</button>
+        {test&&<span className={"ai-test-result "+(test.success?"test-ok":"test-failed")}>{test.success?"Connection successful":test.reason||"Connection failed"}{test.success&&typeof test.durationMs==="number"?" · "+test.durationMs+" ms":""}{!test.success&&test.providerStatus?" · HTTP "+test.providerStatus:""}{test.code?" · "+test.code:""}</span>}
+       </div>
+       <div className="ai-provider-key-form">
+        <label htmlFor={"provider-key-"+id}>{id==="cloudflare"?"Cloudflare Workers AI credentials":label(id)+" API key"}</label>
+        {id==="cloudflare"?<>
+         <input id={"provider-account-"+id} type="text" autoComplete="off" placeholder="32-character Cloudflare account ID" value={credentialInputs[id].accountId} onChange={e=>setCredentialInputs(current=>({...current,[id]:{...current[id],accountId:e.target.value}}))}/>
+         <input aria-label="Cloudflare Workers AI API token" type="password" autoComplete="new-password" placeholder="Cloudflare API token" value={credentialInputs[id].apiToken} onChange={e=>setCredentialInputs(current=>({...current,[id]:{...current[id],apiToken:e.target.value}}))}/>
+        </>:<input id={"provider-key-"+id} type="password" autoComplete="new-password" placeholder={"Enter "+label(id)+" API key"} value={credentialInputs[id].apiKey} onChange={e=>setCredentialInputs(current=>({...current,[id]:{...current[id],apiKey:e.target.value}}))}/>}
+        <button onClick={()=>void saveProviderCredential(id)} disabled={savingCredential!==null}>{savingCredential===id?"Saving…":"Save encrypted key"}</button>
+        {credentialMessages[id]&&<small role="status">{credentialMessages[id]}</small>}
        </div>
       </article>;
      })}
     </div>
     <div className="ai-provider-policy">
+     <div><label htmlFor="ai-billing-mode">AI usage billing</label><select id="ai-billing-mode" value={config.settings.billingMode} onChange={e=>setConfig(current=>current?{...current,settings:{...current.settings,billingMode:e.target.value as Settings["billingMode"]}}:current)}>
+      <option value="rexnora_credits">Use Rexnora AI credits</option><option value="byok">Use my own provider API keys (BYOK)</option>
+     </select><small>{config.settings.billingMode==="byok"?"Provider charges are billed directly to your Gemini, Groq or Cloudflare account. Rexnora AI credits are not reserved or consumed.":"Rexnora uses its managed provider credentials and the existing workspace AI credit wallet. Failed or invalid generations release their single reservation."}</small></div>
      <div><label htmlFor="ai-primary-provider">Primary provider</label><select id="ai-primary-provider" value={config.settings.primaryProvider} onChange={e=>changePrimary(e.target.value as ProviderId)}>
       {providerIds.map(id=>{
        const optionProvider=providers.find(p=>p.id===id);
@@ -159,7 +203,7 @@ export default function AIProviderHealthPage(){
     </div>
     {config.strictPrimaryQualification&&<p className="ai-provider-help">Strict primary qualification is enabled. The selected primary must have a current passing workflow-generation benchmark. Providers without one cannot be selected.</p>}
     {saveMessage&&<p className="ai-provider-good" role="status">{saveMessage}</p>}
-    <div className="ai-provider-save-row"><span>Connection tests do not use Rexnora customer credits. The provider may charge its own API usage.</span><button onClick={()=>void saveSettings()} disabled={saving||!providers.find(p=>p.id===config.settings.primaryProvider)?.configured||(config.strictPrimaryQualification&&providers.find(p=>p.id===config.settings.primaryProvider)?.fallbackQualified!==true)}>{saving?"Saving…":"Save provider policy"}</button></div>
+    <div className="ai-provider-save-row"><span>Provider tests never consume Rexnora credits. BYOK generations are billed directly by the selected provider; managed mode uses the existing credit wallet.</span><button onClick={()=>void saveSettings()} disabled={saving}>{saving?"Saving…":"Save provider policy"}</button></div>
     <p className="ai-provider-footnote">Groq and Cloudflare can be configured and connection-tested but will not become automatic workflow-generation fallbacks until their selected models pass the current quality benchmark. A successful connection test is not a quality qualification.</p>
    </>}
   </section>
