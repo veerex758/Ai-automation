@@ -37,6 +37,13 @@ test("provider settings API requires operations permission and reports safe conf
   assert.doesNotMatch(config, /GEMINI_API_KEY\s*:\s*process\.env|GROQ_API_KEY\s*:\s*process\.env|CLOUDFLARE_API_TOKEN\s*:\s*process\.env/);
 });
 
+test("changing billing mode revalidates the selected provider before saving", () => {
+  const config = read("app/api/operations/providers/config/route.ts");
+  assert.ok(config.includes("if (currentSettings.primaryProvider !== id || currentSettings.billingMode !== billingMode) {"));
+  assert.ok(config.includes('if ((currentSettings.primaryProvider !== id || currentSettings.billingMode !== billingMode) && process.env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true") {'));
+  assert.ok(config.indexOf("currentSettings.billingMode !== billingMode") < config.indexOf(".upsert("));
+});
+
 test("connection test calls one provider directly without consuming Rexnora credits", () => {
   const route = read("app/api/operations/providers/test/route.ts");
   assert.match(route, /getAIProviderManagerAccess/);

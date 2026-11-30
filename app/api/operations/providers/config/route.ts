@@ -213,7 +213,7 @@ export async function PUT(request: Request) {
         AI_PROVIDER_IDS.filter((provider) => provider !== id).some((provider) => !normalizedOrder.includes(provider))) {
       return NextResponse.json({ error: "Fallback order must contain each non-primary provider exactly once." }, { status: 400, headers });
     }
-    if (currentSettings.primaryProvider !== id) {
+    if (currentSettings.primaryProvider !== id || currentSettings.billingMode !== billingMode) {
       const credentialSet = await getWorkspaceAIProviderCredentials(access.workspace.id);
       const env = buildWorkspaceAIProviderEnvironment(process.env, billingMode, credentialSet);
       const adapter = createDefaultAIProviderRegistry(env).get(id);
@@ -231,7 +231,7 @@ export async function PUT(request: Request) {
         }, { status: 409, headers });
       }
     }
-    if (currentSettings.primaryProvider !== id && process.env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true") {
+    if ((currentSettings.primaryProvider !== id || currentSettings.billingMode !== billingMode) && process.env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true") {
       const qualifications = await new SupabaseAIModelQualityStore().listEligibleModels("workflow_generation", AI_QUALITY_BENCHMARK_VERSION);
       const qualification = currentQualification(qualifications, id, modelFor(id));
       if (!qualification.qualified) {
