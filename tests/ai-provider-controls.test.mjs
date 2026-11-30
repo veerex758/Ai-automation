@@ -153,3 +153,25 @@ test("oversized provider responses preserve credit reservations in credits mode 
   // The generation gateway does not decide billing or mutate the credit wallet.
   assert.doesNotMatch(gateway, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
 });
+
+
+test("provider circuits use workspace scope for BYOK and a platform scope for Rexnora credits", () => {
+  const gateway = read("lib/ai/workspace-gateway.ts");
+  const store = read("lib/ai/circuit-breaker.ts");
+  const migration = read("supabase/migrations/20261130153000_rexnora_workspace_scoped_ai_provider_circuits.sql");
+  assert.match(gateway, /settings\.billingMode === "byok" \? workspaceId : "platform"/);
+  assert.match(gateway, /new SupabaseCircuitBreakerStore\(circuitScopeKey\)/);
+  assert.match(store, /p_scope_key: scopeKey/);
+  assert.match(migration, /primary key \(scope_key, provider\)/i);
+  assert.match(migration, /foreign key \(scope_key, provider\)/i);
+  assert.match(migration, /p_scope_key/);
+  assert.match(migration, /'platform'/);
+  assert.match(migration, /security definer/i);
+  assert.match(migration, /auth\.jwt\(\).*service_role/i);
+});
+
+test("provider configuration reads the same workspace-scoped health that generation uses", () => {
+  const config = read("app/api/operations/providers/config/route.ts");
+  assert.match(config, /const circuitScopeKey = settings\.billingMode === "byok" \? workspaceId : "platform"/);
+  assert.match(config, /get_ai_provider_circuit_health.*p_scope_key: circuitScopeKey/);
+});
