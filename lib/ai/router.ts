@@ -78,7 +78,7 @@ export function routeAIRequests(
     if (providerId === "gemini") {
       primaryModel = configuredModel(env.GEMINI_AI_MODEL, DEFAULT_GEMINI_MODEL, providerId);
       const fallback = configuredModel(env.GEMINI_FALLBACK_MODEL, DEFAULT_GEMINI_FALLBACK_MODEL, providerId);
-      fallbackModels = fallback === primaryModel ? [] : [fallback];
+      fallbackModels = !automaticFallbackEnabled || fallback === primaryModel ? [] : [fallback];
     } else if (providerId === "groq") {
       primaryModel = configuredModel(env.GROQ_AI_MODEL, DEFAULT_GROQ_MODEL, providerId);
       const fallback = configuredModel(env.GROQ_FALLBACK_MODEL, DEFAULT_GROQ_FALLBACK_MODEL, providerId);
