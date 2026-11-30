@@ -101,6 +101,18 @@ export default function AIProviderHealthPage(){
   }catch(e){setTestResults(current=>({...current,[id]:{success:false,reason:e instanceof Error?e.message:"Provider test failed."}}));}
   finally{setTesting(null);}
  };
+ const removeProviderCredential=async(id:ProviderId)=>{
+  const connectionId=providers.find(item=>item.id===id)?.keyConnectionId;
+  if(!connectionId)return;
+  setSavingCredential(id);setCredentialMessages(current=>({...current,[id]:""}));
+  try{
+   const r=await fetch("/api/integrations/workspace",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({connectionId})});
+   const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not remove provider key.");
+   setCredentialMessages(current=>({...current,[id]:"Workspace key removed from the encrypted integration vault."}));
+   await loadConfig();
+  }catch(e){setCredentialMessages(current=>({...current,[id]:e instanceof Error?e.message:"Could not remove provider key."}));}
+  finally{setSavingCredential(null);}
+ };
  const saveProviderCredential=async(id:ProviderId)=>{
   const input=credentialInputs[id];
   if(id==="cloudflare"&&(!input.accountId.trim()||!input.apiToken.trim())){setCredentialMessages(current=>({...current,[id]:"Enter the Cloudflare account ID and API token."}));return;}
@@ -179,7 +191,7 @@ export default function AIProviderHealthPage(){
          <input id={"provider-account-"+id} type="text" autoComplete="off" placeholder="32-character Cloudflare account ID" value={credentialInputs[id].accountId} onChange={e=>setCredentialInputs(current=>({...current,[id]:{...current[id],accountId:e.target.value}}))}/>
          <input aria-label="Cloudflare Workers AI API token" type="password" autoComplete="new-password" placeholder="Cloudflare API token" value={credentialInputs[id].apiToken} onChange={e=>setCredentialInputs(current=>({...current,[id]:{...current[id],apiToken:e.target.value}}))}/>
         </>:<input id={"provider-key-"+id} type="password" autoComplete="new-password" placeholder={"Enter "+label(id)+" API key"} value={credentialInputs[id].apiKey} onChange={e=>setCredentialInputs(current=>({...current,[id]:{...current[id],apiKey:e.target.value}}))}/>}
-        <button onClick={()=>void saveProviderCredential(id)} disabled={savingCredential!==null}>{savingCredential===id?"Saving…":"Save encrypted key"}</button>
+        <div className="ai-provider-key-actions"><button onClick={()=>void saveProviderCredential(id)} disabled={savingCredential!==null}>{savingCredential===id?"Saving…":"Save encrypted key"}</button>{provider?.keySaved&&<button className="secondary" onClick={()=>void removeProviderCredential(id)} disabled={savingCredential!==null}>Remove key</button>}</div>
         {credentialMessages[id]&&<small role="status">{credentialMessages[id]}</small>}
        </div>
       </article>;
