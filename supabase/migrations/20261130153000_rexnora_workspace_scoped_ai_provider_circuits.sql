@@ -1,7 +1,8 @@
--- Separate BYOK provider health by workspace while preserving one platform circuit
--- for Rexnora-credit traffic. Existing global rows migrate into the platform scope.
+-- Separate BYOK provider health by workspace while preserving a clean platform circuit
+-- for Rexnora-credit traffic. The old global state mixed platform and customer BYOK
+-- outcomes, so retain it as legacy history rather than poisoning the new platform scope.
 alter table private.ai_provider_circuit_breakers
-  add column if not exists scope_key text not null default 'platform';
+  add column if not exists scope_key text not null default 'legacy';
 alter table private.ai_provider_circuit_events
   add column if not exists scope_key text not null default 'platform';
 
@@ -9,7 +10,7 @@ alter table private.ai_provider_circuit_breakers
   drop constraint if exists ai_provider_circuit_breakers_scope_key_check;
 alter table private.ai_provider_circuit_breakers
   add constraint ai_provider_circuit_breakers_scope_key_check
-  check (scope_key = 'platform' or scope_key ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+  check (scope_key in ('platform','legacy') or scope_key ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
 
 alter table private.ai_provider_circuit_events
   drop constraint if exists ai_provider_circuit_events_scope_key_check;
