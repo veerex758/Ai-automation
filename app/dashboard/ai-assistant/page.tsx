@@ -213,6 +213,7 @@ export default function ConversationalAutomationBuilderPage() {
               <div className="playbook-eyebrow">REXNORA · CONVERSATIONAL BUILDER</div>
               <h1>Describe it. Rexnora builds the draft.</h1>
               <p>Explain the outcome you want in everyday language. Rexnora will clarify what matters, map the task to registered integrations, and prepare a workflow you can edit.</p>
+              <Link className="conversational-builder-saved-link" href="/dashboard#workflows">Open saved workflows ↗</Link>
             </div>
           </div>
 

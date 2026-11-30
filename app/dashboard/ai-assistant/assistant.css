@@ -167,3 +167,6 @@
 .conversational-builder-save small{display:block;margin-top:6px;color:#94A3B8;font-size:9px;line-height:1.5}
 @media(max-width:900px){.conversational-builder-layout{grid-template-columns:1fr}.conversational-builder-side{grid-template-columns:repeat(2,minmax(0,1fr))}.conversational-builder-draft-grid{grid-template-columns:1fr}}
 @media(max-width:650px){.conversational-builder-layout{gap:12px}.conversational-builder-chat-heading{align-items:flex-start;flex-direction:column}.conversational-builder-messages{max-height:390px;padding:12px}.conversational-builder-composer{padding:13px}.conversational-builder-composer-footer,.conversational-builder-chat-footer{align-items:flex-start;flex-direction:column}.conversational-builder-composer-footer button{width:100%}.conversational-builder-chat-footer{gap:8px}.conversational-builder-side{grid-template-columns:1fr}.conversational-builder-review{padding:13px}.conversational-builder-review-heading{flex-direction:column}.conversational-builder-save{align-items:stretch;flex-direction:column}.conversational-builder-save button{width:100%}}
+
+.conversational-builder-saved-link{display:inline-block;margin-top:10px;color:#AFC7E8;font-size:10px;text-decoration:none}
+.conversational-builder-saved-link:hover{text-decoration:underline}
