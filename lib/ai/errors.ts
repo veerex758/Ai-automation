@@ -112,25 +112,41 @@ export function classifyProviderError(args: {
   const type = typeof details.type === "string" && /^[A-Z0-9_.-]{1,80}$/i.test(details.type)
     ? details.type : undefined;
 
-  const param = typeof details.param === "string" && /^[A-Za-z0-9_.\[\]-]{1,120}$/.test(details.param)
-    ? details.param : undefined;
   const rawMessage = typeof details.message === "string" ? details.message.toLowerCase() : "";
+  const paramFromMessage = rawMessage.match(/(?:unsupported|unknown|invalid|unrecognized)\\s+(?:parameter|field)\\s*[:=]?\\s*["'`]?([a-z][a-z0-9_.-]{0,79})/i)?.[1];
+  const param = typeof details.param === "string" && /^[A-Za-z0-9_.-]{1,120}$/.test(details.param)
+    ? details.param
+    : paramFromMessage && /^[A-Za-z0-9_.-]{1,120}$/.test(paramFromMessage) ? paramFromMessage : undefined;
+  const providerMessageCode: AIProviderError["providerMessageCode"] =
+    /reasoning_format/.test(rawMessage) && /(unsupported|not supported|does not support|invalid)/.test(rawMessage)
+      ? "unsupported_reasoning_format"
+      : /response_format/.test(rawMessage) && /(unsupported|not supported|does not support|invalid)/.test(rawMessage)
+        ? "unsupported_response_format"
+        : /generated json/.test(rawMessage) && /(schema|match|expected)/.test(rawMessage)
+          ? "generated_json_schema_mismatch"
+          : /json.?schema/.test(rawMessage) && /(invalid|unsupported|not supported|must|require)/.test(rawMessage)
+            ? "invalid_json_schema"
+            : /context/.test(rawMessage) && /(window|length|limit|too large|exceed)/.test(rawMessage)
+              ? "context_window_exceeded"
+              : /role/.test(rawMessage) && /(invalid|unsupported|not allowed)/.test(rawMessage)
+                ? "invalid_message_role"
+                : param ? "unsupported_parameter"
+                  : /model/.test(rawMessage) && /(not found|unknown|invalid|unsupported)/.test(rawMessage)
+                    ? "invalid_model"
+                    : status === 400 || status === 404 || status === 422
+                      ? "unknown_provider_rejection" : undefined;
   const providerMessageCategory: AIProviderError["providerMessageCategory"] =
-    /unsupported|unknown|not allowed/.test(rawMessage) && /parameter|field|argument/.test(rawMessage)
+    providerMessageCode === "unsupported_parameter" || providerMessageCode === "unsupported_response_format" ||
+    providerMessageCode === "unsupported_reasoning_format"
       ? "unsupported_parameter"
-      : /model/.test(rawMessage) && /not found|unknown|invalid|unsupported/.test(rawMessage)
-        ? "invalid_model"
-        : /message|role|content/.test(rawMessage) && /invalid|unsupported|format|must be/.test(rawMessage)
-          ? "invalid_message_format"
-          : /context|token/.test(rawMessage) && /length|limit|too large|exceed/.test(rawMessage)
-            ? "context_limit"
-            : /json|schema|structured output|response_format/.test(rawMessage)
+      : providerMessageCode === "invalid_model" ? "invalid_model"
+        : providerMessageCode === "invalid_message_role" ? "invalid_message_format"
+          : providerMessageCode === "context_window_exceeded" ? "context_limit"
+            : providerMessageCode === "invalid_json_schema" || providerMessageCode === "generated_json_schema_mismatch" ||
+              providerMessageCode === "unsupported_response_format"
               ? "structured_output_rejected"
-              : status === 401 || status === 403
-                ? "authentication_or_permission"
-                : status === 400 || status === 404 || status === 422
-                  ? "provider_rejected_request" : undefined;
-
+              : status === 401 || status === 403 ? "authentication_or_permission"
+                : status === 400 || status === 404 || status === 422 ? "provider_rejected_request" : undefined;
   return new AIProviderError({
     provider: args.provider,
     code,
