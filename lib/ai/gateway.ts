@@ -8,6 +8,7 @@ import { applyQualityAwareRouting } from "./quality/routing";
 import { routeAIRequests } from "./router";
 import { claimProviderAttempt, DEFAULT_AI_RETRY_POLICY, withProviderRetries } from "./retry";
 import { EMPTY_AI_USAGE } from "./usage";
+import { estimateInputTokenUpperBound, modelCanFitRequest } from "./context-budget";
 import type {
   AIRequestContext, AIResult, AITextRequest, AIStructuredRequest, AIToolRequest,
   AIToolOutput, AIProvider, AIProviderId,
@@ -89,6 +90,7 @@ function canFailOver(error: AIProviderError): boolean {
     "AI_INVALID_OUTPUT",
     "AI_ATTEMPT_LIMIT_REACHED",
     "AI_PROVIDER_COOLDOWN",
+    "AI_REQUEST_TOO_LARGE",
   ].includes(error.code) || [408, 429, 500, 502, 503, 504].includes(status);
 }
 
@@ -99,7 +101,7 @@ function canUseSameProviderModelFallback(error: AIProviderError): boolean {
   }
   if ([
     "AI_RATE_LIMITED", "AI_PROVIDER_AUTH_ERROR", "AI_PROVIDER_UNAVAILABLE", "AI_NETWORK_ERROR",
-    "AI_INVALID_REQUEST", "AI_INVALID_RESPONSE", "AI_INVALID_JSON", "AI_INVALID_OUTPUT",
+    "AI_INVALID_REQUEST", "AI_REQUEST_TOO_LARGE", "AI_INVALID_RESPONSE", "AI_INVALID_JSON", "AI_INVALID_OUTPUT,
     "AI_SAFETY_REJECTED", "AI_UNSAFE_WORKFLOW", "AI_EMPTY_RESPONSE",
     "AI_CANCELLED", "AI_DEADLINE_EXCEEDED", "AI_ATTEMPT_LIMIT_REACHED",
     "AI_PROVIDER_COOLDOWN", "AI_PROVIDER_CIRCUIT_UNAVAILABLE",
@@ -168,6 +170,7 @@ export function createAIGateway(
 
   async function execute<T>(
     inputContext: AIRequestContext,
+    requestForSizing: AITextRequest & { schema?: unknown; tools?: unknown },
     invoke: (provider: AIProvider, model: string, attemptContext: AIRequestContext) => Promise<AIResult<T>>,
   ): Promise<AIResult<T> & { fallbackUsed: boolean }> {
     const deadlineAt = inputContext.deadlineAt ?? inputContext.attemptBudget?.deadlineAt ?? Date.now() + 30_000;
@@ -183,6 +186,8 @@ export function createAIGateway(
         },
       };
     const operationBudget = context.attemptBudget!;
+    const inputTokenUpperBound = estimateInputTokenUpperBound(requestForSizing);
+    const outputTokenBudget = requestForSizing.maxOutputTokens ?? 2200;
     operationBudget.maxProviderAttempts = Math.min(
       operationBudget.maxProviderAttempts ?? MAX_TOTAL_PROVIDER_ATTEMPTS,
       MAX_TOTAL_PROVIDER_ATTEMPTS,
@@ -231,6 +236,13 @@ export function createAIGateway(
       const route = routes[routeIndex];
       const provider = route.provider;
       const providerFallback = route.selectedFallbackModel === true || provider.id !== configuredPrimaryProvider;
+
+      // A 413 is not retried against another provider unless its exact configured
+      // model has a known context ceiling and the full request fits conservatively.
+      if (lastError?.code === "AI_REQUEST_TOO_LARGE" &&
+          !modelCanFitRequest(provider.id, route.primaryModel, inputTokenUpperBound, outputTokenBudget)) {
+        continue;
+      }
 
       if (context.signal?.aborted) {
         throw new AIProviderError({ provider: provider.id, code: "AI_CANCELLED", message: "AI request was cancelled." });
@@ -385,13 +397,13 @@ export function createAIGateway(
 
   return {
     generateText(request: AITextRequest, context: AIRequestContext) {
-      return execute(context, (provider, model, attemptContext) => provider.generateText({ ...request, model }, attemptContext));
+      return execute(context, request, (provider, model, attemptContext) => provider.generateText({ ...request, model }, attemptContext));
     },
     generateStructured<T>(request: AIStructuredRequest<T>, context: AIRequestContext) {
-      return execute(context, (provider, model, attemptContext) => provider.generateStructured({ ...request, model }, attemptContext));
+      return execute(context, request, (provider, model, attemptContext) => provider.generateStructured({ ...request, model }, attemptContext));
     },
     generateWithTools(request: AIToolRequest, context: AIRequestContext) {
-      return execute<AIToolOutput>(context, (provider, model, attemptContext) => provider.generateWithTools({ ...request, model }, attemptContext));
+      return execute<AIToolOutput>(context, request, (provider, model, attemptContext) => provider.generateWithTools({ ...request, model }, attemptContext));
     },
     listProviders() {
       return registry.list().map((provider) => ({
