@@ -136,3 +136,20 @@ test("Cloudflare Workers AI uses a read-only credential validation endpoint in w
   assert.match(route, /Workers AI Read or Write permission/);
   assert.match(page, /cloudflare: \{ label: "Cloudflare Workers AI"/);
 });
+
+
+test("oversized provider responses preserve credit reservations in credits mode and never charge BYOK", () => {
+  const route = read("app/api/ai/generate-workflow/route.ts");
+  const gateway = read("lib/ai/workspace-gateway.ts");
+  assert.match(route, /AI_REQUEST_TOO_LARGE: \{ status: 413,/);
+  assert.match(route, /selected AI provider rejected this request because its payload is too large/i);
+  assert.match(route, /if \(providerSettings\.billingMode === "rexnora_credits"\)/);
+  assert.match(route, /rpc\("reserve_ai_generation_usage"/);
+  assert.match(route, /rpc\("release_ai_generation_usage"/);
+  assert.match(route, /if \(releaseReservation && !reservationConsumed\)/);
+  assert.match(route, /BYOK requests are billed directly by the selected provider/);
+  assert.match(route, /AI_REQUEST_TOO_LARGE/);
+  assert.match(gateway, /settings\.billingMode/);
+  // The generation gateway does not decide billing or mutate the credit wallet.
+  assert.doesNotMatch(gateway, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
+});
