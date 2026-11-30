@@ -149,11 +149,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ w
           step.kind === "action" && step.nodeId === "gemini" && step.operationId === "qualify_real_estate_lead"
         );
         if (hasGatewayQualification) {
-          const { gateway } = await createWorkspaceAIGateway(candidate.workspace_id);
-          const hasConfiguredStructuredProvider = gateway.listProviders().some((provider) =>
-            provider.configured && provider.capabilities.structuredOutput
+          const { gateway, settings } = await createWorkspaceAIGateway(candidate.workspace_id);
+          const primaryProvider = gateway.listProviders().find((provider) =>
+            provider.id === settings.primaryProvider && provider.configured && provider.capabilities.structuredOutput
           );
-          if (!hasConfiguredStructuredProvider) {
+          if (!primaryProvider) {
             return NextResponse.json({
               error: "Configure at least one structured-output provider in AI provider controls before activating this Playbook.",
               code: "AI_QUALIFICATION_PROVIDER_NOT_CONFIGURED",
