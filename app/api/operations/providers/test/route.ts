@@ -91,7 +91,7 @@ export async function POST(request: Request) {
       timeoutMs: 8_000,
       deadlineAt: started + 8_500,
     });
-    if (settings.billingMode === "byok" && keyStatus.connectionId) {
+    if (useWorkspaceCredential && keyStatus.connectionId) {
       const { error: updateError } = await createAdminClient().from("workspace_integrations").update({
         status: "connected",
         last_tested_at: new Date().toISOString(),
@@ -121,7 +121,7 @@ export async function POST(request: Request) {
   } catch (caught) {
     const error = normalizeProviderError(caught, provider);
     const providerStatus = error.providerStatus ?? error.status ?? null;
-    if (settings.billingMode === "byok" && keyStatus.connectionId &&
+    if (useWorkspaceCredential && keyStatus.connectionId &&
         (providerStatus === 401 || providerStatus === 403 || !keyStatus.verified)) {
       await createAdminClient().from("workspace_integrations").update({
         status: "needs_attention",
