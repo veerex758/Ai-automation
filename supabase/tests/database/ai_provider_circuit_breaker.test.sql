@@ -1,5 +1,5 @@
 begin;
-select plan(27);
+select plan(29);
 
 select ok(
   not has_function_privilege('anon','public.get_ai_provider_circuit_state(text)','EXECUTE'),
@@ -20,6 +20,19 @@ select ok(
 select ok(
   not has_table_privilege('service_role','private.ai_provider_circuit_events','SELECT'),
   'service role cannot read circuit event history directly'
+);
+
+select is(
+  (select column_default from information_schema.columns
+   where table_schema='private' and table_name='ai_provider_circuit_breakers' and column_name='scope_key'),
+  '''legacy''::text',
+  'historical provider circuit rows default to the quarantined legacy scope'
+);
+select is(
+  (select column_default from information_schema.columns
+   where table_schema='private' and table_name='ai_provider_circuit_events' and column_name='scope_key'),
+  '''legacy''::text',
+  'historical provider event rows default to the same legacy scope'
 );
 
 delete from private.ai_provider_circuit_events;
