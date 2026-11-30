@@ -61,6 +61,7 @@ export type AIProviderAttempt = {
   providerType?: string;
   providerParam?: string;
   providerMessageCategory?: "unsupported_parameter" | "invalid_model" | "invalid_message_format" | "context_limit" | "structured_output_rejected" | "authentication_or_permission" | "provider_rejected_request";
+  providerMessageCode?: "unsupported_parameter" | "unsupported_response_format" | "unsupported_reasoning_format" | "invalid_json_schema" | "generated_json_schema_mismatch" | "invalid_model" | "context_window_exceeded" | "invalid_message_role" | "unknown_provider_rejection";
   providerRequestId?: string;
   inputTokens?: number;
   outputTokens?: number;
