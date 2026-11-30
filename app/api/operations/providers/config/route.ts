@@ -110,7 +110,9 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings, workspace
       : circuit?.state === "open" || circuit?.state === "half_open" ? String(circuit.state) : "closed";
     const qualified = currentQualification(qualifications, id, model);
     const reasons: string[] = [];
-    if (!configured) reasons.push("Missing or invalid server-side configuration: " + missingCredentials.join(", ") + ".");
+    if (!configured) reasons.push(settings.billingMode === "byok"
+      ? (keyStatus.error || (keyStatus.saved ? "The workspace key is saved but has not passed a connection test." : "No verified workspace API key is configured for this provider."))
+      : "Missing or invalid Rexnora-managed configuration: " + missingCredentials.join(", ") + ".");
     if (circuitError) reasons.push("Shared provider-circuit status could not be read; the gateway fails closed if circuit storage is unavailable.");
     if (circuitState === "open") {
       const until = typeof circuit?.open_until === "string" ? circuit.open_until : null;
@@ -140,7 +142,7 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings, workspace
       model,
       configured,
       configurationStatus: !configured
-        ? (settings.billingMode === "byok" && keyStatus.saved ? "unavailable" : "unconfigured")
+        ? (settings.billingMode === "byok" && (keyStatus.saved || keyStatus.connectionId || keyStatus.error) ? "unavailable" : "unconfigured")
         : (circuitState === "open" || circuitState === "half_open" ? "unavailable" : "configured"),
       credentialSource: settings.billingMode === "byok" ? "workspace" : "rexnora",
       keySaved: settings.billingMode === "byok" ? keyStatus.saved : undefined,
