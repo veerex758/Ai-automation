@@ -158,13 +158,14 @@ export function createAIGateway(
   env: Record<string, string | undefined> = process.env,
   suppliedCircuitStore?: ProviderCircuitBreakerStore,
   suppliedQualityStore?: import("./quality/types").AIModelQualityStore,
+  circuitScopeKey = "platform",
 ) {
   // Unit tests/local isolated runs use deterministic memory. Every deployed
   // server environment uses shared Supabase state, not a Vercel instance map.
   const circuitStore = suppliedCircuitStore ?? (
     env.NODE_ENV === "test"
       ? new InMemoryCircuitBreakerStore()
-      : new SupabaseCircuitBreakerStore()
+      : new SupabaseCircuitBreakerStore(circuitScopeKey)
   );
   const policy = circuitPolicy(env);
 
@@ -260,7 +261,7 @@ export function createAIGateway(
 
       let admission: CircuitAdmission;
       try {
-        admission = await circuitStore.acquire(provider.id, policy);
+        admission = await circuitStore.acquire(provider.id, policy, circuitScopeKey);
       } catch {
         // Never bypass shared-health storage failure with an uncoordinated local request.
         throw circuitUnavailableError(provider.id);
@@ -293,7 +294,7 @@ export function createAIGateway(
               retryAfterMs: error.retryAfterMs,
               probe: admission.probe,
               policy,
-            });
+            }, circuitScopeKey);
           } catch {
             throw circuitUnavailableError(provider.id);
           }
@@ -319,7 +320,7 @@ export function createAIGateway(
             success: true,
             probe: admission.probe,
             policy,
-          });
+          }, circuitScopeKey);
         } catch {
           throw circuitUnavailableError(provider.id);
         }
