@@ -1,6 +1,8 @@
 import "server-only";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { getWorkspaceAIProviderSettings } from "@/lib/ai/provider-settings";
+import { createDefaultAIProviderRegistry } from "@/lib/ai/registry";
+import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 
 /**
  * Creates the existing shared AI gateway with the selected workspace routing
@@ -9,11 +11,17 @@ import { getWorkspaceAIProviderSettings } from "@/lib/ai/provider-settings";
  */
 export async function createWorkspaceAIGateway(workspaceId: string) {
   const settings = await getWorkspaceAIProviderSettings(workspaceId);
-  const gateway = createAIGateway(undefined, {
-    ...process.env,
+  const credentialSet = await getWorkspaceAIProviderCredentials(workspaceId);
+  const env = buildWorkspaceAIProviderEnvironment(process.env, settings.billingMode, credentialSet);
+  const routedEnv = {
+    ...env,
     AI_PRIMARY_PROVIDER: settings.primaryProvider,
     AI_AUTO_FALLBACK_ENABLED: settings.autoFallbackEnabled ? "true" : "false",
     AI_FAILOVER_ORDER: settings.fallbackOrder.join(","),
-  });
-  return { gateway, settings };
+  };
+  // Build adapters from request-scoped credentials so BYOK cannot silently
+  // fall back to deployment-wide keys.
+  const registry = createDefaultAIProviderRegistry(routedEnv);
+  const gateway = createAIGateway(registry, routedEnv);
+  return { gateway, settings, providerCredentialStatus: credentialSet.status };
 }
