@@ -321,3 +321,12 @@ test("terminal notification pgTAP covers claim deduplication, expired lease reco
   assert.match(terminalTests, /terminal notification retries stop after five attempts/);
   assert.match(terminalTests, /accepted terminal notification is not queued again/);
 });
+
+test("Resend idempotency is passed through NodeContext and not as an unsupported strict input field", () => {
+  assert.match(pipeline, /idempotencyKey\?: string/);
+  assert.match(pipeline, /\.\.\.\(idempotencyKey \? \{ idempotencyKey \} : \{\}\)/);
+  assert.match(pipeline, /"real-estate-agent-alert:" \+ lead\.id/);
+  assert.match(pipeline, /"real-estate-terminal-failure:" \+ lead\.id/);
+  assert.match(emailNode, /ctx\.idempotencyKey/);
+  assert.match(emailNode, /"Idempotency-Key"/);
+});
