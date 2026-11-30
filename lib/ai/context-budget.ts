@@ -6,8 +6,10 @@ import type { AIProviderId, AITextRequest } from "./types";
  * Unknown/custom models fail closed and are never selected for this recovery.
  *
  * Sources:
- * - Groq GPT-OSS 120B/20B: 131,072-token context windows.
- * - Cloudflare Llama 3.3 70B: 24,000-token context window.
+ * - Groq GPT-OSS 120B/20B: 131,072-token context windows
+ *   (https://console.groq.com/docs/model/openai/gpt-oss-120b).
+ * - Cloudflare Llama 3.3 70B: 24,000-token context window
+ *   (https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/).
  */
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   "groq:openai/gpt-oss-120b": 131_072,
@@ -42,6 +44,7 @@ export function modelCanFitRequest(
   maxOutputTokens: number,
 ): boolean {
   const limit = MODEL_CONTEXT_LIMITS[provider + ":" + model];
+  if (limit === undefined) return false;
   return Number.isSafeInteger(limit) &&
     Number.isSafeInteger(inputTokenUpperBound) &&
     Number.isSafeInteger(maxOutputTokens) &&
