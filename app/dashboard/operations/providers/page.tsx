@@ -62,6 +62,19 @@ type QualificationResult = {
   recoverySampleCount?: number;
   eligible?: boolean;
   reasons?: string[];
+  providerFailures?: Array<{
+    model?: string;
+    status?: number;
+    errorCode?: string;
+    providerParam?: string;
+    providerMessageCategory?: string;
+    providerMessageCode?: string;
+    providerReason?: string;
+    providerRequestId?: string;
+    stage?: string;
+    requestBytes?: number;
+    estimatedInputTokens?: number;
+  }>;
   metrics?: {
     taskAccuracy: number;
     schemaValidRate: number | null;
@@ -403,6 +416,14 @@ export default function AIProviderHealthPage(){
        <div><span>p95 latency</span><strong>{fmt(Math.round(result.metrics.p95LatencyMs))} ms</strong></div>
        <div><span>Cost / successful run</span><strong>{result.metrics.costPerSuccessfulOperationUsd===null?"Unknown":"$"+result.metrics.costPerSuccessfulOperationUsd.toFixed(4)}</strong></div>
       </div>}
+      {result?.providerFailures?.length? <div className="ai-provider-reasons">
+       <strong>Provider failures</strong>
+       {result.providerFailures.slice(0,5).map((failure,index)=><p key={index}>
+        {failure.model??id}{failure.status?" · HTTP "+failure.status:""}{failure.providerParam?" · parameter "+failure.providerParam:""}
+        {failure.providerMessageCode?" · "+failure.providerMessageCode:""}{failure.errorCode?" · "+failure.errorCode:""}
+        {failure.requestBytes?" · "+fmt(failure.requestBytes)+" bytes":""}
+       </p>)}
+      </div>:null}
       {result?.reasons?.length? <p className="ai-provider-reasons">Qualification failed: {result.reasons.join(", ")}</p>:null}
       {result?.success&&<p className="ai-provider-help">{result.sampleCount} Business outcome samples · {result.recoverySampleCount} recovery probes · {result.eligible?"Persisted as eligible for fallback":"Evaluation persisted, but not eligible for fallback"} · Rexnora credits charged: {result.customerCreditsCharged??0}</p>}
       <div className="ai-provider-save-row">
