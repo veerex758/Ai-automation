@@ -1,5 +1,5 @@
 begin;
-select plan(29);
+select plan(30);
 
 -- Two independent owners/workspaces and one workflow/lead in each workspace.
 -- Auth's existing provisioning trigger creates each user's default workspace;
