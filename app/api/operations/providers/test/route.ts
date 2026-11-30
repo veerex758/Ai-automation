@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   // remains on Rexnora credits. Never silently test a different key than the user saved.
   const useWorkspaceCredential = Boolean(credentialSet.status[provider].connectionId);
   const testBillingMode = useWorkspaceCredential ? "byok" : settings.billingMode;
-  const credentialSource = useWorkspaceCredential ? "workspace" : "rexnora";
+  const credentialSource = testBillingMode === "byok" ? "workspace" : "rexnora";
   const env = buildWorkspaceAIProviderEnvironment(process.env, testBillingMode, credentialSet);
   const adapter = createDefaultAIProviderRegistry(env).get(provider)!;
   const required = provider === "cloudflare"
