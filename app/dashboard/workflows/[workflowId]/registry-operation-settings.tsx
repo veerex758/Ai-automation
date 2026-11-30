@@ -56,12 +56,12 @@ export default function RegistryOperationSettings({ catalog, kind, nodeId, opera
           : field.type === "number" || field.type === "integer" ? typeof value === "string" && value.includes("{{") ? <input id={id} value={value} onChange={(event) => changeField(key, event.target.value)}/> : <input id={id} type="number" value={value === "" ? "" : Number(value)} onChange={(event) => changeField(key, event.target.value === "" ? "" : Number(event.target.value))}/>
           : field.type === "object" || field.type === "array" ? <textarea id={id} rows={3} value={typeof value === "string" ? value : JSON.stringify(value, null, 2)} onChange={(event) => { try { changeField(key, JSON.parse(event.target.value)); } catch { changeField(key, event.target.value); } }}/>
           : <input id={id} value={String(value)} onChange={(event) => changeField(key, event.target.value)} placeholder={field.description ?? ""}/>}
-          {kind === "action" && variableOptions.length > 0 && <select aria-label={"Insert variable into " + (field.title ?? key)} value="" onChange={(event) => {
+          {kind === "action" && !field.enum?.length && variableOptions.length > 0 && <select aria-label={"Insert variable into " + (field.title ?? key)} value="" onChange={(event) => {
             const token = event.target.value;
             if (token) {
               const current = typeof value === "string" ? value : "";
               const nextValue = field.type === "string" && field.format !== "email"
-                ? current + (current && !/\\s$/.test(current) ? " " : "") + token
+                ? current + (current && !/\s$/.test(current) ? " " : "") + token
                 : token;
               changeField(key, nextValue);
             }
