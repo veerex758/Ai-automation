@@ -264,10 +264,15 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /assessAIModelQualification\("workflow_generation"/);
   assert.match(route, /recordEvaluation\(/);
   assert.match(route, /MODEL_PRICING/);
+  assert.match(route, /providerFailures\.push/);
+  assert.match(route, /providerMessageCode/);
+  assert.match(route, /providerParam/);
+  assert.match(route, /providerFailures: providerFailures\.slice\(0, 20\)/);
+  assert.doesNotMatch(route, /providerMessage: attempt|rawMessage|prompt: attempt/);
   assert.match(route, /costForUsage/);
   assert.match(route, /customerCreditsCharged: 0/);
   assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
-  assert.match(page, /Run 20-sample qualification/);
+  assert.match(page, /Run 20-sample qualification/);\n  assert.match(page, /result\.providerFailures/);\n  assert.match(page, /providerMessageCode/);
   assert.match(page, /\/api\/operations\/providers\/qualify/);
   assert.match(page, /directly by Groq or Cloudflare/);
 });
