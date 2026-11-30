@@ -16,7 +16,7 @@ alter table private.ai_provider_circuit_events
   drop constraint if exists ai_provider_circuit_events_scope_key_check;
 alter table private.ai_provider_circuit_events
   add constraint ai_provider_circuit_events_scope_key_check
-  check (scope_key in ('platform','legacy') or scope_key ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
+  check (scope_key in ('platform','legacy') or (char_length(scope_key)=36 and scope_key ~* '^[0-9a-f-]+'));
 
 alter table private.ai_provider_circuit_events
   drop constraint if exists ai_provider_circuit_events_provider_fkey;
