@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 export type WorkspaceCredentialProvider =
   | "openai" | "gemini" | "resend" | "slack" | "http"
-  | "notion" | "hubspot" | "twilio" | "shopify" | "stripe" | "linear" | "claude" | "mistral" | "groq" | "perplexity" | "discord" | "telegram" | "whatsapp_business" | "sendgrid" | "mailgun" | "postmark" | "github" | "gitlab" | "sentry" | "vercel" | "calendly" | "zendesk" | "freshdesk" | "serpapi" | "openweather" | "elevenlabs" | "stability_ai" | "hugging_face" | "pinecone" | "microsoft_teams" | "salesforce" | "pipedrive" | "zoho_crm" | "freshsales" | "close" | "apollo" | "intercom" | "jira" | "asana" | "trello" | "clickup" | "monday" | "todoist" | "airtable" | "bitbucket" | "netlify" | "woocommerce" | "paypal" | "paddle" | "lemon_squeezy" | "square" | "razorpay" | "zoom" | "cal_com" | "twilio_voice" | "docusign" | "x_twitter" | "linkedin" | "facebook_pages" | "instagram" | "tiktok" | "mailchimp" | "typeform" | "supabase" | "postgresql" | "mysql" | "mongodb" | "redis" | "firebase" | "dropbox" | "aws_s3" | "cloudflare_r2";
+  | "notion" | "hubspot" | "cloudflare" | "twilio" | "shopify" | "stripe" | "linear" | "claude" | "mistral" | "groq" | "perplexity" | "discord" | "telegram" | "whatsapp_business" | "sendgrid" | "mailgun" | "postmark" | "github" | "gitlab" | "sentry" | "vercel" | "calendly" | "zendesk" | "freshdesk" | "serpapi" | "openweather" | "elevenlabs" | "stability_ai" | "hugging_face" | "pinecone" | "microsoft_teams" | "salesforce" | "pipedrive" | "zoho_crm" | "freshsales" | "close" | "apollo" | "intercom" | "jira" | "asana" | "trello" | "clickup" | "monday" | "todoist" | "airtable" | "bitbucket" | "netlify" | "woocommerce" | "paypal" | "paddle" | "lemon_squeezy" | "square" | "razorpay" | "zoom" | "cal_com" | "twilio_voice" | "docusign" | "x_twitter" | "linkedin" | "facebook_pages" | "instagram" | "tiktok" | "mailchimp" | "typeform" | "supabase" | "postgresql" | "mysql" | "mongodb" | "redis" | "firebase" | "dropbox" | "aws_s3" | "cloudflare_r2";
 export type WorkspaceCredentials = Record<string, Record<string, string>>;
 
 const KEY_BYTES = 32;
@@ -22,6 +22,7 @@ const PROVIDER_FIELDS: Record<WorkspaceCredentialProvider, readonly string[]> = 
   claude: ["apiKey"],
   mistral: ["apiKey"],
   groq: ["apiKey"],
+  cloudflare: ["accountId", "apiToken"],
   perplexity: ["apiKey"],
   discord: ["botToken"],
   telegram: ["botToken"],
@@ -78,6 +79,7 @@ function validateCredentials(value: unknown): WorkspaceCredentials {
       claude: ["apiKey"],
       mistral: ["apiKey"],
       groq: ["apiKey"],
+      cloudflare: ["accountId", "apiToken"],
       perplexity: ["apiKey"],
       discord: ["botToken"],
       telegram: ["botToken"],
@@ -113,6 +115,9 @@ function validateCredentials(value: unknown): WorkspaceCredentials {
       shopify: ["shopDomain", "accessToken"], stripe: ["secretKey"], linear: ["apiKey"],
     };
     if (requiredFields[provider as WorkspaceCredentialProvider]?.some((field) => !credentials[field])) {
+      throw new Error("WORKSPACE_CREDENTIALS_INVALID");
+    }
+    if (provider === "cloudflare" && (!/^[a-f0-9]{32}$/i.test(credentials.accountId || "") || !credentials.apiToken?.trim())) {
       throw new Error("WORKSPACE_CREDENTIALS_INVALID");
     }
     if (provider === "slack" && !credentials.webhookUrl && !credentials.botToken) {
