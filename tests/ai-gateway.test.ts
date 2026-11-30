@@ -1147,3 +1147,36 @@ test("gateway fails closed rather than calling a provider when shared circuit st
   );
   assert.equal(providerCalls, 0);
 });
+
+test("workspace fallback policy keeps only its selected primary when automatic fallback is disabled", () => {
+  const primaryEnv = {
+    NODE_ENV: "test",
+    GEMINI_API_KEY: "test-gemini-secret",
+    GROQ_API_KEY: "test-groq-secret",
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+    AI_PRIMARY_PROVIDER: "gemini",
+    AI_FAILOVER_ORDER: "groq,cloudflare",
+    AI_AUTO_FALLBACK_ENABLED: "false",
+  };
+  const registry = createDefaultAIProviderRegistry(primaryEnv);
+  const routes = routeAIRequests("workflow_generation", registry, primaryEnv);
+  assert.deepEqual(routes.map((route) => route.provider.id), ["gemini"]);
+  assert.deepEqual(routes[0].fallbackModels, ["gemini-3.5-flash-lite"]);
+});
+
+test("workspace primary selection and fallback ordering are respected when fallback is enabled", () => {
+  const primaryEnv = {
+    NODE_ENV: "test",
+    GEMINI_API_KEY: "test-gemini-secret",
+    GROQ_API_KEY: "test-groq-secret",
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+    AI_PRIMARY_PROVIDER: "cloudflare",
+    AI_FAILOVER_ORDER: "groq,gemini",
+    AI_AUTO_FALLBACK_ENABLED: "true",
+  };
+  const registry = createDefaultAIProviderRegistry(primaryEnv);
+  const routes = routeAIRequests("workflow_generation", registry, primaryEnv);
+  assert.deepEqual(routes.map((route) => route.provider.id), ["cloudflare", "groq", "gemini"]);
+});
