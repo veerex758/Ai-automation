@@ -62,6 +62,7 @@ test("workspace credential vault accepts the additional vendor providers with on
     linear: { apiKey: "linear-secret" },
     slack: { botToken: "slack-bot-secret" },
     claude: { apiKey: "claude-secret" },
+    cloudflare: { accountId: "0123456789abcdef0123456789abcdef", apiToken: "cloudflare-ai-secret" },
     discord: { botToken: "discord-secret" },
     whatsapp_business: { accessToken: "wa-secret", phoneNumberId: "123456", templateName: "real_estate_new_enquiry", templateLanguage: "en_US" },
     sendgrid: { apiKey: "sg-secret", fromEmail: "hello@example.test" },
