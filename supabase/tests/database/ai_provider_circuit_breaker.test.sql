@@ -1,5 +1,5 @@
 begin;
-select plan(29);
+select plan(30);
 
 select ok(
   not has_function_privilege('anon','public.get_ai_provider_circuit_state(text)','EXECUTE'),
@@ -39,6 +39,14 @@ delete from private.ai_provider_circuit_events;
 delete from private.ai_provider_circuit_breakers;
 insert into private.ai_provider_circuit_breakers(provider)
 values ('gemini'), ('groq'), ('cloudflare');
+
+insert into private.ai_provider_circuit_events(provider,succeeded,status_code,occurred_at)
+values ('gemini',true,200,clock_timestamp());
+select is(
+  (select scope_key from private.ai_provider_circuit_events where provider='gemini' order by id desc limit 1),
+  'legacy',
+  'retained provider events default to the same legacy scope as their breaker row'
+);
 
 set local role service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
