@@ -12,7 +12,7 @@ import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-sc
 import { getAIQualityCases } from "@/lib/ai/quality/benchmark-dataset";
 import { recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 import type { AIModelQualityStore } from "@/lib/ai/quality/types";
-import type { AIProviderAttempt, AIProviderId } from "@/lib/ai/types";
+import type { AIProviderAttempt, AIProviderId, AIUsage } from "@/lib/ai/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
