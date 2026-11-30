@@ -50,6 +50,10 @@ function circuitPolicy(env: Record<string, string | undefined>): CircuitPolicy {
 }
 
 function isCircuitFailure(error: AIProviderError): boolean {
+  // The circuit is a transport/availability signal, not a workflow-quality
+  // grader. A 2xx response with invalid JSON or schema still proves the
+  // provider responded; those outcomes belong in model-quality metrics.
+
   if ([
     "AI_PROVIDER_AUTH_ERROR",
     "AI_RATE_LIMITED",
@@ -57,10 +61,6 @@ function isCircuitFailure(error: AIProviderError): boolean {
     "AI_TIMEOUT",
     "AI_PROVIDER_UNAVAILABLE",
     "AI_NETWORK_ERROR",
-    "AI_INVALID_RESPONSE",
-    "AI_EMPTY_RESPONSE",
-    "AI_INVALID_JSON",
-    "AI_INVALID_OUTPUT",
   ].includes(error.code)) return true;
   const status = Number(error.providerStatus ?? error.status);
   return [408, 429, 500, 502, 503, 504].includes(status);
@@ -73,7 +73,14 @@ function isDeadlineOrCancellation(error: AIProviderError): boolean {
 /** These errors must not be routed around. In particular, safety refusals stay refusals. */
 function canFailOver(error: AIProviderError): boolean {
   if (isDeadlineOrCancellation(error)) return false;
-  if (["AI_INVALID_REQUEST", "AI_SAFETY_REJECTED", "AI_UNSAFE_WORKFLOW"].includes(error.code)) {
+  if (error.code === "AI_INVALID_REQUEST") {
+    // A provider-specific request incompatibility may be handled by a different
+    // qualified provider. Generic 400s remain terminal because their cause is
+    // not sufficiently understood to justify another provider attempt.
+    return ["unsupported_parameter", "invalid_model", "invalid_message_format",
+      "context_limit", "structured_output_rejected"].includes(error.providerMessageCategory || "");
+  }
+  if (["AI_SAFETY_REJECTED", "AI_UNSAFE_WORKFLOW"].includes(error.code)) {
     return error.code === "AI_UNSAFE_WORKFLOW";
   }
   const status = Number(error.providerStatus ?? error.status);
@@ -158,13 +165,14 @@ export function createAIGateway(
   env: Record<string, string | undefined> = process.env,
   suppliedCircuitStore?: ProviderCircuitBreakerStore,
   suppliedQualityStore?: import("./quality/types").AIModelQualityStore,
+  circuitScopeKey = "platform",
 ) {
   // Unit tests/local isolated runs use deterministic memory. Every deployed
   // server environment uses shared Supabase state, not a Vercel instance map.
   const circuitStore = suppliedCircuitStore ?? (
     env.NODE_ENV === "test"
       ? new InMemoryCircuitBreakerStore()
-      : new SupabaseCircuitBreakerStore()
+      : new SupabaseCircuitBreakerStore(circuitScopeKey)
   );
   const policy = circuitPolicy(env);
 
@@ -260,7 +268,7 @@ export function createAIGateway(
 
       let admission: CircuitAdmission;
       try {
-        admission = await circuitStore.acquire(provider.id, policy);
+        admission = await circuitStore.acquire(provider.id, policy, circuitScopeKey);
       } catch {
         // Never bypass shared-health storage failure with an uncoordinated local request.
         throw circuitUnavailableError(provider.id);
@@ -284,6 +292,8 @@ export function createAIGateway(
           result = await invoke(provider, model, attemptContext);
         } catch (caught) {
           const error = normalizeProviderError(caught, provider.id, context.signal);
+          // This circuit measures transport availability. A provider 2xx with
+          // invalid JSON/schema is a model-quality failure, not an outage.
           const countAsFailure = isCircuitFailure(error);
           let snapshot;
           try {
@@ -293,7 +303,7 @@ export function createAIGateway(
               retryAfterMs: error.retryAfterMs,
               probe: admission.probe,
               policy,
-            });
+            }, circuitScopeKey);
           } catch {
             throw circuitUnavailableError(provider.id);
           }
@@ -319,7 +329,7 @@ export function createAIGateway(
             success: true,
             probe: admission.probe,
             policy,
-          });
+          }, circuitScopeKey);
         } catch {
           throw circuitUnavailableError(provider.id);
         }

@@ -48,8 +48,8 @@ export type CircuitResult = {
 };
 
 export interface ProviderCircuitBreakerStore {
-  acquire(provider: AIProviderId, policy: CircuitPolicy): Promise<CircuitAdmission>;
-  record(provider: AIProviderId, result: CircuitResult): Promise<CircuitSnapshot>;
+  acquire(provider: AIProviderId, policy: CircuitPolicy, scopeKey?: string): Promise<CircuitAdmission>;
+  record(provider: AIProviderId, result: CircuitResult, scopeKey?: string): Promise<CircuitSnapshot>;
 }
 
 type MemoryEvent = { at: number; success: boolean };
@@ -57,10 +57,11 @@ type MemoryRow = CircuitSnapshot & { openCount: number; events: MemoryEvent[] };
 
 /** Deterministic test/local store. Production always uses the shared Supabase store. */
 export class InMemoryCircuitBreakerStore implements ProviderCircuitBreakerStore {
-  private readonly rows = new Map<AIProviderId, MemoryRow>();
+  private readonly rows = new Map<string, MemoryRow>();
 
-  private row(provider: AIProviderId): MemoryRow {
-    let row = this.rows.get(provider);
+  private row(provider: AIProviderId, scopeKey = "platform"): MemoryRow {
+    const key = scopeKey + ":" + provider;
+    let row = this.rows.get(key);
     if (!row) {
       row = {
         provider,
@@ -72,13 +73,13 @@ export class InMemoryCircuitBreakerStore implements ProviderCircuitBreakerStore 
         openCount: 0,
         events: [],
       };
-      this.rows.set(provider, row);
+      this.rows.set(key, row);
     }
     return row;
   }
 
-  async acquire(provider: AIProviderId, policy: CircuitPolicy): Promise<CircuitAdmission> {
-    const row = this.row(provider);
+  async acquire(provider: AIProviderId, policy: CircuitPolicy, scopeKey = "platform"): Promise<CircuitAdmission> {
+    const row = this.row(provider, scopeKey);
     const now = Date.now();
     if (row.openUntil !== undefined && row.openUntil > now) {
       return {
@@ -104,8 +105,8 @@ export class InMemoryCircuitBreakerStore implements ProviderCircuitBreakerStore 
     };
   }
 
-  async record(provider: AIProviderId, result: CircuitResult): Promise<CircuitSnapshot> {
-    const row = this.row(provider);
+  async record(provider: AIProviderId, result: CircuitResult, scopeKey = "platform"): Promise<CircuitSnapshot> {
+    const row = this.row(provider, scopeKey);
     const now = Date.now();
     const { policy } = result;
     row.events = row.events.filter((event) => event.at >= now - policy.windowSeconds * 1000);
@@ -171,6 +172,11 @@ type AdminSupabaseClient = ReturnType<typeof import("../supabase/admin").createA
 
 export class SupabaseCircuitBreakerStore implements ProviderCircuitBreakerStore {
   private client: AdminSupabaseClient | undefined;
+  constructor(private readonly scopeKey = "platform") {
+    if (scopeKey !== "platform" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scopeKey)) {
+      throw new Error("INVALID_AI_PROVIDER_CIRCUIT_SCOPE");
+    }
+  }
 
   private async getClient(): Promise<AdminSupabaseClient> {
     if (!this.client) {
@@ -180,9 +186,10 @@ export class SupabaseCircuitBreakerStore implements ProviderCircuitBreakerStore 
     return this.client;
   }
 
-  async acquire(provider: AIProviderId, _policy: CircuitPolicy): Promise<CircuitAdmission> {
+  async acquire(provider: AIProviderId, _policy: CircuitPolicy, scopeKey = this.scopeKey): Promise<CircuitAdmission> {
     const { data, error } = await (await this.getClient()).rpc("get_ai_provider_circuit_state", {
       p_provider: provider,
+      p_scope_key: scopeKey,
     });
     if (error || !data || typeof data !== "object") {
       throw new Error("AI_PROVIDER_CIRCUIT_UNAVAILABLE");
@@ -202,10 +209,11 @@ export class SupabaseCircuitBreakerStore implements ProviderCircuitBreakerStore 
     };
   }
 
-  async record(provider: AIProviderId, result: CircuitResult): Promise<CircuitSnapshot> {
+  async record(provider: AIProviderId, result: CircuitResult, scopeKey = this.scopeKey): Promise<CircuitSnapshot> {
     const { policy } = result;
     const { data, error } = await (await this.getClient()).rpc("record_ai_provider_circuit_result", {
       p_provider: provider,
+      p_scope_key: scopeKey,
       p_success: result.success,
       p_status_code: result.statusCode ?? null,
       p_retry_after_ms: result.retryAfterMs ?? 0,

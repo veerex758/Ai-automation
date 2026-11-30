@@ -184,6 +184,35 @@ test("Gemini adapter supports tool calls without executing them", async () => {
   assert.deepEqual(result.output.toolCalls[0].arguments, { limit: 5 });
 });
 
+
+test("provider-specific 400 parameters are classified for safe alternate routing", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: {
+        message: "Unsupported parameter: response_format",
+        type: "invalid_request_error",
+        param: "response_format",
+      },
+    }), { status: 400, headers: { "x-request-id": "groq-unsupported-param-1" } }),
+  });
+  let attempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  await assert.rejects(
+    provider.generateStructured(
+      { prompt: "Return JSON." },
+      { ...context, onProviderAttempt: (value) => { attempt = value; } },
+    ),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_INVALID_REQUEST" &&
+      error.providerParam === "response_format" &&
+      error.providerMessageCategory === "unsupported_parameter",
+  );
+  assert.equal(attempt?.providerParam, "response_format");
+  assert.equal(attempt?.providerMessageCategory, "unsupported_parameter");
+  assert.equal(attempt?.providerType, "invalid_request_error");
+  assert.equal(attempt?.providerRequestId, "groq-unsupported-param-1");
+});
+
 test("provider HTTP errors are standardized and preserve safe retry metadata", async () => {
   const provider = createGeminiProvider({
     env,
@@ -1096,6 +1125,62 @@ test("gateway fails over from malformed Gemini structured JSON to validated Groq
   assert.equal(groqCalls, 1);
 });
 
+
+
+test("workspace-scoped in-memory circuits do not cross-contaminate BYOK credentials", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const policy = { ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 };
+  await store.record("cloudflare", {
+    success: false, statusCode: 429, retryAfterMs: 60_000, probe: false, policy,
+  }, "11111111-1111-4111-8111-111111111111");
+
+  const affectedWorkspace = await store.acquire(
+    "cloudflare", policy, "11111111-1111-4111-8111-111111111111",
+  );
+  const otherWorkspace = await store.acquire(
+    "cloudflare", policy, "22222222-2222-4222-8222-222222222222",
+  );
+  const platform = await store.acquire("cloudflare", policy, "platform");
+
+  assert.equal(affectedWorkspace.allowed, false);
+  assert.equal(affectedWorkspace.state, "open");
+  assert.equal(otherWorkspace.allowed, true);
+  assert.equal(otherWorkspace.state, "closed");
+  assert.equal(platform.allowed, true);
+  assert.equal(platform.state, "closed");
+});
+
+test("provider 2xx output-quality failures do not poison the infrastructure circuit", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const policy = { ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 };
+  const storeFailure = await store.record("groq", {
+    success: true, statusCode: 200, probe: false, policy,
+  }, "platform");
+  assert.equal(storeFailure.state, "closed");
+  assert.equal(storeFailure.consecutiveFailures, 0);
+});
+
+
+test("HTTP 200 malformed structured output does not open the provider availability circuit", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const registry = new AIProviderRegistry();
+  registry.register(createGeminiProvider({
+    env,
+    fetchImpl: fakeFetch({
+      choices: [{ message: { content: "not-json" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 },
+    }),
+  }));
+  const gateway = createAIGateway(registry, env, store);
+  await assert.rejects(
+    gateway.generateStructured({ prompt: "Return JSON." }, { ...context, task: "workflow_generation" }),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_INVALID_JSON",
+  );
+  const admission = await store.acquire("gemini", DEFAULT_CIRCUIT_POLICY);
+  assert.equal(admission.allowed, true);
+  assert.equal(admission.state, "closed");
+  assert.equal(admission.consecutiveFailures, 0);
+});
 
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
   const store = new InMemoryCircuitBreakerStore();

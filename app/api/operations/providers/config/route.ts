@@ -71,7 +71,8 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings, workspace
   const credentialSet = await getWorkspaceAIProviderCredentials(workspaceId);
   const env = buildWorkspaceAIProviderEnvironment(process.env, settings.billingMode, credentialSet);
   const registry = createDefaultAIProviderRegistry(env);
-  const circuitPromise = createAdminClient().rpc("get_ai_provider_circuit_health");
+  const circuitScopeKey = settings.billingMode === "byok" ? workspaceId : "platform";
+  const circuitPromise = createAdminClient().rpc("get_ai_provider_circuit_health", { p_scope_key: circuitScopeKey });
   let circuits: Array<Record<string, unknown>> = [];
   let circuitError = false;
   try {

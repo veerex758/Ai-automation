@@ -11,6 +11,8 @@ export class AIProviderError extends Error {
   readonly providerRequestId?: string;
   readonly providerReason?: string;
   readonly providerType?: string;
+  readonly providerParam?: string;
+  readonly providerMessageCategory?: "unsupported_parameter" | "invalid_model" | "invalid_message_format" | "context_limit" | "structured_output_rejected" | "authentication_or_permission" | "provider_rejected_request";
   providerAttempts?: number;
   readonly retryable: boolean;
   readonly safeMessage?: string;
@@ -26,6 +28,8 @@ export class AIProviderError extends Error {
     providerRequestId?: string;
     providerReason?: string;
     providerType?: string;
+    providerParam?: string;
+    providerMessageCategory?: AIProviderError["providerMessageCategory"];
     providerAttempts?: number;
     retryable?: boolean;
     cause?: unknown;
@@ -43,6 +47,8 @@ export class AIProviderError extends Error {
     this.providerRequestId = safeCode(args.providerRequestId, /^[A-Za-z0-9._:-]{1,100}$/);
     this.providerReason = safeCode(args.providerReason, /^[A-Z0-9_.-]{1,80}$/i);
     this.providerType = safeCode(args.providerType, /^[A-Z0-9_.-]{1,80}$/i);
+    this.providerParam = safeCode(args.providerParam, /^[A-Za-z0-9_.\[\]-]{1,120}$/);
+    this.providerMessageCategory = args.providerMessageCategory;
     this.providerAttempts = args.providerAttempts;
     this.retryable = args.retryable ?? false;
     this.safeMessage = args.message;
@@ -106,6 +112,25 @@ export function classifyProviderError(args: {
   const type = typeof details.type === "string" && /^[A-Z0-9_.-]{1,80}$/i.test(details.type)
     ? details.type : undefined;
 
+  const param = typeof details.param === "string" && /^[A-Za-z0-9_.\[\]-]{1,120}$/.test(details.param)
+    ? details.param : undefined;
+  const rawMessage = typeof details.message === "string" ? details.message.toLowerCase() : "";
+  const providerMessageCategory: AIProviderError["providerMessageCategory"] =
+    /unsupported|unknown|not allowed/.test(rawMessage) && /parameter|field|argument/.test(rawMessage)
+      ? "unsupported_parameter"
+      : /model/.test(rawMessage) && /not found|unknown|invalid|unsupported/.test(rawMessage)
+        ? "invalid_model"
+        : /message|role|content/.test(rawMessage) && /invalid|unsupported|format|must be/.test(rawMessage)
+          ? "invalid_message_format"
+          : /context|token/.test(rawMessage) && /length|limit|too large|exceed/.test(rawMessage)
+            ? "context_limit"
+            : /json|schema|structured output|response_format/.test(rawMessage)
+              ? "structured_output_rejected"
+              : status === 401 || status === 403
+                ? "authentication_or_permission"
+                : status === 400 || status === 404 || status === 422
+                  ? "provider_rejected_request" : undefined;
+
   return new AIProviderError({
     provider: args.provider,
     code,
@@ -115,6 +140,8 @@ export function classifyProviderError(args: {
     providerRequestId: args.providerRequestId ?? args.headers?.get("x-request-id") ?? args.headers?.get("x-goog-request-id") ?? undefined,
     providerReason: typeof reason === "string" ? reason : undefined,
     providerType: type,
+    providerParam: param,
+    providerMessageCategory,
     retryable,
     cause: args.cause,
   });

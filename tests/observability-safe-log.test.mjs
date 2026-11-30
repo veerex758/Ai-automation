@@ -249,3 +249,61 @@ test("safe operational logs retain only validated logical operation UUIDs", () =
   const rejected = JSON.parse(output);
   assert.equal("operationId" in rejected, false);
 });
+
+
+test("Business outcome logs preserve bounded request sizing and Cloudflare identity without content", () => {
+  let output = "";
+  logOperationalEvent({
+    event: "workflow_generation",
+    requestId,
+    route: "/api/ai/generate-workflow",
+    outcome: "failure",
+    errorCode: "AI_REQUEST_TOO_LARGE",
+    provider: "cloudflare",
+    model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    stage: "business_outcome",
+    requestBytes: 48_210,
+    estimatedInputTokens: 12_420,
+    contextWindowTokens: 24_000,
+    maxSafeInputTokens: 17_000,
+    providerParam: "max_tokens",
+    providerMessageCategory: "unsupported_parameter",
+    providerType: "invalid_request_error",
+    prompt: "private business outcome",
+    apiKey: "never log this",
+    providerMessage: "raw provider response must not be retained",
+  }, value => { output = value; });
+  const record = JSON.parse(output);
+  assert.equal(record.provider, "cloudflare");
+  assert.equal(record.model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  assert.equal(record.errorCode, "AI_REQUEST_TOO_LARGE");
+  assert.equal(record.stage, "business_outcome");
+  assert.equal(record.requestBytes, 48_210);
+  assert.equal(record.estimatedInputTokens, 12_420);
+  assert.equal(record.contextWindowTokens, 24_000);
+  assert.equal(record.maxSafeInputTokens, 17_000);
+  assert.equal(record.providerParam, "max_tokens");
+  assert.equal(record.providerMessageCategory, "unsupported_parameter");
+  assert.equal(record.providerType, "invalid_request_error");
+  assert.equal("prompt" in record, false);
+  assert.equal("apiKey" in record, false);
+  assert.equal("providerMessage" in record, false);
+});
+
+test("safe request-size diagnostics reject unsafe or unbounded numeric values", () => {
+  let output = "";
+  logOperationalEvent({
+    event: "workflow_generation",
+    stage: "raw-stage",
+    requestBytes: -1,
+    estimatedInputTokens: Number.MAX_SAFE_INTEGER,
+    contextWindowTokens: "secret",
+    maxSafeInputTokens: 10_000_001,
+    providerParam: "raw parameter with spaces",
+    providerMessageCategory: "raw provider message",
+  }, value => { output = value; });
+  const record = JSON.parse(output);
+  for (const key of ["stage","requestBytes","estimatedInputTokens","contextWindowTokens","maxSafeInputTokens","providerParam","providerMessageCategory"]) {
+    assert.equal(key in record, false, key);
+  }
+});
