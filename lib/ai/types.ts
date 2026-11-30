@@ -42,11 +42,18 @@ export type AIUsage = {
   providerCostUsd?: number;
 };
 
+export type AIRequestStage = "business_outcome" | "schema_repair";
+
 export type AIProviderAttempt = {
   provider?: AIProviderId;
   model: string;
   attempt: number;
   status: number;
+  stage?: AIRequestStage;
+  requestBytes?: number;
+  estimatedInputTokens?: number;
+  contextWindowTokens?: number;
+  maxSafeInputTokens?: number;
   durationMs?: number;
   retryAfterMs?: number;
   errorCode?: AIErrorCode;
@@ -83,6 +90,7 @@ export type AIRequestBudget = {
 
 export type AIRequestContext = {
   task: AITask;
+  stage?: AIRequestStage;
   /** Stable for the complete logical operation, including retries and repairs. */
   operationId: string;
   signal?: AbortSignal;
