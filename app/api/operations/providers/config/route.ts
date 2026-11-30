@@ -34,7 +34,7 @@ const requiredEnv: Record<ManagedAIProviderId, string[]> = {
 };
 
 function failureDescription(code: string | undefined, statusCode: number | null): string | null {
-  if (code === "AI_PROVIDER_AUTH_ERROR" || statusCode === 401 || statusCode === 403) return "The provider rejected its server-side credentials. Check the key, account and required permissions.";
+  if (code === "AI_PROVIDER_AUTH_ERROR" || statusCode === 401 || statusCode === 403) return "The provider rejected the configured credentials. Check the workspace key or Rexnora-managed key, account and required permissions.";
   if (code === "AI_RATE_LIMITED" || statusCode === 429) return "The provider rate-limited recent requests. Check its quota and retry window.";
   if (code === "AI_PROVIDER_OVERLOADED" || statusCode === 503) return "The provider reported temporary overload.";
   if (code === "AI_TIMEOUT" || statusCode === 408 || statusCode === 504) return "The provider did not respond before the request deadline.";
