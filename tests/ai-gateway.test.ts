@@ -216,6 +216,26 @@ test("Gemini cancellation and missing credentials fail with standard error codes
   );
 });
 
+test("Gemini short connection probes reserve output tokens by disabling thinking", async () => {
+  let sent: Record<string, unknown> = {};
+  const provider = createGeminiProvider({
+    env,
+    fetchImpl: async (_input, init) => {
+      sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 8, completion_tokens: 1, total_tokens: 1 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const result = await provider.generateText({
+    prompt: "Reply OK.", maxOutputTokens: 64, reasoningEffort: "none",
+  }, { ...context, task: "summarization" });
+  assert.equal(sent.max_tokens, 64);
+  assert.equal(sent.reasoning_effort, "none");
+  assert.equal(result.output, "OK");
+});
+
 test("default routing prefers configured Gemini and retains Groq as an alternate", () => {
   const registry = createDefaultAIProviderRegistry(env);
   const route = routeAIRequest("workflow_generation", registry, env);
