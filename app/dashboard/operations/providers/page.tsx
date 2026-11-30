@@ -199,7 +199,7 @@ export default function AIProviderHealthPage(){
     <div className="ai-provider-policy">
      <div><label htmlFor="ai-billing-mode">AI usage billing</label><select id="ai-billing-mode" value={config.settings.billingMode} onChange={e=>setConfig(current=>current?{...current,settings:{...current.settings,billingMode:e.target.value as Settings["billingMode"]}}:current)}>
       <option value="rexnora_credits">Use Rexnora AI credits</option><option value="byok">Use my own provider API keys (BYOK)</option>
-     </select><small>{config.settings.billingMode==="byok"?"Provider charges are billed directly to your Gemini, Groq or Cloudflare account. Rexnora AI credits are not reserved or consumed.":"Rexnora uses its managed provider credentials and the existing workspace AI credit wallet. Failed or invalid generations release their single reservation."}</small></div>
+     </select><small>{config.settings.billingMode==="byok"?"Provider charges are billed directly to your Gemini, Groq or Cloudflare account. Rexnora AI credits are not reserved or consumed.":"Rexnora uses managed provider credentials. Workflow generation uses the existing AI credit wallet and releases failed reservations; real-estate qualification is metered in provider telemetry but is not billed as a separate generation credit yet."}</small></div>
      <div><label htmlFor="ai-primary-provider">Primary provider</label><select id="ai-primary-provider" value={config.settings.primaryProvider} onChange={e=>changePrimary(e.target.value as ProviderId)}>
       {providerIds.map(id=>{
        const optionProvider=providers.find(p=>p.id===id);
