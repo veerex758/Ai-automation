@@ -1599,6 +1599,8 @@ test("provider measures the exact serialized body and blocks over-budget request
     model,
     temperature: 0.6,
     max_completion_tokens: 2_200,
+    response_format: { type: "json_object" },
+    reasoning_format: "hidden",
     messages: [{
       role: "system",
       content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
