@@ -59,6 +59,8 @@ export type AIProviderAttempt = {
   errorCode?: AIErrorCode;
   providerReason?: string;
   providerType?: string;
+  providerParam?: string;
+  providerMessageCategory?: "unsupported_parameter" | "invalid_model" | "invalid_message_format" | "context_limit" | "structured_output_rejected" | "authentication_or_permission" | "provider_rejected_request";
   providerRequestId?: string;
   inputTokens?: number;
   outputTokens?: number;
