@@ -100,7 +100,7 @@ export default function RunTestPanel({
       let checkpoints: LiveRunResult["checkpoints"] = [];
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
-        const statusResponse = await fetch("/api/workflows/" + workflowId + "/executions/" + jobId, { cache: "no-store" });
+        const statusResponse = await fetch(`/api/workflows/${workflowId}/executions/${jobId}`, { cache: "no-store" });
         const statusData = await statusResponse.json();
         if (!statusResponse.ok) throw new Error(statusData.error || "Could not read execution status.");
         finalJob = statusData.job;
