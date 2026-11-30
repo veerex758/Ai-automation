@@ -104,6 +104,8 @@ export type AITextRequest = {
   model?: string;
   temperature?: number;
   maxOutputTokens?: number;
+  /** Controls Gemini thinking in its OpenAI-compatible endpoint when supported. */
+  reasoningEffort?: "none" | "low" | "medium" | "high";
 };
 
 export type AIStructuredRequest<T = unknown> = AITextRequest & {

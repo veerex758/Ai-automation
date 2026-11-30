@@ -51,6 +51,7 @@ type TestResult = {
   customerCreditsCharged?: number;
   note?: string;
   billingMode?: "rexnora_credits" | "byok";
+  credentialSource?: "workspace" | "rexnora";
 };
 type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
 type Model={model:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number};
@@ -182,8 +183,8 @@ export default function AIProviderHealthPage(){
        </div>
        {provider?.reasons?.length? <ul className="ai-provider-reasons">{provider.reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>:<p className="ai-provider-good">No current configuration or circuit blocker is reported.</p>}
        {provider?.fallbackQualified===false&&provider.qualificationReasons.length>0&&<p className="ai-provider-help">Qualification: {provider.qualificationReasons[0]}</p>}
-       <div className="ai-provider-card-footer"><button onClick={()=>void testProvider(id)} disabled={testing!==null||(config.settings.billingMode==="byok"?!provider?.keySaved:!provider?.configured)}>{testing===id?"Testing…":"Test connection"}</button>
-        {test&&<span className={"ai-test-result "+(test.success?"test-ok":"test-failed")}>{test.success?"Connection successful":test.reason||"Connection failed"}{test.success&&typeof test.durationMs==="number"?" · "+test.durationMs+" ms":""}{!test.success&&test.providerStatus?" · HTTP "+test.providerStatus:""}{test.code?" · "+test.code:""}</span>}
+       <div className="ai-provider-card-footer"><button onClick={()=>void testProvider(id)} disabled={testing!==null||(config.settings.billingMode==="byok"?!provider?.keySaved:!provider?.keySaved&&!provider?.configured)}>{testing===id?"Testing…":"Test connection"}</button>
+        {test&&<span className={"ai-test-result "+(test.success?"test-ok":"test-failed")}>{test.success?"Connection successful":test.reason||"Connection failed"}{test.credentialSource?" · "+(test.credentialSource==="workspace"?"workspace key":"Rexnora-managed key"):""}{test.success&&typeof test.durationMs==="number"?" · "+test.durationMs+" ms":""}{!test.success&&test.providerStatus?" · HTTP "+test.providerStatus:""}{test.code?" · "+test.code:""}</span>}
        </div>
        <div className="ai-provider-key-form">
         <label htmlFor={"provider-key-"+id}>{id==="cloudflare"?"Cloudflare Workers AI credentials":label(id)+" API key"}</label>

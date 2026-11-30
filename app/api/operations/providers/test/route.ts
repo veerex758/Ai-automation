@@ -40,15 +40,20 @@ export async function POST(request: Request) {
   const provider = raw as ManagedAIProviderId;
   const settings = await getWorkspaceAIProviderSettings(access.workspace.id);
   const credentialSet = await getWorkspaceAIProviderCredentials(access.workspace.id, { includeUnverified: true });
-  const env = buildWorkspaceAIProviderEnvironment(process.env, settings.billingMode, credentialSet);
+  // Prefer a saved workspace credential for this test even while generation billing
+  // remains on Rexnora credits. Never silently test a different key than the user saved.
+  const useWorkspaceCredential = Boolean(credentialSet.status[provider].connectionId);
+  const testBillingMode = useWorkspaceCredential ? "byok" : settings.billingMode;
+  const credentialSource = testBillingMode === "byok" ? "workspace" : "rexnora";
+  const env = buildWorkspaceAIProviderEnvironment(process.env, testBillingMode, credentialSet);
   const adapter = createDefaultAIProviderRegistry(env).get(provider)!;
   const required = provider === "cloudflare"
     ? ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
     : [provider === "groq" ? "GROQ_API_KEY" : "GEMINI_API_KEY"];
   const keyStatus = credentialSet.status[provider];
-  const missing = settings.billingMode === "byok"
+  const missing = testBillingMode === "byok"
     ? (!keyStatus.saved || !credentialSet.credentials[provider]
-        ? [provider === "cloudflare" ? "Workspace Cloudflare account ID and API token" : "Workspace " + provider + " API key"]
+        ? [keyStatus.error || (provider === "cloudflare" ? "Workspace Cloudflare account ID and API token" : "Workspace " + provider + " API key")]
         : [])
     : required.filter((key) => {
         const value = process.env[key];
@@ -66,6 +71,7 @@ export async function POST(request: Request) {
           ? "Cloudflare requires both CLOUDFLARE_ACCOUNT_ID (32 hexadecimal characters) and CLOUDFLARE_API_TOKEN."
           : "Missing server-side credential: " + (provider === "groq" ? "GROQ_API_KEY." : "GEMINI_API_KEY."),
       billingMode: settings.billingMode,
+      credentialSource,
     }, { headers });
   }
 
@@ -75,7 +81,10 @@ export async function POST(request: Request) {
       systemPrompt: "This is a provider connectivity check. Reply with only OK.",
       prompt: "Reply OK.",
       temperature: 0,
-      maxOutputTokens: 8,
+      // Gemini's max_tokens includes hidden thinking tokens. Keep this tiny probe
+      // deterministic and reserve enough budget for its visible "OK" response.
+      ...(provider === "gemini" ? { reasoningEffort: "none" as const } : {}),
+      maxOutputTokens: 64,
     }, {
       task: "summarization",
       operationId: randomUUID(),
@@ -103,9 +112,10 @@ export async function POST(request: Request) {
       durationMs: Math.max(0, Date.now() - started),
       message: "The provider accepted and completed a small test request.",
       billingMode: settings.billingMode,
+      credentialSource,
       customerCreditsCharged: 0,
-      note: settings.billingMode === "byok"
-        ? "Rexnora did not deduct AI credits. The selected provider may bill the workspace directly for API usage."
+      note: credentialSource === "workspace"
+        ? "Rexnora did not deduct AI credits. This test used the saved workspace key; the selected provider may bill that account directly."
         : "This connection test bypasses Rexnora customer-credit billing. The AI provider may still bill its own API usage.",
     }, { headers });
   } catch (caught) {
@@ -129,6 +139,7 @@ export async function POST(request: Request) {
       durationMs: Math.max(0, Date.now() - started),
       reason: explain(error.code, providerStatus ?? undefined) + (error.providerReason ? " Provider reason: " + String(error.providerReason) + "." : ""),
       billingMode: settings.billingMode,
+      credentialSource,
       customerCreditsCharged: 0,
     }, { headers });
   }

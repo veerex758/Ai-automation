@@ -211,6 +211,7 @@ export function createGeminiProvider(options: {
       const result = await request({
         temperature: input.temperature ?? 0.2,
         max_tokens: input.maxOutputTokens ?? 1600,
+        ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
         messages: messages(input),
       }, context, input.model);
       try {

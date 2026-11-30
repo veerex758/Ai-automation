@@ -48,10 +48,13 @@ test("connection test calls one provider directly without consuming Rexnora cred
   const route = read("app/api/operations/providers/test/route.ts");
   assert.match(route, /getAIProviderManagerAccess/);
   assert.match(route, /getWorkspaceAIProviderCredentials/);
+  assert.match(route, /useWorkspaceCredential = Boolean\(credentialSet\.status\[provider\]\.connectionId\)/);
+  assert.match(route, /credentialSource/);
   assert.match(route, /buildWorkspaceAIProviderEnvironment/);
   assert.match(route, /billingMode/);
   assert.match(route, /adapter\.generateText/);
-  assert.match(route, /maxOutputTokens:\s*8/);
+  assert.match(route, /maxOutputTokens:\s*64/);
+  assert.match(route, /reasoningEffort: "none"/);
   assert.match(route, /timeoutMs:\s*8_000/);
   assert.match(route, /customerCreditsCharged:\s*0/);
   assert.match(route, /provider may still bill its own API usage/i);
