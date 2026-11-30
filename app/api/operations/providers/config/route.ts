@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAIProviderManagerAccess } from "@/lib/ai/provider-admin";
+import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import {
   AI_PROVIDER_IDS,
   getWorkspaceAIProviderSettings,
@@ -66,8 +67,10 @@ function currentQualification(
   return { qualified: assessment.eligible, evaluatedAt: row.evaluatedAt, reasons: assessment.reasons };
 }
 
-async function providerSnapshot(settings: WorkspaceAIProviderSettings) {
-  const registry = createDefaultAIProviderRegistry(process.env);
+async function providerSnapshot(settings: WorkspaceAIProviderSettings, workspaceId: string) {
+  const credentialSet = await getWorkspaceAIProviderCredentials(workspaceId);
+  const env = buildWorkspaceAIProviderEnvironment(process.env, settings.billingMode, credentialSet);
+  const registry = createDefaultAIProviderRegistry(env);
   const circuitPromise = createAdminClient().rpc("get_ai_provider_circuit_health");
   let circuits: Array<Record<string, unknown>> = [];
   let circuitError = false;
@@ -91,12 +94,17 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings) {
   return AI_PROVIDER_IDS.map((id) => {
     const adapter = registry.get(id)!;
     const model = modelFor(id);
-    const missingCredentials = requiredEnv[id].filter((key) => {
-      const value = process.env[key];
-      if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
-      return !value || !value.trim();
-    });
-    const configured = adapter.isConfigured() && missingCredentials.length === 0;
+    const keyStatus = credentialSet.status[id];
+    const missingCredentials = settings.billingMode === "byok"
+      ? (!keyStatus.saved ? ["Workspace API credential"] : !keyStatus.verified ? ["Successful connection test"] : [])
+      : requiredEnv[id].filter((key) => {
+          const value = process.env[key];
+          if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
+          return !value || !value.trim();
+        });
+    const configured = settings.billingMode === "byok"
+      ? keyStatus.saved && keyStatus.verified && adapter.isConfigured()
+      : adapter.isConfigured() && missingCredentials.length === 0;
     const circuit = circuits.find((row) => row.provider === id);
     const circuitState = circuitError ? "unknown"
       : circuit?.state === "open" || circuit?.state === "half_open" ? String(circuit.state) : "closed";
@@ -131,7 +139,14 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings) {
       name: id === "cloudflare" ? "Cloudflare Workers AI" : id === "groq" ? "Groq" : "Gemini",
       model,
       configured,
-      configurationStatus: configured ? "configured" : "unconfigured",
+      configurationStatus: !configured
+        ? (settings.billingMode === "byok" && keyStatus.saved ? "unavailable" : "unconfigured")
+        : (circuitState === "open" || circuitState === "half_open" ? "unavailable" : "configured"),
+      credentialSource: settings.billingMode === "byok" ? "workspace" : "rexnora",
+      keySaved: settings.billingMode === "byok" ? keyStatus.saved : undefined,
+      keyVerified: settings.billingMode === "byok" ? keyStatus.verified : undefined,
+      keyConnectionId: settings.billingMode === "byok" ? keyStatus.connectionId : null,
+      credentialError: settings.billingMode === "byok" ? keyStatus.error : null,
       missingCredentials,
       capabilities: adapter.capabilities,
       circuitState,
@@ -153,7 +168,7 @@ export async function GET() {
     const access = await getAIProviderManagerAccess();
     if (!access.ok) return NextResponse.json({ error: access.message }, { status: access.status, headers });
     const settings = await getWorkspaceAIProviderSettings(access.workspace.id);
-    const providers = await providerSnapshot(settings);
+    const providers = await providerSnapshot(settings, access.workspace.id);
     return NextResponse.json({
       settings,
       providers,
@@ -179,11 +194,16 @@ export async function PUT(request: Request) {
     const primary = input.primaryProvider;
     const fallbackOrder = input.fallbackOrder;
     const autoFallbackEnabled = input.autoFallbackEnabled;
+    const currentSettings = await getWorkspaceAIProviderSettings(access.workspace.id);
+    const billingMode = input.billingMode === undefined
+      ? currentSettings.billingMode
+      : input.billingMode === "byok" ? "byok"
+        : input.billingMode === "rexnora_credits" ? "rexnora_credits" : null;
     if (typeof primary !== "string" || !(AI_PROVIDER_IDS as readonly string[]).includes(primary) ||
-        typeof autoFallbackEnabled !== "boolean" || !Array.isArray(fallbackOrder) ||
+        typeof autoFallbackEnabled !== "boolean" || billingMode === null || !Array.isArray(fallbackOrder) ||
         fallbackOrder.length !== 2 ||
         fallbackOrder.some((value) => typeof value !== "string" || !(AI_PROVIDER_IDS as readonly string[]).includes(value))) {
-      return NextResponse.json({ error: "Choose a valid primary provider, fallback toggle and fallback order." }, { status: 400, headers });
+      return NextResponse.json({ error: "Choose a valid billing mode, primary provider, fallback toggle and fallback order." }, { status: 400, headers });
     }
     const id = primary as ManagedAIProviderId;
     const normalizedOrder = fallbackOrder as ManagedAIProviderId[];
@@ -191,18 +211,25 @@ export async function PUT(request: Request) {
         AI_PROVIDER_IDS.filter((provider) => provider !== id).some((provider) => !normalizedOrder.includes(provider))) {
       return NextResponse.json({ error: "Fallback order must contain each non-primary provider exactly once." }, { status: 400, headers });
     }
-    const adapter = createDefaultAIProviderRegistry(process.env).get(id);
-    const missingCredentials = requiredEnv[id].filter((key) => {
-      const value = process.env[key];
-      if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
-      return !value || !value.trim();
-    });
-    if (!adapter?.isConfigured() || missingCredentials.length) {
-      return NextResponse.json({
-        error: id + " cannot be selected as primary because its server-side configuration is missing or invalid (" + missingCredentials.join(", ") + ").",
-      }, { status: 409, headers });
+    if (currentSettings.primaryProvider !== id) {
+      const credentialSet = await getWorkspaceAIProviderCredentials(access.workspace.id);
+      const env = buildWorkspaceAIProviderEnvironment(process.env, billingMode, credentialSet);
+      const adapter = createDefaultAIProviderRegistry(env).get(id);
+      const keyStatus = credentialSet.status[id];
+      const missingCredentials = billingMode === "byok"
+        ? (!keyStatus.saved ? ["Workspace API credential"] : !keyStatus.verified ? ["Successful connection test"] : [])
+        : requiredEnv[id].filter((key) => {
+            const value = process.env[key];
+            if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
+            return !value || !value.trim();
+          });
+      if (!adapter?.isConfigured() || missingCredentials.length) {
+        return NextResponse.json({
+          error: id + " cannot be selected as primary: " + missingCredentials.join(", ") + " is required for " + billingMode + " mode.",
+        }, { status: 409, headers });
+      }
     }
-    if (process.env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true") {
+    if (currentSettings.primaryProvider !== id && process.env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true") {
       const qualifications = await new SupabaseAIModelQualityStore().listEligibleModels("workflow_generation", AI_QUALITY_BENCHMARK_VERSION);
       const qualification = currentQualification(qualifications, id, modelFor(id));
       if (!qualification.qualified) {
@@ -214,6 +241,7 @@ export async function PUT(request: Request) {
     const { error } = await createAdminClient().from("workspace_ai_provider_settings").upsert({
       workspace_id: access.workspace.id,
       primary_provider: id,
+      billing_mode: billingMode,
       auto_fallback_enabled: autoFallbackEnabled,
       fallback_order: normalizedOrder,
       updated_by: access.user.id,
