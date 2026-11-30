@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { getAIProviderManagerAccess } from "@/lib/ai/provider-admin";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getWorkspaceAIProviderSettings } from "@/lib/ai/provider-settings";
+import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import { createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { normalizeProviderError } from "@/lib/ai/errors";
 import { AI_PROVIDER_IDS, type ManagedAIProviderId } from "@/lib/ai/provider-settings";
@@ -35,23 +38,34 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Choose Gemini, Groq or Cloudflare." }, { status: 400, headers });
   }
   const provider = raw as ManagedAIProviderId;
-  const adapter = createDefaultAIProviderRegistry(process.env).get(provider)!;
+  const settings = await getWorkspaceAIProviderSettings(access.workspace.id);
+  const credentialSet = await getWorkspaceAIProviderCredentials(access.workspace.id, { includeUnverified: true });
+  const env = buildWorkspaceAIProviderEnvironment(process.env, settings.billingMode, credentialSet);
+  const adapter = createDefaultAIProviderRegistry(env).get(provider)!;
   const required = provider === "cloudflare"
     ? ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
     : [provider === "groq" ? "GROQ_API_KEY" : "GEMINI_API_KEY"];
-  const missing = required.filter((key) => {
-    const value = process.env[key];
-    if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
-    return !value || !value.trim();
-  });
-  if (!adapter.isConfigured() || missing.length) {
+  const keyStatus = credentialSet.status[provider];
+  const missing = settings.billingMode === "byok"
+    ? (!keyStatus.saved || !credentialSet.credentials[provider]
+        ? [provider === "cloudflare" ? "Workspace Cloudflare account ID and API token" : "Workspace " + provider + " API key"]
+        : [])
+    : required.filter((key) => {
+        const value = process.env[key];
+        if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
+        return !value || !value.trim();
+      });
+  if (!adapter?.isConfigured() || missing.length) {
     return NextResponse.json({
       success: false, provider,
       code: "AI_NOT_CONFIGURED",
       missingCredentials: missing,
-      reason: provider === "cloudflare"
-        ? "Cloudflare requires both CLOUDFLARE_ACCOUNT_ID (32 hexadecimal characters) and CLOUDFLARE_API_TOKEN."
-        : "Missing server-side credential: " + (provider === "groq" ? "GROQ_API_KEY." : "GEMINI_API_KEY."),
+      reason: settings.billingMode === "byok"
+        ? keyStatus.error || "Save a workspace API key before testing this provider."
+        : provider === "cloudflare"
+          ? "Cloudflare requires both CLOUDFLARE_ACCOUNT_ID (32 hexadecimal characters) and CLOUDFLARE_API_TOKEN."
+          : "Missing server-side credential: " + (provider === "groq" ? "GROQ_API_KEY." : "GEMINI_API_KEY."),
+      billingMode: settings.billingMode,
     }, { headers });
   }
 
@@ -68,26 +82,53 @@ export async function POST(request: Request) {
       timeoutMs: 8_000,
       deadlineAt: started + 8_500,
     });
+    if (settings.billingMode === "byok" && keyStatus.connectionId) {
+      const { error: updateError } = await createAdminClient().from("workspace_integrations").update({
+        status: "connected",
+        last_tested_at: new Date().toISOString(),
+        last_test_status: "passed",
+      }).eq("id", keyStatus.connectionId).eq("workspace_id", access.workspace.id).eq("provider", provider);
+      if (updateError) {
+        return NextResponse.json({
+          success: false, provider, code: "AI_PROVIDER_STATUS_WRITE_FAILED",
+          reason: "The provider accepted the test, but Rexnora could not persist the verified connection status. Retry the test.",
+          providerStatus: null, customerCreditsCharged: 0,
+        }, { status: 503, headers });
+      }
+    }
     return NextResponse.json({
       success: true,
       provider,
       model: result.model,
       durationMs: Math.max(0, Date.now() - started),
       message: "The provider accepted and completed a small test request.",
+      billingMode: settings.billingMode,
       customerCreditsCharged: 0,
-      note: "This test bypasses Rexnora customer-credit billing. The AI provider may still bill its own API usage.",
+      note: settings.billingMode === "byok"
+        ? "Rexnora did not deduct AI credits. The selected provider may bill the workspace directly for API usage."
+        : "This connection test bypasses Rexnora customer-credit billing. The AI provider may still bill its own API usage.",
     }, { headers });
   } catch (caught) {
     const error = normalizeProviderError(caught, provider);
+    const providerStatus = error.providerStatus ?? error.status ?? null;
+    if (settings.billingMode === "byok" && keyStatus.connectionId &&
+        (providerStatus === 401 || providerStatus === 403 || !keyStatus.verified)) {
+      await createAdminClient().from("workspace_integrations").update({
+        status: "needs_attention",
+        last_tested_at: new Date().toISOString(),
+        last_test_status: "failed",
+      }).eq("id", keyStatus.connectionId).eq("workspace_id", access.workspace.id).eq("provider", provider);
+    }
     return NextResponse.json({
       success: false,
       provider,
       code: error.code,
-      providerStatus: error.providerStatus ?? error.status ?? null,
+      providerStatus,
       providerReasonCode: error.providerReason ?? null,
       retryAfterMs: error.retryAfterMs ?? null,
       durationMs: Math.max(0, Date.now() - started),
-      reason: explain(error.code, error.providerStatus ?? error.status),
+      reason: explain(error.code, providerStatus) + (error.providerReason ? " Provider reason: " + String(error.providerReason) + "." : ""),
+      billingMode: settings.billingMode,
       customerCreditsCharged: 0,
     }, { headers });
   }
