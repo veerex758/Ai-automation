@@ -110,17 +110,7 @@ export default function RunTestPanel({
   definition: WorkflowDefinition;
   registryCatalog: CatalogNode[];
 }) {
-  const [input, setInput] = useState(JSON.stringify({
-    name: "Rexnora Demo Lead",
-    email: "demo.lead@example.test",
-    phone: "+2348012345678",
-    status: "qualified",
-    score: 87,
-    budget: 25000000,
-    location: "Abuja",
-    source: "website",
-    consent: true,
-  }, null, 2));
+  const [input, setInput] = useState(() => JSON.stringify(createMockLeadInput(definition), null, 2));
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<RunResult | null>(null);
@@ -355,6 +345,7 @@ export default function RunTestPanel({
         <span>Configuration validation → read-only connection checks → dry-run simulation</span>
       </div>
 
+      {integrationChecks.length === 0 && checkedAt && <p className="dry-run-hint">No external integrations are required by this workflow. Its actions are internal registry operations.</p>}
       {integrationChecks.length > 0 && <div className="mock-integration-results" aria-live="polite">
         <div className="panel-add-heading">
           <strong>Integration readiness</strong>
