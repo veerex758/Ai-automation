@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
 test("workspace provider settings are private and seeded for existing and future workspaces", () => {
-  const sql = read("supabase/migrations/20261130140000_rexnora_workspace_ai_provider_controls.sql");
+  const sql = read("supabase/migrations/20261130060242_rexnora_workspace_ai_provider_controls.sql");
   assert.match(sql, /workspace_ai_provider_settings/);
   assert.match(sql, /enable row level security/i);
   assert.match(sql, /revoke all on public\.workspace_ai_provider_settings from public, anon, authenticated/i);
