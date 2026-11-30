@@ -1,7 +1,9 @@
 begin;
-select plan(27);
+select plan(29);
 
 -- Two independent owners/workspaces and one workflow/lead in each workspace.
+-- Auth's existing provisioning trigger creates each user's default workspace;
+-- the explicit fixture below is a second workspace owned by that same user.
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('aa110000-0000-4000-8000-000000000001','authenticated','authenticated','tenant-a@example.invalid','',now(),now()),
   ('bb220000-0000-4000-8000-000000000002','authenticated','authenticated','tenant-b@example.invalid','',now(),now())
@@ -42,26 +44,31 @@ select ok(not has_table_privilege('authenticated','public.real_estate_leads','TR
 select ok(not has_table_privilege('authenticated','public.real_estate_properties','TRUNCATE'),'authenticated cannot TRUNCATE real-estate properties');
 select ok(not has_table_privilege('authenticated','public.workspace_dashboards','TRUNCATE'),'authenticated cannot TRUNCATE workspace dashboards');
 
--- Preserve the deliberately callable authenticated RPCs, but require hardened
--- SECURITY DEFINER search paths and deny anonymous invocation.
+-- Keep legitimate authenticated RPCs. Every authenticated-callable SECURITY DEFINER
+-- function must pin an empty search_path; none may be callable by anonymous clients.
 select is(
   (select count(*)::integer
    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
    where n.nspname='public' and p.prosecdef
-     and p.proname = any(array[
-       'consume_agent_run_usage','consume_ai_generation_usage','consume_workspace_usage',
-       'get_workspace_entitlements','marketplace_create_creator_support_case',
-       'marketplace_creator_earnings_summary','marketplace_install_product',
-       'marketplace_my_creator_analytics','marketplace_my_creator_statements',
-       'marketplace_my_creator_support_cases','marketplace_my_payout_profile',
-       'marketplace_my_payouts','marketplace_my_subscriptions','marketplace_request_payout',
-       'marketplace_request_subscription_cancellation','release_ai_generation_usage',
-       'request_workspace_subscription_cancellation','reserve_ai_generation_usage',
-       'stop_real_estate_followups','submit_marketplace_product'
-     ])
-     and coalesce(p.proconfig,'{}'::text[]) @> array['search_path=""']::text[]),
-  20,
-  'all twenty reviewed authenticated SECURITY DEFINER RPCs pin an empty search_path'
+     and has_function_privilege('authenticated',p.oid,'EXECUTE')
+     and not coalesce(p.proconfig,'{}'::text[]) @> array['search_path=""']::text[]),
+  0,
+  'all authenticated-callable SECURITY DEFINER functions pin an empty search_path'
+);
+select is(
+  (select count(*)::integer
+   from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='public' and p.prosecdef
+     and has_function_privilege('anon',p.oid,'EXECUTE')),
+  0,
+  'no public SECURITY DEFINER function is executable by anonymous users'
+);
+select ok(
+  (select count(*) > 0
+   from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='public' and p.prosecdef
+     and has_function_privilege('authenticated',p.oid,'EXECUTE')),
+  'legitimate authenticated SECURITY DEFINER RPCs remain available'
 );
 select ok(
   not has_function_privilege('anon','public.reserve_ai_generation_usage(uuid,uuid,text)','EXECUTE'),
@@ -72,8 +79,7 @@ select ok(
   'authenticated AI workflow generation retains its required reservation RPC'
 );
 
--- Foreign keys independently reject cross-workspace references even when callers
--- bypass application validation and possess valid IDs from two different tenants.
+-- Foreign keys reject cross-workspace references even when IDs are known.
 select throws_ok(
   $query$insert into public.real_estate_leads(workspace_id,source,full_name,workflow_id)
     values ('aa110000-0000-4000-8000-000000000101','website','Forged lead','bb220000-0000-4000-8000-000000000302')$query$,
@@ -87,10 +93,10 @@ select throws_ok(
   'a follow-up attempt cannot attach to another workspace queue row'
 );
 
--- Owner A sees only workspace A and cannot write to or mutate workspace B.
+-- Owner A sees only its own two workspaces and cannot access Tenant B by UUID.
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"aa110000-0000-4000-8000-000000000001","role":"authenticated"}',true);
-select is((select count(*)::integer from public.workspaces),1,'Tenant A sees only its own workspace');
+select is((select count(*)::integer from public.workspaces),2,'Tenant A sees only its default and fixture workspaces');
 select is((select count(*)::integer from public.workflows),1,'Tenant A sees only its own workflow');
 select is((select count(*)::integer from public.real_estate_leads),1,'Tenant A sees only its own leads');
 select is((select count(*)::integer from public.real_estate_leads where id='bb220000-0000-4000-8000-000000000402'),0,'Tenant A cannot read Tenant B lead by known UUID');
@@ -100,18 +106,15 @@ select throws_ok(
   '42501', null,
   'Tenant A cannot insert a lead into Tenant B workspace'
 );
-select is(
-  (with changed as (
-     update public.real_estate_leads set status='qualified'
-     where id='bb220000-0000-4000-8000-000000000402' returning id
-   ) select count(*)::integer from changed),
-  0,
-  'Tenant A cannot update Tenant B lead by known UUID'
-);
+with changed as (
+  update public.real_estate_leads set status='qualified'
+  where id='bb220000-0000-4000-8000-000000000402' returning id
+)
+select is((select count(*)::integer from changed),0,'Tenant A cannot update Tenant B lead by known UUID');
 
 -- Owner B gets the inverse result; the policies do not leak A through shared IDs.
 select set_config('request.jwt.claims','{"sub":"bb220000-0000-4000-8000-000000000002","role":"authenticated"}',true);
-select is((select count(*)::integer from public.workspaces),1,'Tenant B sees only its own workspace');
+select is((select count(*)::integer from public.workspaces),2,'Tenant B sees only its default and fixture workspaces');
 select is((select count(*)::integer from public.workflows),1,'Tenant B sees only its own workflow');
 select is((select count(*)::integer from public.real_estate_leads),1,'Tenant B sees only its own leads');
 select is((select count(*)::integer from public.real_estate_leads where id='aa110000-0000-4000-8000-000000000401'),0,'Tenant B cannot read Tenant A lead by known UUID');
@@ -121,14 +124,11 @@ select throws_ok(
   '42501', null,
   'Tenant B cannot insert a lead into Tenant A workspace'
 );
-select is(
-  (with changed as (
-     update public.real_estate_leads set status='qualified'
-     where id='aa110000-0000-4000-8000-000000000401' returning id
-   ) select count(*)::integer from changed),
-  0,
-  'Tenant B cannot update Tenant A lead by known UUID'
-);
+with changed as (
+  update public.real_estate_leads set status='qualified'
+  where id='aa110000-0000-4000-8000-000000000401' returning id
+)
+select is((select count(*)::integer from changed),0,'Tenant B cannot update Tenant A lead by known UUID');
 
 select * from finish();
 rollback;
