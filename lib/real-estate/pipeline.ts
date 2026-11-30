@@ -1404,6 +1404,28 @@ export async function processRealEstateLeadPipeline(options: {
   const claims = data as PipelineClaim[];
   const counts = { enabled: true, claimed: claims.length, completed: 0, blocked: 0, failed: 0 };
   for (const claim of claims) {
+    if (claim.job_type === "terminal_failure_notification") {
+      try {
+        const notification = await processTerminalFailureNotification(db, claim);
+        if (notification.ok) {
+          counts.completed++;
+        } else {
+          await retryTerminalFailureNotification(db, claim, notification.code, notification.blocked);
+          if (notification.blocked) counts.blocked++;
+          else counts.failed++;
+        }
+      } catch (error) {
+        await retryTerminalFailureNotification(
+          db,
+          claim,
+          safeErrorCode(error, "TERMINAL_FAILURE_NOTIFICATION_FAILED"),
+          false,
+        );
+        counts.failed++;
+      }
+      continue;
+    }
+
     try {
       const result = await processClaim(db, claim);
       if (result === "completed") counts.completed++;
