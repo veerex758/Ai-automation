@@ -101,7 +101,7 @@ async function invokeActualBusinessOutcome(
   context: AIRequestContext,
 ) {
   const nodeCatalog = getExecutableNodeCatalog();
-  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerCostUsd: undefined as number | undefined };
+  let usage: import("../lib/ai/types").AIUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   const result = await generateWorkflow({
     prompt: benchmarkCase.prompt,
     nodeCatalog,
