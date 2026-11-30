@@ -16,6 +16,7 @@ test("workflow test panel cannot dispatch or activate live workflows", () => {
 test("connected checks use only registered credential probes, including Google read-only connections", () => {
   const panel = read("../app/dashboard/workflows/[workflowId]/run-test-panel.tsx");
   assert.match(panel, /\/api\/integrations\/workspace\/test/);
+  assert.match(panel, /\/api\/integrations\/workspace\/resend\/test/);
   assert.match(panel, /\/api\/integrations\/google\/connections/);
   assert.match(panel, /Rexnora has no registered read-only credential check/);
   assert.doesNotMatch(panel, /READ_ONLY_TEST_PROVIDERS[\s\S]{0,100}["']http["']/);
