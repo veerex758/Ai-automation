@@ -193,13 +193,26 @@ async function invokeGateway(gateway: ReturnType<typeof createAIGateway>, benchm
 
 async function runObservation(
   provider: AIProvider, model: string, benchmarkCase: AIQualityCase, pricing: Pricing | null,
+  env: Record<string, string | undefined>,
 ): Promise<BenchmarkObservation> {
   const started = Date.now();
   try {
-    const result = await invokeProvider(provider, model, benchmarkCase, contextFor(benchmarkCase.task));
+    let result: { output: unknown; usage: { inputTokens: number; outputTokens: number; providerCostUsd?: number } };
+    if (benchmarkCase.task === "workflow_generation") {
+      const probeEnv = modelEnvironment(env, provider.id, model);
+      const registry = new AIProviderRegistry();
+      registry.register(provider);
+      const gateway = createAIGateway(
+        registry, probeEnv, new InMemoryCircuitBreakerStore(), noQualificationStore,
+      );
+      result = await invokeActualBusinessOutcome(gateway, benchmarkCase, contextFor("workflow_generation"));
+    } else {
+      result = await invokeProvider(provider, model, benchmarkCase, contextFor(benchmarkCase.task));
+    }
     const grade = benchmarkCase.grade(result.output);
     return {
-      ...grade, latencyMs: Math.max(0, Date.now() - started),
+      ...grade,
+      latencyMs: Math.max(0, Date.now() - started),
       costUsd: usageCost(result.usage, pricing),
     };
   } catch {
@@ -262,8 +275,14 @@ async function main(): Promise<void> {
   try {
     const cli = parseCli(process.argv.slice(2));
     const env = process.env as Record<string, string | undefined>;
-    const registry = createDefaultAIProviderRegistry(env);
-    const routes = routeAIRequests(cli.task, registry, { ...env, AI_PRIMARY_PROVIDER: cli.provider });
+    const defaultModel = cli.provider === "gemini" ? "gemini-3.8-flash"
+      : cli.provider === "groq" ? "openai/gpt-oss-120b"
+        : "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+    const selectedModel = cli.model || (cli.provider === "gemini" ? env.GEMINI_AI_MODEL
+      : cli.provider === "groq" ? env.GROQ_AI_MODEL : env.CLOUDFLARE_AI_MODEL) || defaultModel;
+    const benchmarkEnv = modelEnvironment(env, cli.provider, selectedModel);
+    const registry = createDefaultAIProviderRegistry(benchmarkEnv);
+    const routes = routeAIRequests(cli.task, registry, benchmarkEnv);
     const route = routes.find((candidate) => candidate.provider.id === cli.provider);
     if (!route || !route.provider.isConfigured()) throw new Error("Selected provider is not configured for this task.");
     const model = cli.model || route.primaryModel;
@@ -273,7 +292,7 @@ async function main(): Promise<void> {
     const pricing = pricingFor(cli.provider, model);
     const observations: BenchmarkObservation[] = [];
     for (const benchmarkCase of cases) {
-      observations.push(await runObservation(route.provider, model, benchmarkCase, pricing));
+      observations.push(await runObservation(route.provider, model, benchmarkCase, pricing, benchmarkEnv));
     }
     for (let i = 0; i < cli.recoveryProbes; i += 1) {
       const recovered = await runRecoveryProbe(route.provider, model, cases[i % cases.length], env);
