@@ -83,7 +83,6 @@ export default function WorkflowBuilderPage() {
   const isContentApproval = /content approval/i.test(workflow?.name ?? "");
   const emailActionNode = definition.nodes.find((node) => node.type === "action" && node.registryNodeId === "email" && node.registryOperationId === "send_email");
   const liveEmailRecipient = typeof emailActionNode?.registryInput?.to === "string" ? emailActionNode.registryInput.to : emailActionNode?.settings.recipient ?? "";
-  const isWebhookTrigger = definition.nodes.some((node) => node.type === "trigger" && (node.registryNodeId === "webhooks" || node.settings.provider === "webhooks"));
 
   useEffect(() => {
     if (!isDirty) return;
@@ -719,8 +718,8 @@ export default function WorkflowBuilderPage() {
           <RunTestPanel
             workflowId={workflowId}
             hasUnsavedChanges={isDirty}
-            workflowStatus={workflow?.status ?? "draft"}
-            isWebhookTrigger={isWebhookTrigger}
+            definition={definition}
+            registryCatalog={registryCatalog}
           />
           <div className="builder-canvas">
             <div className="canvas-grid" aria-hidden="true" />
