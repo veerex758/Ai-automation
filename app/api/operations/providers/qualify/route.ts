@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { getAIProviderManagerAccess } from "@/lib/ai/provider-admin";
 import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
-import { createDefaultAIProviderRegistry } from "@/lib/ai/registry";
+import { AIProviderRegistry, createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { InMemoryCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
 import { AIProviderError } from "@/lib/ai/errors";
@@ -20,7 +20,7 @@ import { SupabaseAIModelQualityStore } from "@/lib/ai/quality/store";
 import type { AIQualityMetrics } from "@/lib/ai/quality/types";
 import type {
   AIProvider, AIProviderId, AIRequestContext, AIProviderAttempt,
-  AITextRequest, AIStructuredRequest, AIToolRequest, AIToolOutput,
+  AITextRequest, AIStructuredRequest, AIToolRequest,
 } from "@/lib/ai/types";
 
 export const runtime = "nodejs";
@@ -113,7 +113,7 @@ async function runBusinessOutcome(
   benchmarkCase: AIQualityCase,
   faultOnce = false,
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
-  const registry = new (await import("@/lib/ai/registry")).AIProviderRegistry();
+  const registry = new AIProviderRegistry();
   let shouldInject = faultOnce;
   const injectedProvider: AIProvider = {
     id: provider.id,
