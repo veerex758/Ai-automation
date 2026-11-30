@@ -1200,9 +1200,12 @@ test("Cloudflare gets one bounded 9-second attempt and leaves deadline for quali
   });
   const wrappedGroq = {
     ...groq,
-    async generateStructured(input: import("../lib/ai/types").AIStructuredRequest<unknown>, ctx: import("../lib/ai/types").AIRequestContext) {
+    async generateStructured<T>(
+      input: import("../lib/ai/types").AIStructuredRequest<T>,
+      ctx: import("../lib/ai/types").AIRequestContext,
+    ): Promise<import("../lib/ai/types").AIResult<T>> {
       groqCalls += 1;
-      return groq.generateStructured(input, ctx);
+      return groq.generateStructured<T>(input, ctx);
     },
   };
   registry.register(cloudflare);
