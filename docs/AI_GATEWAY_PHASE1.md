@@ -95,7 +95,7 @@ The Operations → AI provider health page also provides **Provider configuratio
 
 - Gemini, Groq and Cloudflare Workers AI are displayed independently with configured/unconfigured status, model, server-side missing-configuration names, circuit state and workflow-generation benchmark qualification.
 - The workspace primary provider and the order of the two alternate providers are stored in `workspace_ai_provider_settings`. The default remains Gemini with Groq and Cloudflare as the configured alternates.
-- Automatic fallback can be disabled per workspace. When disabled, workflow generation routes only to the selected primary provider; it does not silently try an alternate.
+- Automatic fallback can be disabled per workspace. When disabled, workflow generation routes only to the selected primary provider and skips both alternate providers and same-provider backup models.
 - When enabled, transient failure failover is still subject to server credentials, provider task capability, shared circuit health, attempt limits, and Phase 4 benchmark qualification. An unqualified alternate is not made eligible merely because it was selected in the UI.
 - The `Test connection` action sends a tiny text request directly to one selected provider with an 8-second timeout. It does not reserve or consume Rexnora customer credits. The selected provider may still bill its own API request. Tests return only a safe status, model, duration and normalized failure reason; they do not return credentials, prompts, or provider response bodies.
 - Primary selection is rejected when its server credentials are missing or invalid. When strict primary qualification is enabled, a current workflow-generation qualification is also required.
