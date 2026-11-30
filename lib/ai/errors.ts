@@ -89,7 +89,8 @@ export function classifyProviderError(args: {
   let code: AIErrorCode = "AI_PROVIDER_ERROR";
   let retryable = false;
 
-  if (status === 400 || status === 404 || status === 413 || status === 422) code = "AI_INVALID_REQUEST";
+  if (status === 413) code = "AI_REQUEST_TOO_LARGE";
+  else if (status === 400 || status === 404 || status === 422) code = "AI_INVALID_REQUEST";
   else if (status === 401 || status === 403) code = "AI_PROVIDER_AUTH_ERROR";
   else if (status === 408) { code = "AI_TIMEOUT"; retryable = true; }
   else if (status === 429) { code = "AI_RATE_LIMITED"; retryable = true; }

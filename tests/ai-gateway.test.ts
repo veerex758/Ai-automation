@@ -1205,3 +1205,173 @@ test("workspace primary selection and fallback ordering are respected when fallb
   const routes = routeAIRequests("workflow_generation", registry, primaryEnv);
   assert.deepEqual(routes.map((route) => route.provider.id), ["cloudflare", "groq", "gemini"]);
 });
+
+
+test("Groq HTTP 413 is classified as a payload-size error, not invalid configuration", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: { message: "request body too large" },
+    }), { status: 413, headers: { "x-request-id": "groq-too-large-1" } }),
+  });
+  await assert.rejects(
+    provider.generateStructured({ systemPrompt: "x", prompt: "y" }, context),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_REQUEST_TOO_LARGE" &&
+      error.providerStatus === 413 &&
+      error.providerRequestId === "groq-too-large-1",
+  );
+});
+
+function qualifiedProviderRows(
+  entries: Array<{ provider: AIModelQualification["provider"]; model: string }>,
+): AIModelQualification[] {
+  const metrics = {
+    schemaValidRate: 1,
+    workflowGraphCorrectness: 1,
+    toolCallAccuracy: null,
+    taskAccuracy: .99,
+    p95LatencyMs: 900,
+    costPerSuccessfulOperationUsd: .001,
+    recoveryRate: 1,
+    successfulOperations: 20,
+  } as AIModelQualification["metrics"];
+  return entries.map(({ provider, model }) => ({
+    provider,
+    model,
+    task: "workflow_generation",
+    benchmarkVersion: AI_QUALITY_BENCHMARK_VERSION,
+    datasetSha256: getAIQualityDatasetSha256("workflow_generation"),
+    sampleCount: 20,
+    recoverySampleCount: 4,
+    metrics,
+    thresholds: AI_QUALITY_THRESHOLDS.workflow_generation,
+    eligible: true,
+    evaluatedAt: new Date().toISOString(),
+  }));
+}
+
+function providerQualityStore(rows: AIModelQualification[]): AIModelQualityStore {
+  return {
+    listEligibleModels: async () => rows,
+    recordEvaluation: async () => ({ eligible: true, reasons: [] }),
+  };
+}
+
+test("413 falls back only to a qualified alternate model whose known context can fit the request", async () => {
+  let groqCalls = 0;
+  let cloudflareCalls = 0;
+  const groqEnv = {
+    NODE_ENV: "test",
+    GROQ_API_KEY: "test-groq-secret",
+    GROQ_AI_MODEL: "openai/gpt-oss-120b",
+  };
+  const cloudflareEnv = {
+    NODE_ENV: "test",
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+    CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  };
+  const registry = new AIProviderRegistry();
+  registry.register(createGroqProvider({
+    env: groqEnv,
+    fetchImpl: async () => {
+      groqCalls += 1;
+      return new Response(JSON.stringify({ error: { message: "request body too large" } }), { status: 413 });
+    },
+  }));
+  registry.register(createCloudflareProvider({
+    env: cloudflareEnv,
+    fetchImpl: async () => {
+      cloudflareCalls += 1;
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"registrySteps":[{"id":"start"}],"edges":[]}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }), { status: 200 });
+    },
+  }));
+  const rows = qualifiedProviderRows([
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+    { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+  ]);
+  const gateway = createAIGateway(
+    registry,
+    {
+      NODE_ENV: "test",
+      AI_PRIMARY_PROVIDER: "groq",
+      AI_FAILOVER_ORDER: "cloudflare",
+      GROQ_API_KEY: groqEnv.GROQ_API_KEY,
+      GROQ_AI_MODEL: groqEnv.GROQ_AI_MODEL,
+      CLOUDFLARE_ACCOUNT_ID: cloudflareEnv.CLOUDFLARE_ACCOUNT_ID,
+      CLOUDFLARE_API_TOKEN: cloudflareEnv.CLOUDFLARE_API_TOKEN,
+      CLOUDFLARE_AI_MODEL: cloudflareEnv.CLOUDFLARE_AI_MODEL,
+      AI_CIRCUIT_FAILURE_THRESHOLD: "5",
+    },
+    new InMemoryCircuitBreakerStore(),
+    providerQualityStore(rows),
+  );
+  const result = await gateway.generateStructured(
+    { systemPrompt: "Plan a safe workflow using the registered operation catalog.", prompt: "Start manually.", maxOutputTokens: 100 },
+    { ...context, attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
+  );
+  assert.equal(groqCalls, 1);
+  assert.equal(cloudflareCalls, 1);
+  assert.equal(result.provider, "cloudflare");
+  assert.equal(result.fallbackUsed, true);
+});
+
+test("413 does not fan out when the alternate model's known context cannot fit the request", async () => {
+  let groqCalls = 0;
+  let cloudflareCalls = 0;
+  const groqEnv = { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" };
+  const cloudflareEnv = {
+    NODE_ENV: "test",
+    CLOUDFLARE_ACCOUNT_ID: "b".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+    CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  };
+  const registry = new AIProviderRegistry();
+  registry.register(createGroqProvider({
+    env: groqEnv,
+    fetchImpl: async () => {
+      groqCalls += 1;
+      return new Response(JSON.stringify({ error: { message: "request body too large" } }), { status: 413 });
+    },
+  }));
+  registry.register(createCloudflareProvider({
+    env: cloudflareEnv,
+    fetchImpl: async () => {
+      cloudflareCalls += 1;
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"unexpected":true}' } }] }), { status: 200 });
+    },
+  }));
+  const rows = qualifiedProviderRows([
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+    { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+  ]);
+  const gateway = createAIGateway(
+    registry,
+    {
+      NODE_ENV: "test",
+      AI_PRIMARY_PROVIDER: "groq",
+      AI_FAILOVER_ORDER: "cloudflare",
+      GROQ_API_KEY: groqEnv.GROQ_API_KEY,
+      GROQ_AI_MODEL: groqEnv.GROQ_AI_MODEL,
+      CLOUDFLARE_ACCOUNT_ID: cloudflareEnv.CLOUDFLARE_ACCOUNT_ID,
+      CLOUDFLARE_API_TOKEN: cloudflareEnv.CLOUDFLARE_API_TOKEN,
+      CLOUDFLARE_AI_MODEL: cloudflareEnv.CLOUDFLARE_AI_MODEL,
+      AI_CIRCUIT_FAILURE_THRESHOLD: "5",
+    },
+    new InMemoryCircuitBreakerStore(),
+    providerQualityStore(rows),
+  );
+  await assert.rejects(
+    gateway.generateStructured(
+      { systemPrompt: "x".repeat(25_000), prompt: "Start manually.", maxOutputTokens: 2_200 },
+      { ...context, attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
+    ),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE",
+  );
+  assert.equal(groqCalls, 1);
+  assert.equal(cloudflareCalls, 0);
+});
