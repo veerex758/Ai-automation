@@ -1600,7 +1600,7 @@ test("provider measures the exact serialized body and blocks over-budget request
     max_completion_tokens: 2_200,
     messages: [{
       role: "system",
-      content: systemPrompt + "\\n\\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
+      content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
     }, { role: "user", content: prompt }],
   });
   const exactBudget = measureSerializedAIRequest("groq", model, exactBody, 2_200);
