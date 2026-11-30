@@ -61,6 +61,14 @@ type Integration = {
   last_test_status?: string | null;
   updated_at?: string;
 };
+type GoogleConnection = {
+  id: string;
+  product: "gmail" | "sheets" | "drive" | "calendar" | "docs" | "forms" | "youtube" | "contacts";
+  account_email: string;
+  status?: string;
+  last_test_status?: string | null;
+  created_at?: string;
+};
 type IntegrationCheck = {
   provider: string;
   label: string;
@@ -84,6 +92,10 @@ const PROVIDER_ALIASES: Record<string, string> = {
   email: "resend",
   "http-request": "http",
   http_request: "http",
+};
+const GOOGLE_PRODUCT_BY_NODE: Record<string, GoogleConnection["product"]> = {
+  gmail: "gmail",
+  google_sheets: "sheets",
 };
 function integrationProviderForNode(node: WorkflowNode, catalog: CatalogNode[]): string | null {
   const nodeId = node.registryNodeId ?? node.settings?.provider ?? "";
@@ -173,11 +185,24 @@ export default function RunTestPanel({
     }
 
     let integrations: Integration[] = [];
+    let googleConnections: GoogleConnection[] = [];
     try {
-      const response = await fetch("/api/integrations/workspace", { cache: "no-store" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not load workspace connections.");
-      integrations = Array.isArray(data.integrations) ? data.integrations : [];
+      const requests: Promise<Response>[] = [
+        fetch("/api/integrations/workspace", { cache: "no-store" }),
+      ];
+      if (requiredProviders.some((provider) => GOOGLE_PRODUCT_BY_NODE[provider])) {
+        requests.push(fetch("/api/integrations/google/connections", { cache: "no-store" }));
+      }
+      const responses = await Promise.all(requests);
+      const integrationResponse = responses[0];
+      const integrationData = await integrationResponse.json();
+      if (!integrationResponse.ok) throw new Error(integrationData.error || "Could not load workspace connections.");
+      integrations = Array.isArray(integrationData.integrations) ? integrationData.integrations : [];
+      if (responses[1]) {
+        const googleData = await responses[1].json();
+        if (!responses[1].ok) throw new Error(googleData.error || "Could not load Google workspace connections.");
+        googleConnections = Array.isArray(googleData.connections) ? googleData.connections : [];
+      }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Could not load workspace connections.";
       setIntegrationCheckError(message);
@@ -191,6 +216,49 @@ export default function RunTestPanel({
 
     const checks: IntegrationCheck[] = [];
     for (const provider of requiredProviders) {
+      const googleProduct = GOOGLE_PRODUCT_BY_NODE[provider];
+      if (googleProduct) {
+        const matches = googleConnections
+          .filter((item) => item.product === googleProduct)
+          .sort((a, b) => {
+            const aReady = a.status === "connected" && a.last_test_status === "passed" ? 1 : 0;
+            const bReady = b.status === "connected" && b.last_test_status === "passed" ? 1 : 0;
+            return bReady - aReady || String(b.created_at || "").localeCompare(String(a.created_at || ""));
+          });
+        const connection = matches[0];
+        if (!connection) {
+          checks.push({
+            provider,
+            label: integrationLabel(provider),
+            status: "missing",
+            message: "No saved Google " + googleProduct + " account was found in this workspace.",
+          });
+          continue;
+        }
+        try {
+          const response = await fetch("/api/integrations/google/connections", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ connectionId: connection.id }),
+          });
+          const data = await response.json();
+          checks.push({
+            provider,
+            label: connection.account_email,
+            status: response.ok && data.ok === true ? "connected" : "failed",
+            message: data.message || data.error || (response.ok ? "Google account and product scope verified." : "Google connection check failed."),
+          });
+        } catch {
+          checks.push({
+            provider,
+            label: connection.account_email,
+            status: "failed",
+            message: "The Google read-only account and scope check could not be completed. No workflow action was dispatched.",
+          });
+        }
+        continue;
+      }
+
       if (!READ_ONLY_TEST_PROVIDERS.has(provider)) {
         checks.push({
           provider,
