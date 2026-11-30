@@ -225,3 +225,22 @@ test("four-mode Business outcome smoke test uses the real planner and always rel
   assert.match(generator, /validateRegisteredSteps/);
   assert.match(generator, /stage: "business_outcome"/);
 });
+
+
+test("Cloudflare receives one bounded attempt and cannot consume the workflow generation retry deadline", () => {
+  const gateway = read("lib/ai/gateway.ts");
+  assert.match(gateway, /provider === "cloudflare"/);
+  assert.match(gateway, /maxAttempts: 1/);
+  assert.match(gateway, /maxRateLimitRetries: 0/);
+  assert.match(gateway, /Math\.min\(context\.timeoutMs \?\? 9_000, 9_000\)/);
+  assert.match(gateway, /retryPolicyForProvider\(provider\.id\)/);
+});
+
+test("Groq GPT-OSS structured output avoids optional JSON response_format but keeps local strict JSON validation", () => {
+  const groq = read("lib/ai/providers/groq.ts");
+  assert.match(groq, /gpt-oss-\(\?:20b\|120b\)/i);
+  assert.match(groq, /Return exactly one valid JSON object/);
+  assert.match(groq, /isGPTOSS \? \{\} : \{ response_format: \{ type: "json_object" \} \}/);
+  assert.match(groq, /parseStructuredJson<T>\(content\.text, "groq", input\.validate\)/);
+  assert.match(groq, /temperature: input\.temperature \?\? \(isGPTOSS \? 0\.6 : 0\.2\)/);
+});
