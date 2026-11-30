@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateWorkflow, repairRegistryStepInputs, extractJson, compactPlanningCatalog, MAX_REGISTRY_SYSTEM_PROMPT_BYTES } from "../lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, repairRegistryStepInputs, extractJson, compactPlanningCatalog, compactCapabilityIndex, selectedPlannerSchemaKeys, MAX_REGISTRY_SYSTEM_PROMPT_BYTES } from "../lib/workflows/ai-workflow-generator.cjs";
 const validDefinition = { version: 1, edges: [], nodes: [{ id: "trigger-1", type: "trigger", title: "Start manually", description: "Start event", settings: { event: "manual" } }] };
 const env = { GEMINI_API_KEY: "test-secret", GEMINI_API_BASE_URL: "https://ai.example.test/v1", GEMINI_AI_MODEL: "gemini-test-model", NODE_ENV: "test" };
 const fakeFetch = (payload, status = 200) => async (_url, options) => {
@@ -759,8 +759,9 @@ test("shape-only planner compaction keeps every node, operation and input field 
   assert.equal(compact[0].triggers[0].outputSchema.properties.payload.properties.score.type, "number");
 });
 
-test("registry planner refuses an over-budget context instead of truncating operations", async () => {
+test("registry planner keeps the full capability index while omitting unrelated giant schemas", async () => {
   let called = false;
+  let capturedSystemPrompt = "";
   const largeCatalog = [{
     id: "large",
     name: "Large node",
@@ -781,13 +782,17 @@ test("registry planner refuses an over-budget context instead of truncating oper
   }];
   await assert.rejects(generateWorkflow({
     prompt: "Build a workflow",
-    nodeCatalog: largeCatalog,
+    nodeCatalog: [{ id: "manual", name: "Manual", triggers: [{ id: "start", name: "Start", inputSchema: { type: "object", properties: {} } }], actions: [] }, ...largeCatalog],
     mode: "registry",
     env,
     gatewayGenerateStructured: async () => {
       called = true;
-      return { parsed: { registrySteps: [], edges: [] }, modelUsed: "test", fallbackUsed: false };
+      capturedSystemPrompt = arguments[0]?.systemPrompt || "";
+      return { parsed: { registrySteps: [{ id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} }], edges: [] }, modelUsed: "test", fallbackUsed: false };
     },
-  }), /AI_CONTEXT_TOO_LARGE/);
-  assert.equal(called, false);
+  }).then((result) => { assert.equal(result.registrySteps.length, 1); }));
+  assert.equal(called, true);
+  assert.ok(Buffer.byteLength(capturedSystemPrompt, "utf8") <= MAX_REGISTRY_SYSTEM_PROMPT_BYTES);
+  assert.match(capturedSystemPrompt, /all_fields/);
+  assert.doesNotMatch(capturedSystemPrompt, /required_field_0000_with_long_name/);
 });
