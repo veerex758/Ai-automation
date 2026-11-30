@@ -63,12 +63,14 @@ test("preflight reports missing required action fields", () => {
 test("preflight rejects unknown, forward, malformed, and missing mock variables", () => {
   const definition = fixture();
   definition.nodes[2].registryInput.to = "{{unknown.payload.email}}";
-  definition.nodes[2].registryInput.subject = "{{condition-1.output.value}}";
+  definition.nodes[2].registryInput.subject = "{{fallback-1.output.value}}";
   definition.nodes[2].registryInput.text = "{{trigger-1.payload.missingField}}";
+  definition.nodes[2].registryInput.extra = "{{broken";
   const issues = validateVariableReferences(definition, createMockLeadInput(definition));
   assert.ok(issues.some((issue) => /unknown step/.test(issue.message)));
   assert.ok(issues.some((issue) => /earlier step/.test(issue.message)));
   assert.ok(issues.some((issue) => /does not provide/.test(issue.message)));
+  assert.ok(issues.some((issue) => /malformed/.test(issue.message)));
 });
 
 test("renders email previews from mock data without sending", () => {
