@@ -11,6 +11,7 @@ import { retryDelayMs } from "../lib/ai/retry";
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
+import { measureSerializedAIRequest } from "../lib/ai/context-budget";
 import { AI_QUALITY_BENCHMARK_VERSION, AI_QUALITY_THRESHOLDS } from "../lib/ai/quality/policy";
 import { getAIQualityDatasetSha256 } from "../lib/ai/quality/benchmark-dataset";
 import type { AIModelQualification, AIModelQualityStore } from "../lib/ai/quality/types";
@@ -1312,7 +1313,7 @@ test("413 falls back only to a qualified alternate model whose known context can
   );
   const result = await gateway.generateStructured(
     { systemPrompt: "Plan a safe workflow using the registered operation catalog.", prompt: "Start manually.", maxOutputTokens: 100 },
-    { ...context, attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
+    { ...context, stage: "business_outcome", attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
   );
   assert.equal(groqCalls, 1);
   assert.equal(cloudflareCalls, 1);
@@ -1367,11 +1368,71 @@ test("413 does not fan out when the alternate model's known context cannot fit t
   );
   await assert.rejects(
     gateway.generateStructured(
-      { systemPrompt: "x".repeat(25_000), prompt: "Start manually.", maxOutputTokens: 2_200 },
+      { systemPrompt: "x".repeat(60_000), prompt: "Start manually.", maxOutputTokens: 2_200 },
       { ...context, attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
     ),
     (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE",
   );
   assert.equal(groqCalls, 1);
   assert.equal(cloudflareCalls, 0);
+});
+
+test("provider measures the exact serialized body and blocks over-budget requests before network dispatch", async () => {
+  let networkCalls = 0;
+  let attempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  const model = "openai/gpt-oss-120b";
+  const systemPrompt = "Keep the complete workflow capability index.";
+  const prompt = "x".repeat(400_000);
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: model },
+    fetchImpl: async () => {
+      networkCalls += 1;
+      return fakeFetch({ choices: [{ message: { content: "{}" } }] })();
+    },
+  });
+  await assert.rejects(
+    provider.generateStructured(
+      { systemPrompt, prompt, maxOutputTokens: 2_200 },
+      { ...context, stage: "business_outcome", onProviderAttempt: (event) => { attempt = event; } },
+    ),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_REQUEST_TOO_LARGE" && error.providerStatus === 413,
+  );
+  const exactBody = JSON.stringify({
+    model,
+    temperature: 0.2,
+    max_completion_tokens: 2_200,
+    response_format: { type: "json_object" },
+    messages: [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }],
+  });
+  const exactBudget = measureSerializedAIRequest("groq", model, exactBody, 2_200);
+  assert.equal(networkCalls, 0);
+  assert.equal(attempt?.stage, "business_outcome");
+  assert.equal(attempt?.requestBytes, new TextEncoder().encode(exactBody).length);
+  assert.equal(attempt?.requestBytes, exactBudget.requestBytes);
+  assert.ok((attempt?.estimatedInputTokens ?? 0) > (attempt?.maxSafeInputTokens ?? Number.POSITIVE_INFINITY));
+  assert.equal(attempt?.errorCode, "AI_REQUEST_TOO_LARGE");
+});
+
+test("provider success telemetry includes exact request size, token estimate and stage", async () => {
+  let attempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async (_url, init) => {
+      const body = String(init?.body);
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+      }), { status: 200, headers: { "Content-Type": "application/json", "content-length": String(new TextEncoder().encode(body).length) } });
+    },
+  });
+  await provider.generateStructured(
+    { systemPrompt: "A compact prompt.", prompt: "Business outcome.", maxOutputTokens: 100 },
+    { ...context, stage: "business_outcome", onProviderAttempt: (event) => { attempt = event; } },
+  );
+  assert.equal(attempt?.stage, "business_outcome");
+  assert.ok((attempt?.requestBytes ?? 0) > 0);
+  assert.ok((attempt?.estimatedInputTokens ?? 0) > 0);
+  assert.equal(attempt?.contextWindowTokens, 131_072);
+  assert.ok((attempt?.maxSafeInputTokens ?? 0) < 131_072);
 });
