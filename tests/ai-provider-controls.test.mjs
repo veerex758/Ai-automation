@@ -272,7 +272,9 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /costForUsage/);
   assert.match(route, /customerCreditsCharged: 0/);
   assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
-  assert.match(page, /Run 20-sample qualification/);\n  assert.match(page, /result\.providerFailures/);\n  assert.match(page, /providerMessageCode/);
+  assert.match(page, /Run 20-sample qualification/);
+  assert.match(page, /result\.providerFailures/);
+  assert.match(page, /providerMessageCode/);
   assert.match(page, /\/api\/operations\/providers\/qualify/);
   assert.match(page, /directly by Groq or Cloudflare/);
 });
