@@ -710,6 +710,12 @@ test("planner catalog compaction preserves every registered operation and valida
   assert.equal("icon" in compact[0], false);
   assert.equal("auth" in compact[0], false);
   assert.ok(JSON.stringify(compact).length < JSON.stringify(catalog).length);
+
+  const noDescriptions = compactPlanningCatalog(catalog, { schemaDescriptionLimit: 0, operationDescriptionLimit: 80 });
+  assert.equal("description" in noDescriptions[0].triggers[0].inputSchema.properties.email, false);
+  assert.equal(noDescriptions[0].triggers[0].inputSchema.properties.email.format, "email");
+  assert.deepEqual(noDescriptions[0].actions.map((operation) => operation.id), ["search_contacts", "execute"]);
+  assert.ok(noDescriptions[0].actions[0].description.length <= 80);
 });
 
 test("registry planner refuses an over-budget context instead of truncating operations", async () => {
@@ -721,8 +727,14 @@ test("registry planner refuses an over-budget context instead of truncating oper
     actions: [{
       id: "all_fields",
       name: "All fields",
-      description: "x".repeat(MAX_REGISTRY_SYSTEM_PROMPT_BYTES + 1000),
-      inputSchema: { type: "object", properties: { value: { type: "string" } } },
+      description: "A concise operation description.",
+      inputSchema: {
+        type: "object",
+        properties: Object.fromEntries(Array.from({ length: 2200 }, (_, index) => [
+          "required_field_" + String(index).padStart(4, "0") + "_with_long_name",
+          { type: "string", minLength: 1, maxLength: 256 },
+        ])),
+      },
       outputSchema: { type: "object", properties: { result: { type: "string" } } },
     }],
   }];
