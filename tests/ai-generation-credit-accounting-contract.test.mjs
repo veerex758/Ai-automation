@@ -87,7 +87,7 @@ test("shared per-provider circuits gate generation and repair before the single 
   assert.ok(repair > generation && validation > repair && metering > validation);
   assert.match(route, /AI_PROVIDER_CIRCUIT_UNAVAILABLE/);
   assert.match(route, /No Rexnora AI credit was charged/);
-  assert.match(gateway, /await circuitStore\.acquire\(provider\.id, policy\)/);
+  assert.match(gateway, /await circuitStore\.acquire\(provider\.id, policy, circuitScopeKey\)/);
   assert.match(gateway, /if \(!admission\.allowed\)/);
   assert.match(gateway, /Never bypass shared-health storage failure/);
   assert.match(circuitStore, /class SupabaseCircuitBreakerStore/);
