@@ -150,10 +150,8 @@ export async function GET() {
   try {
     const access = await getAIProviderManagerAccess();
     if (!access.ok) return NextResponse.json({ error: access.message }, { status: access.status, headers });
-    const [settings, providers] = await Promise.all([
-      getWorkspaceAIProviderSettings(access.workspace.id),
-      providerSnapshot(await getWorkspaceAIProviderSettings(access.workspace.id)),
-    ]);
+    const settings = await getWorkspaceAIProviderSettings(access.workspace.id);
+    const providers = await providerSnapshot(settings);
     return NextResponse.json({
       settings,
       providers,
