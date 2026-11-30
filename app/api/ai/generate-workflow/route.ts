@@ -586,6 +586,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const code = error instanceof Error ? error.message : "AI_PROVIDER_ERROR";
     const responses: Record<string, { status: number; message: string }> = {
+      AI_PROVIDER_CREDENTIAL_QUERY_FAILED: { status: 503, message: "Workspace provider credentials are unavailable. No Rexnora AI credit was charged. Check the encrypted integration store and retry." },
       AI_PROVIDER_SETTINGS_UNAVAILABLE: { status: 503, message: "Workspace AI provider settings are unavailable. No Rexnora AI credit was charged. Retry after the settings store is restored." },
       AI_NOT_CONFIGURED: { status: 503, message: "No configured AI provider is available for this task. Check the server-side provider keys. No Rexnora AI credit was charged." },
       AI_PROVIDER_DISABLED: { status: 503, message: "No eligible AI provider is available for this request. No Rexnora AI credit was charged." },
