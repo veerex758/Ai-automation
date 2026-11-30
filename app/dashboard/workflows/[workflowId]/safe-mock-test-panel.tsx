@@ -433,7 +433,7 @@ export default function SafeMockTestPanel({
           <span><b>{check.label}</b><small>{check.message}</small></span>
           <em>{check.status === "connected" ? "READY" : check.status === "missing" ? "MISSING" : check.status === "unsupported" ? "UNVERIFIED" : "FAILED"}</em>
         </li>)}</ul>
-        {checkedAt && <p className="dry-run-hint">Checked {new Date(checkedAt).toLocaleTimeString()}. Credential probes do not invoke workflow actions or change provider business data. They may refresh an expiring token and update Rexnora's internal connection-verification metadata.</p>}
+        {checkedAt && <p className="dry-run-hint">Checked {new Date(checkedAt).toLocaleTimeString()}. Credential probes do not invoke workflow actions or change provider business data. They may refresh an expiring token and update Rexnora&apos;s internal connection-verification metadata.</p>}
       </div>}
       {integrationCheckError && <p className="dry-run-error" role="alert">{integrationCheckError}</p>}
 
