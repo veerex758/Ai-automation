@@ -230,6 +230,10 @@ export async function POST(request: NextRequest) {
       providerStatus: Number.isSafeInteger(error.providerStatus) ? error.providerStatus : undefined,
       providerParam: typeof error.providerParam === "string" ? error.providerParam : latestAttempt?.providerParam,
       providerMessageCode: typeof error.providerMessageCode === "string" ? error.providerMessageCode : latestAttempt?.providerMessageCode,
+      providerMessageCategory: typeof error.providerMessageCategory === "string" ? error.providerMessageCategory : latestAttempt?.providerMessageCategory,
+      providerReason: typeof error.providerReason === "string" ? error.providerReason : latestAttempt?.providerReason,
+      providerType: typeof error.providerType === "string" ? error.providerType : latestAttempt?.providerType,
+      providerRequestId: typeof error.providerRequestId === "string" ? error.providerRequestId : latestAttempt?.providerRequestId,
       requestBytes: latestAttempt?.requestBytes,
       estimatedInputTokens: latestAttempt?.estimatedInputTokens,
       contextWindowTokens: latestAttempt?.contextWindowTokens,
@@ -264,6 +268,7 @@ export async function POST(request: NextRequest) {
     }
     if (reservationCreated && responseBody) {
       responseBody.reservationReleased = reservationReleased;
+      responseBody.creditLedgerStatus = reservationReleased ? "released_verified" : "release_unverified";
       if (releaseError || (!reservationReleased && !reservationConsumed)) {
         responseBody.success = false;
         responseBody.errorCode = "AI_CREDIT_RESERVATION_RELEASE_FAILED";
