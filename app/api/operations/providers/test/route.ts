@@ -127,7 +127,7 @@ export async function POST(request: Request) {
       providerReasonCode: error.providerReason ?? null,
       retryAfterMs: error.retryAfterMs ?? null,
       durationMs: Math.max(0, Date.now() - started),
-      reason: explain(error.code, providerStatus) + (error.providerReason ? " Provider reason: " + String(error.providerReason) + "." : ""),
+      reason: explain(error.code, providerStatus ?? undefined) + (error.providerReason ? " Provider reason: " + String(error.providerReason) + "." : ""),
       billingMode: settings.billingMode,
       customerCreditsCharged: 0,
     }, { headers });
