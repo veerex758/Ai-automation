@@ -54,6 +54,30 @@ type TestResult = {
   credentialSource?: "workspace" | "rexnora";
 };
 type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
+type QualificationResult = {
+  success?: boolean;
+  provider?: "groq" | "cloudflare";
+  model?: string;
+  sampleCount?: number;
+  recoverySampleCount?: number;
+  eligible?: boolean;
+  reasons?: string[];
+  metrics?: {
+    taskAccuracy: number;
+    schemaValidRate: number | null;
+    workflowGraphCorrectness: number | null;
+    p95LatencyMs: number;
+    costPerSuccessfulOperationUsd: number | null;
+    recoveryRate: number;
+    successfulOperations: number;
+  };
+  pricePerMillionTokens?: { inputUsdPer1MTokens: number; outputUsdPer1MTokens: number; source: string };
+  durationMs?: number;
+  errorCode?: string;
+  error?: string;
+  customerCreditsCharged?: number;
+  providerBilledBYOK?: boolean;
+};
 type SmokeCheck = {
   success: boolean;
   provider: "groq" | "cloudflare";
@@ -100,6 +124,7 @@ export default function AIProviderHealthPage(){
  const [credentialInputs,setCredentialInputs]=useState<Record<ProviderId,CredentialInput>>({gemini:{apiKey:"",accountId:"",apiToken:""},groq:{apiKey:"",accountId:"",apiToken:""},cloudflare:{apiKey:"",accountId:"",apiToken:""}});
  const [savingCredential,setSavingCredential]=useState<ProviderId|null>(null),[credentialMessages,setCredentialMessages]=useState<Partial<Record<ProviderId,string>>>({});
  const [smokeTesting,setSmokeTesting]=useState(false),[smokeResults,setSmokeResults]=useState<SmokeCheck[]>([]),[smokeError,setSmokeError]=useState("");
+ const [qualifying,setQualifying]=useState<ProviderId|null>(null),[qualificationResults,setQualificationResults]=useState<Partial<Record<ProviderId,QualificationResult>>>({}),[qualificationErrors,setQualificationErrors]=useState<Partial<Record<ProviderId,string>>>({});
  const loadHealth=useCallback(async()=>{
   setLoading(true);setError("");
   try{const r=await fetch("/api/operations/providers?hours="+hours,{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load provider health.");setData(d as HealthData);}
@@ -160,6 +185,24 @@ export default function AIProviderHealthPage(){
    setSmokeError(e instanceof Error?e.message:"The four-mode test sequence stopped unexpectedly.");
   }finally{
    setSmokeTesting(false);
+  }
+ };
+ const runQualification=async(id:"groq"|"cloudflare")=>{
+  if(qualifying)return;
+  setQualifying(id);setQualificationErrors(previous=>({...previous,[id]:""}));
+  try{
+   const r=await fetch("/api/operations/providers/qualify",{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({provider:id}),
+   });
+   const d=await r.json() as QualificationResult;
+   setQualificationResults(previous=>({...previous,[id]:{...d,success:r.ok&&d.success===true}}));
+   if(!r.ok)setQualificationErrors(previous=>({...previous,[id]:d.error||d.errorCode||"Model qualification failed."}));
+   await loadHealth();await loadConfig();
+  }catch(e){
+   setQualificationErrors(previous=>({...previous,[id]:e instanceof Error?e.message:"Could not complete model qualification."}));
+  }finally{
+   setQualifying(null);
   }
  };
  const testProvider=async(id:ProviderId)=>{
@@ -330,6 +373,47 @@ export default function AIProviderHealthPage(){
      <p className="ai-provider-help">{result.saved===false&&result.activated===false&&result.executed===false?"Not saved · not activated · not executed":""}</p>
     </article>)}
    </div>}
+  </section>
+
+  <section className="operations-panel" aria-labelledby="model-qualification-heading">
+   <div className="ai-provider-section-heading">
+    <div>
+     <h2 id="model-qualification-heading">Full Business outcome model qualification</h2>
+     <p>Runs the complete 20-sample workflow-generation benchmark and 3 recovery probes against the real planner, full registered-node catalogue and registered-step validator. Only passing results are made eligible for automatic fallback.</p>
+    </div>
+    <span className="ops-state">BYOK · 23 calls per model</span>
+   </div>
+   <p className="ai-provider-help">Requires a verified saved workspace key. Provider API usage is billed directly by Groq or Cloudflare. Rexnora AI credits are never reserved or charged. The result is persisted only after the benchmark finishes; a failed or incomplete benchmark cannot qualify a model. No workflow is saved, activated or executed.</p>
+   <div className="ai-provider-cards">
+    {(["groq","cloudflare"] as const).map(id=>{
+     const result=qualificationResults[id];
+     return <article className="ai-provider-card" key={id}>
+      <div className="ai-provider-card-top">
+       <div><h3>{label(id)}</h3><small>{result?.model??"Configured workspace model"}</small></div>
+       <span className={"ai-status "+(result?.eligible?"is-configured":result?.success?"is-unavailable":"is-unavailable")}>
+        {qualifying===id?"Running":result?.eligible?"Qualified":result?.success?"Not qualified":"Not tested"}
+       </span>
+      </div>
+      {qualificationErrors[id]&&<p className="operations-error" role="alert">{qualificationErrors[id]}</p>}
+      {result?.metrics&&<div className="ai-provider-facts">
+       <div><span>Task accuracy</span><strong>{percent(result.metrics.taskAccuracy)}</strong></div>
+       <div><span>Schema validity</span><strong>{percent(result.metrics.schemaValidRate)}</strong></div>
+       <div><span>Graph correctness</span><strong>{percent(result.metrics.workflowGraphCorrectness)}</strong></div>
+       <div><span>Recovery success</span><strong>{percent(result.metrics.recoveryRate)}</strong></div>
+       <div><span>p95 latency</span><strong>{fmt(Math.round(result.metrics.p95LatencyMs))} ms</strong></div>
+       <div><span>Cost / successful run</span><strong>{result.metrics.costPerSuccessfulOperationUsd===null?"Unknown":"$"+result.metrics.costPerSuccessfulOperationUsd.toFixed(4)}</strong></div>
+      </div>}
+      {result?.reasons?.length? <p className="ai-provider-reasons">Qualification failed: {result.reasons.join(", ")}</p>:null}
+      {result?.success&&<p className="ai-provider-help">{result.sampleCount} Business outcome samples · {result.recoverySampleCount} recovery probes · {result.eligible?"Persisted as eligible for fallback":"Evaluation persisted, but not eligible for fallback"} · Rexnora credits charged: {result.customerCreditsCharged??0}</p>}
+      <div className="ai-provider-save-row">
+       <span>{result?.success?result.eligible?"This exact provider/model is eligible for workflow-generation fallback.":"This model remains excluded from automatic fallback.": "Verified BYOK key required."}</span>
+       <button onClick={()=>void runQualification(id)} disabled={qualifying!==null||smokeTesting||testing!==null||saving||savingCredential!==null}>
+        {qualifying===id?"Running 23 tests…":"Run 20-sample qualification"}
+       </button>
+      </div>
+     </article>;
+    })}
+   </div>
   </section>
 
   {error&&<p className="operations-error" role="alert">{error}</p>}
