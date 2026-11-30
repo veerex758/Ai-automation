@@ -145,8 +145,7 @@ export function classifyProviderError(args: {
       : providerMessageCode === "invalid_model" ? "invalid_model"
         : providerMessageCode === "invalid_message_role" ? "invalid_message_format"
           : providerMessageCode === "context_window_exceeded" ? "context_limit"
-            : providerMessageCode === "invalid_json_schema" || providerMessageCode === "generated_json_schema_mismatch" ||
-              providerMessageCode === "unsupported_response_format"
+            : providerMessageCode === "invalid_json_schema" || providerMessageCode === "generated_json_schema_mismatch"
               ? "structured_output_rejected"
               : status === 401 || status === 403 ? "authentication_or_permission"
                 : status === 400 || status === 404 || status === 422 ? "provider_rejected_request" : undefined;
