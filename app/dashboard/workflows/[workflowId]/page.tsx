@@ -74,8 +74,18 @@ export default function WorkflowBuilderPage() {
   const selectedNode = definition.nodes.find((node) => node.id === selectedId) ?? definition.nodes[0] ?? null;
   const variableOptions = useMemo(() => {
     if (!selectedNode) return [];
-    const selectedIndex = definition.nodes.findIndex((node) => node.id === selectedNode.id);
-    const earlierNodes = definition.nodes.slice(0, Math.max(0, selectedIndex));
+    const incoming = definition.edges ?? [];
+    const ancestorIds = new Set<string>();
+    const collectAncestors = (targetId: string) => {
+      for (const edge of incoming) {
+        if (edge.target === targetId && !ancestorIds.has(edge.source)) {
+          ancestorIds.add(edge.source);
+          collectAncestors(edge.source);
+        }
+      }
+    };
+    collectAncestors(selectedNode.id);
+    const earlierNodes = definition.nodes.filter((node) => ancestorIds.has(node.id));
     const options: Array<{ value: string; label: string }> = [];
     for (const source of earlierNodes) {
       if (source.type === "trigger") {
@@ -104,7 +114,7 @@ export default function WorkflowBuilderPage() {
       }
     }
     return options.filter((option, index) => options.findIndex((candidate) => candidate.value === option.value) === index);
-  }, [definition.nodes, registryCatalog, selectedNode?.id]);
+  }, [definition.nodes, definition.edges, registryCatalog, selectedNode?.id]);
 
   const graphWidth = Math.max(1000, ...definition.nodes.map((node, index) => nodePosition(node, index).x + 250));
   const graphHeight = Math.max(680, ...definition.nodes.map((node, index) => nodePosition(node, index).y + 190));
