@@ -15,7 +15,7 @@ test("workspace provider settings are private and seeded for existing and future
   assert.match(sql, /set search_path = ''/i);
   assert.match(sql, /primary_provider in \('gemini', 'groq', 'cloudflare'\)/);
   assert.match(sql, /auto_fallback_enabled boolean not null default true/i);
-  const byok = read("supabase/migrations/20261130093906_rexnora_workspace_ai_byok_controls.sql");
+  const byok = read("supabase/migrations/20261130111804_rexnora_workspace_ai_byok_controls.sql");
   assert.match(byok, /billing_mode in/);
   assert.match(byok, /cloudflare/);
   assert.match(byok, /save_workspace_integration_connection/);
