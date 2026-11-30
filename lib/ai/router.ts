@@ -82,7 +82,7 @@ export function routeAIRequests(
     } else if (providerId === "groq") {
       primaryModel = configuredModel(env.GROQ_AI_MODEL, DEFAULT_GROQ_MODEL, providerId);
       const fallback = configuredModel(env.GROQ_FALLBACK_MODEL, DEFAULT_GROQ_FALLBACK_MODEL, providerId);
-      fallbackModels = fallback === primaryModel ? [] : [fallback];
+      fallbackModels = !automaticFallbackEnabled || fallback === primaryModel ? [] : [fallback];
     } else {
       primaryModel = configuredModel(env.CLOUDFLARE_AI_MODEL, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", providerId);
       fallbackModels = [];
