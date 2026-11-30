@@ -97,13 +97,11 @@ function integrationLabel(provider: string): string {
 export default function RunTestPanel({
   workflowId,
   hasUnsavedChanges,
-  workflowStatus,
   definition,
   registryCatalog,
 }: {
   workflowId: string;
   hasUnsavedChanges: boolean;
-  workflowStatus: string;
   definition: WorkflowDefinition;
   registryCatalog: CatalogNode[];
 }) {
