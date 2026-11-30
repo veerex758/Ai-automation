@@ -11,7 +11,7 @@ import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
-import type { AIProviderAttempt } from "@/lib/ai/types";
+import type { AIProviderAttempt, AIRequestStage } from "@/lib/ai/types";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
 export const runtime = "nodejs";
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   let latestSuccessfulModel = "";
   let latestAttemptProvider = "gemini";
   let latestAttemptModel = "";
-  let providerAttemptObserver: ((attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair") => void) | undefined;
+  let providerAttemptObserver: ((attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair", stage: AIRequestStage) => void) | undefined;
   const aiAttemptBudget = {
     remainingProviderAttempts: 8,
     totalProviderAttempts: 0,
@@ -56,6 +56,7 @@ export async function POST(request: NextRequest) {
   }>();
   const gatewayGenerateStructured = async (args: {
     task: "workflow_generation" | "workflow_schema_repair";
+    stage: AIRequestStage;
     systemPrompt: string;
     prompt: string;
   }) => {
@@ -71,12 +72,13 @@ export async function POST(request: NextRequest) {
       },
       {
         task: args.task,
+        stage: args.stage,
         operationId,
         signal: request.signal,
         timeoutMs: 16_000,
         deadlineAt: aiAttemptBudget.deadlineAt,
         attemptBudget: aiAttemptBudget,
-        onProviderAttempt: (attempt) => providerAttemptObserver?.(attempt, args.task),
+        onProviderAttempt: (attempt) => providerAttemptObserver?.(attempt, args.task, args.stage),
       },
     );
     providerUsage.inputTokens += result.usage.inputTokens;
@@ -230,7 +232,7 @@ export async function POST(request: NextRequest) {
     };
     }
 
-    const onProviderAttempt = (attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair" = "workflow_generation") => {
+    const onProviderAttempt = (attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair" = "workflow_generation", stage: AIRequestStage = "business_outcome") => {
       const provider = attempt.provider || "gemini";
       latestAttemptProvider = provider;
       latestAttemptModel = typeof attempt.model === "string" ? attempt.model : latestAttemptModel;
@@ -292,6 +294,11 @@ export async function POST(request: NextRequest) {
         ...(attempt.providerReason ? { providerReason: attempt.providerReason } : {}),
         ...(attempt.providerType ? { providerType: attempt.providerType } : {}),
         ...(attempt.providerRequestId ? { providerRequestId: attempt.providerRequestId } : {}),
+        stage,
+        ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
+        ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
+        ...(Number.isSafeInteger(attempt.contextWindowTokens) ? { contextWindowTokens: attempt.contextWindowTokens } : {}),
+        ...(Number.isSafeInteger(attempt.maxSafeInputTokens) ? { maxSafeInputTokens: attempt.maxSafeInputTokens } : {}),
         fallbackUsed: attempt.fallbackUsed === true,
       }, status >= 400 ? console.error : console.info);
     };
