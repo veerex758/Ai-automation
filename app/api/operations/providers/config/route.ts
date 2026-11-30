@@ -106,9 +106,10 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings) {
     if (circuitError) reasons.push("Shared provider-circuit status could not be read; the gateway fails closed if circuit storage is unavailable.");
     if (circuitState === "open") {
       const until = typeof circuit?.open_until === "string" ? circuit.open_until : null;
-      const statusCode = Number(circuit?.last_status_code);
+      const statusCode = typeof circuit?.last_status_code === "number" && Number.isFinite(circuit.last_status_code)
+        ? circuit.last_status_code : null;
       reasons.push("The provider circuit is open" +
-        (Number.isFinite(statusCode) ? " after HTTP " + statusCode : "") +
+        (statusCode !== null ? " after HTTP " + statusCode : "") +
         (until ? " until " + new Date(until).toISOString() : "") + ".");
     } else if (circuitState === "half_open") {
       reasons.push("The provider is in recovery-probe state; normal traffic may remain temporarily blocked.");
@@ -121,8 +122,9 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings) {
     if (strictPrimary && id === settings.primaryProvider && !qualified.qualified) {
       reasons.push("Strict primary qualification is enabled and this model has no current passing benchmark.");
     }
-    const circuitStatusCode = Number(circuit?.last_status_code);
-    const circuitFailure = failureDescription(undefined, Number.isFinite(circuitStatusCode) ? circuitStatusCode : null);
+    const circuitStatusCode = typeof circuit?.last_status_code === "number" && Number.isFinite(circuit.last_status_code)
+      ? circuit.last_status_code : null;
+    const circuitFailure = failureDescription(undefined, circuitStatusCode);
     if (circuitFailure && (circuitState === "open" || circuitState === "half_open")) reasons.push(circuitFailure);
     return {
       id,
@@ -134,7 +136,7 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings) {
       capabilities: adapter.capabilities,
       circuitState,
       circuitOpenUntil: typeof circuit?.open_until === "string" ? circuit.open_until : null,
-      lastStatusCode: Number.isFinite(circuitStatusCode) ? circuitStatusCode : null,
+      lastStatusCode: circuitStatusCode,
       recentAttempts: Number(circuit?.recent_attempts || 0),
       recentFailures: Number(circuit?.recent_failures || 0),
       recentFailureRate: Number(circuit?.recent_failure_rate || 0),
@@ -190,9 +192,24 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: "Fallback order must contain each non-primary provider exactly once." }, { status: 400, headers });
     }
     const adapter = createDefaultAIProviderRegistry(process.env).get(id);
-    if (!adapter?.isConfigured()) {
-      const keys = requiredEnv[id].join(", ");
-      return NextResponse.json({ error: id + " cannot be selected as primary because its server-side configuration is missing or invalid (" + keys + ")." }, { status: 409, headers });
+    const missingCredentials = requiredEnv[id].filter((key) => {
+      const value = process.env[key];
+      if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
+      return !value || !value.trim();
+    });
+    if (!adapter?.isConfigured() || missingCredentials.length) {
+      return NextResponse.json({
+        error: id + " cannot be selected as primary because its server-side configuration is missing or invalid (" + missingCredentials.join(", ") + ").",
+      }, { status: 409, headers });
+    }
+    if (process.env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true") {
+      const qualifications = await new SupabaseAIModelQualityStore().listEligibleModels("workflow_generation", AI_QUALITY_BENCHMARK_VERSION);
+      const qualification = currentQualification(qualifications, id, modelFor(id));
+      if (!qualification.qualified) {
+        return NextResponse.json({
+          error: id + " cannot be selected as primary while strict qualification is enabled: " + qualification.reasons.join(", "),
+        }, { status: 409, headers });
+      }
     }
     const { error } = await createAdminClient().from("workspace_ai_provider_settings").upsert({
       workspace_id: access.workspace.id,
