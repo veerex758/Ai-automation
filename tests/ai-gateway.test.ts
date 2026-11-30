@@ -1162,7 +1162,7 @@ test("workspace fallback policy keeps only its selected primary when automatic f
   const registry = createDefaultAIProviderRegistry(primaryEnv);
   const routes = routeAIRequests("workflow_generation", registry, primaryEnv);
   assert.deepEqual(routes.map((route) => route.provider.id), ["gemini"]);
-  assert.deepEqual(routes[0].fallbackModels, ["gemini-3.5-flash-lite"]);
+  assert.deepEqual(routes[0].fallbackModels, []);
 });
 
 test("workspace primary selection and fallback ordering are respected when fallback is enabled", () => {
