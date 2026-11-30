@@ -454,8 +454,8 @@ export default function RunTestPanel({
           <span><strong>{step.title}</strong><small>{step.type} · {step.status}{step.conditionMatched === undefined ? "" : step.conditionMatched ? " · condition matched" : " · condition did not match"}</small><small>{step.message}</small></span>
         </li>)}</ol>
         <div className="mock-side-effect-proof">
-          <strong>External side effects: ZERO</strong>
-          <p>Confirmed by the server dry-run response. Provider action handlers were not called; no email or message was sent, no external record was created, and no workflow was dispatched live.</p>
+          <strong>Workflow side effects: ZERO</strong>
+          <p>Confirmed by the server dry-run response. Provider action handlers were not called; no email or message was sent, no external record was created, and no workflow was dispatched live. Read-only connection probes may refresh an expiring auth token or update verification metadata, but they do not create or change provider business data.</p>
         </div>
         {integrationChecks.length > 0 && notReadyCount > 0 && <p className="dry-run-hint">The simulation can pass while a connection is missing or unverified. Resolve those connection items before activating this workflow.</p>}
       </div>}
