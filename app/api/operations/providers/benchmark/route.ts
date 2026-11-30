@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
   const releaseReason = "business_outcome_smoke_test";
   let latestAttempt: AIProviderAttempt | undefined;
   let resultModel = "";
-  let resultUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerCostUsd: undefined as number | undefined };
+  let resultUsage: AIUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   const startedAt = Date.now();
 
   try {
