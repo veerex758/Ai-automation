@@ -245,3 +245,29 @@ test("Groq GPT-OSS structured output supplies hidden reasoning format and keeps 
   assert.match(groq, /parseStructuredJson<T>\(content\.text, "groq", input\.validate\)/);
   assert.match(groq, /temperature: input\.temperature \?\? \(isGPTOSS \? 0\.6 : 0\.2\)/);
 });
+
+
+test("full model qualification runs the 20 real Business outcome samples plus three recovery probes", () => {
+  const route = read("app/api/operations/providers/qualify/route.ts");
+  const page = read("app/dashboard/operations/providers/page.tsx");
+  assert.match(route, /getWorkspaceAIProviderCredentials/);
+  assert.match(route, /credentials\.status\[providerId\]\.verified/);
+  assert.match(route, /buildWorkspaceAIProviderEnvironment\(process\.env, "byok", credentials\)/);
+  assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
+  assert.match(route, /cases\.length !== 20/);
+  assert.match(route, /mapLimit\(cases, 4/);
+  assert.match(route, /cases\.slice\(0, 3\)/);
+  assert.match(route, /generateWorkflow\(/);
+  assert.match(route, /getExecutableNodeCatalog\(\)/);
+  assert.match(route, /validateWorkflowPlannerEnvelope/);
+  assert.match(route, /validateRegisteredSteps\(/);
+  assert.match(route, /assessAIModelQualification\("workflow_generation"/);
+  assert.match(route, /recordEvaluation\(/);
+  assert.match(route, /MODEL_PRICING/);
+  assert.match(route, /costForUsage/);
+  assert.match(route, /customerCreditsCharged: 0/);
+  assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
+  assert.match(page, /Run 20-sample qualification/);
+  assert.match(page, /\/api\/operations\/providers\/qualify/);
+  assert.match(page, /directly by Groq or Cloudflare/);
+});
