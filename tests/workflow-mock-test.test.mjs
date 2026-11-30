@@ -82,6 +82,13 @@ test("renders email previews from mock data without sending", () => {
   assert.deepEqual(previews[0].unresolved, []);
 });
 
+test("preflight rejects non-numeric condition thresholds", () => {
+  const definition = fixture();
+  definition.nodes[1].settings = { field: "score", operator: "greater_than", value: "high" };
+  const issues = validateWorkflowForMockTest(definition, catalog, createMockLeadInput(definition));
+  assert.ok(issues.some((issue) => issue.field === "condition.value" && /numeric/.test(issue.message)));
+});
+
 test("mock condition values adapt to numeric and empty comparisons", () => {
   const definition = fixture();
   definition.nodes[1].settings = { field: "lead.score", operator: "greater_than", value: "80" };
