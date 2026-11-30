@@ -97,6 +97,8 @@ export async function POST(request: NextRequest) {
   let reservationReleased = false;
   let reservationConsumed = false;
   let releaseError = false;
+  let responseBody: Record<string, unknown> | null = null;
+  let responseStatus = 200;
   let releaseReason = "business_outcome_smoke_test";
   let latestAttempt: AIProviderAttempt | undefined;
   let resultModel = "";
@@ -190,7 +192,7 @@ export async function POST(request: NextRequest) {
       throw new Error("AI_UNSAFE_WORKFLOW");
     }
 
-    return json({
+    responseBody = {
       success: true,
       provider,
       model: resultModel || generated.providerModelUsed,
@@ -208,15 +210,15 @@ export async function POST(request: NextRequest) {
         totalTokens: resultUsage.totalTokens,
       },
       customerCreditsCharged: 0,
-      reservationReleased: billingMode === "rexnora_credits",
+      reservationReleased: false,
       saved: false,
       activated: false,
       executed: false,
       note: "This is one real Business outcome planner smoke test. It does not save, activate, execute, or qualify a model. Credits-mode reservations are released even when the provider succeeds.",
-    });
+    };
   } catch (caught) {
     const error = caught && typeof caught === "object" ? caught as Record<string, unknown> : {};
-    return json({
+    responseBody = {
       success: false,
       provider,
       model: resultModel || (typeof error.providerModel === "string" ? error.providerModel : undefined),
@@ -237,7 +239,7 @@ export async function POST(request: NextRequest) {
       saved: false,
       activated: false,
       executed: false,
-    }, 200);
+    };
   } finally {
     if (reservationCreated && !reservationConsumed) {
       const { data, error } = await access.supabase.rpc("release_ai_generation_usage", {
@@ -260,9 +262,29 @@ export async function POST(request: NextRequest) {
         }
       }
     }
-    if (releaseError) {
-      // The client is told the hold status is unknown; it must not retry this
-      // operation blindly. Supabase expires abandoned holds under the wallet policy.
+    if (reservationCreated && responseBody) {
+      responseBody.reservationReleased = reservationReleased;
+      if (releaseError || (!reservationReleased && !reservationConsumed)) {
+        responseBody.success = false;
+        responseBody.errorCode = "AI_CREDIT_RESERVATION_RELEASE_FAILED";
+        responseBody.error = "The provider test finished, but Rexnora could not verify release of its temporary credit hold. Do not retry this test until the workspace credit ledger is checked.";
+        responseBody.customerCreditsCharged = 0;
+        responseStatus = 503;
+      } else if (reservationConsumed) {
+        responseBody.success = false;
+        responseBody.errorCode = "AI_CREDIT_RESERVATION_UNEXPECTEDLY_CONSUMED";
+        responseBody.error = "The test reservation was unexpectedly consumed. The result is blocked pending credit-ledger inspection.";
+        responseBody.customerCreditsCharged = 1;
+        responseStatus = 503;
+      }
     }
   }
+  return json(responseBody ?? {
+    success: false,
+    provider,
+    billingMode,
+    errorCode: "AI_BENCHMARK_NO_RESULT",
+    error: "The Business outcome test did not produce a result.",
+    customerCreditsCharged: 0,
+  }, responseStatus);
 }
