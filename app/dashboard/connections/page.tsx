@@ -43,7 +43,7 @@ const diagnosticHelp: Record<string, string> = {
 };
 
 
-type WorkspaceProvider = "openai" | "gemini" | "resend" | "slack" | "http" | "notion" | "hubspot" | "twilio" | "shopify" | "stripe" | "linear" | "claude" | "mistral" | "groq" | "perplexity" | "discord" | "telegram" | "whatsapp_business" | "sendgrid" | "mailgun" | "postmark" | "github" | "gitlab" | "sentry" | "vercel" | "calendly" | "zendesk" | "freshdesk" | "serpapi" | "openweather" | "elevenlabs" | "stability_ai" | "hugging_face" | "pinecone" | "microsoft_teams" | "salesforce" | "pipedrive" | "zoho_crm" | "freshsales" | "close" | "apollo" | "intercom" | "jira" | "asana" | "trello" | "clickup" | "monday" | "todoist" | "airtable" | "bitbucket" | "netlify" | "woocommerce" | "paypal" | "paddle" | "lemon_squeezy" | "square" | "razorpay" | "zoom" | "cal_com" | "twilio_voice" | "docusign" | "x_twitter" | "linkedin" | "facebook_pages" | "instagram" | "tiktok" | "mailchimp" | "typeform" | "supabase" | "postgresql" | "mysql" | "mongodb" | "redis" | "firebase" | "dropbox" | "aws_s3" | "cloudflare_r2";
+type WorkspaceProvider = "openai" | "gemini" | "resend" | "slack" | "http" | "notion" | "hubspot" | "twilio" | "shopify" | "stripe" | "linear" | "claude" | "mistral" | "groq" | "cloudflare" | "perplexity" | "discord" | "telegram" | "whatsapp_business" | "sendgrid" | "mailgun" | "postmark" | "github" | "gitlab" | "sentry" | "vercel" | "calendly" | "zendesk" | "freshdesk" | "serpapi" | "openweather" | "elevenlabs" | "stability_ai" | "hugging_face" | "pinecone" | "microsoft_teams" | "salesforce" | "pipedrive" | "zoho_crm" | "freshsales" | "close" | "apollo" | "intercom" | "jira" | "asana" | "trello" | "clickup" | "monday" | "todoist" | "airtable" | "bitbucket" | "netlify" | "woocommerce" | "paypal" | "paddle" | "lemon_squeezy" | "square" | "razorpay" | "zoom" | "cal_com" | "twilio_voice" | "docusign" | "x_twitter" | "linkedin" | "facebook_pages" | "instagram" | "tiktok" | "mailchimp" | "typeform" | "supabase" | "postgresql" | "mysql" | "mongodb" | "redis" | "firebase" | "dropbox" | "aws_s3" | "cloudflare_r2";
 type WorkspaceIntegration = {
   id: string;
   provider: WorkspaceProvider;
@@ -135,6 +135,7 @@ const providerFields: Record<WorkspaceProvider, { label: string; fields: Array<{
   claude: { label: "Claude", fields: [{ name: "apiKey", label: "API key", type: "password" }] },
   mistral: { label: "Mistral", fields: [{ name: "apiKey", label: "API key", type: "password" }] },
   groq: { label: "Groq", fields: [{ name: "apiKey", label: "API key", type: "password" }] },
+  cloudflare: { label: "Cloudflare Workers AI", fields: [{ name: "accountId", label: "Cloudflare account ID (32 hexadecimal characters)", type: "text" }, { name: "apiToken", label: "API token with Workers AI Read or Write permission", type: "password" }] },
   perplexity: { label: "Perplexity", fields: [{ name: "apiKey", label: "API key", type: "password" }] },
   discord: { label: "Discord", fields: [{ name: "botToken", label: "Bot token", type: "password" }] },
   telegram: { label: "Telegram", fields: [{ name: "botToken", label: "Bot token", type: "password" }] },
