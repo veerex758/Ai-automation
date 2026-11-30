@@ -49,6 +49,11 @@ function circuitPolicy(env: Record<string, string | undefined>): CircuitPolicy {
   };
 }
 
+
+export function getAICircuitPolicy(env: Record<string, string | undefined> = process.env): CircuitPolicy {
+  return circuitPolicy(env);
+}
+
 function isCircuitFailure(error: AIProviderError): boolean {
   // The circuit is a transport/availability signal, not a workflow-quality
   // grader. A 2xx response with invalid JSON or schema still proves the
@@ -64,6 +69,11 @@ function isCircuitFailure(error: AIProviderError): boolean {
   ].includes(error.code)) return true;
   const status = Number(error.providerStatus ?? error.status);
   return [408, 429, 500, 502, 503, 504].includes(status);
+}
+
+/** Public helper for authenticated provider probes; keeps health semantics identical to generation. */
+export function isAIProviderAvailabilityFailure(error: AIProviderError): boolean {
+  return isCircuitFailure(error);
 }
 
 function isDeadlineOrCancellation(error: AIProviderError): boolean {
