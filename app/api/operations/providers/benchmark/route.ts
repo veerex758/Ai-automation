@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
   let releaseError = false;
   let responseBody: Record<string, unknown> | null = null;
   let responseStatus = 200;
-  let releaseReason = "business_outcome_smoke_test";
+  const releaseReason = "business_outcome_smoke_test";
   let latestAttempt: AIProviderAttempt | undefined;
   let resultModel = "";
   let resultUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, providerCostUsd: undefined as number | undefined };
