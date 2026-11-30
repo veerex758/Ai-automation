@@ -66,6 +66,7 @@ test("preflight rejects unknown, forward, malformed, and missing mock variables"
   definition.nodes[2].registryInput.subject = "{{fallback-1.output.value}}";
   definition.nodes[2].registryInput.text = "{{trigger-1.payload.missingField}}";
   definition.nodes[2].registryInput.extra = "{{broken";
+  definition.nodes[2].registryInput.subject = "{{trigger-1.payload.nonexistent}}";
   const issues = validateVariableReferences(definition, createMockLeadInput(definition));
   assert.ok(issues.some((issue) => /unknown step/.test(issue.message)));
   assert.ok(issues.some((issue) => /upstream connected step/.test(issue.message)));
@@ -91,6 +92,13 @@ test("preflight rejects scheduled triggers for lead payload tests", () => {
     { id: "schedule", triggers: [{ id: "tick", inputSchema: { properties: {}, required: [] } }], actions: [] },
   ], createMockLeadInput(definition));
   assert.ok(issues.some((issue) => issue.field === "trigger" && /Manual or Webhook/.test(issue.message)));
+});
+
+test("preflight rejects variables that reference unknown source outputs", () => {
+  const definition = fixture();
+  definition.nodes[2].registryInput.subject = "{{condition-1.unknownOutput}}";
+  const issues = validateWorkflowForMockTest(definition, catalog, createMockLeadInput(definition));
+  assert.ok(issues.some((issue) => /does not provide output/.test(issue.message)));
 });
 
 test("preflight rejects non-numeric condition thresholds", () => {
