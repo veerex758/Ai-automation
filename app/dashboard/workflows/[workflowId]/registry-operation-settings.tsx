@@ -5,9 +5,10 @@ import { useMemo } from "react";
 type Field = { type?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown };
 type Operation = { id: string; name: string; description: string; inputSchema: { properties?: Record<string, Field>; required?: string[] } };
 type CatalogNode = { id: string; name: string; triggers: Operation[]; actions: Operation[] };
-type Props = { catalog: CatalogNode[]; kind: "trigger" | "action"; nodeId: string; operationId: string; input: Record<string, unknown>; onChange: (nodeId: string, operationId: string, input: Record<string, unknown>) => void };
+type VariableOption = { value: string; label: string };
+type Props = { catalog: CatalogNode[]; kind: "trigger" | "action"; nodeId: string; operationId: string; input: Record<string, unknown>; variableOptions?: VariableOption[]; onChange: (nodeId: string, operationId: string, input: Record<string, unknown>) => void };
 
-export default function RegistryOperationSettings({ catalog, kind, nodeId, operationId, input, onChange }: Props) {
+export default function RegistryOperationSettings({ catalog, kind, nodeId, operationId, input, variableOptions = [], onChange }: Props) {
   const available = useMemo(() => catalog.filter((node) => (kind === "trigger" ? node.triggers : node.actions).length), [catalog, kind]);
   // Never silently replace a saved operation with the first catalog entry. A stale or
   // unsupported selection must remain visible until the user explicitly chooses one.
@@ -55,7 +56,13 @@ export default function RegistryOperationSettings({ catalog, kind, nodeId, opera
           : field.type === "number" || field.type === "integer" ? <input id={id} type="number" value={value === "" ? "" : Number(value)} onChange={(event) => changeField(key, event.target.value === "" ? "" : Number(event.target.value))}/>
           : field.type === "object" || field.type === "array" ? <textarea id={id} rows={3} value={typeof value === "string" ? value : JSON.stringify(value, null, 2)} onChange={(event) => { try { changeField(key, JSON.parse(event.target.value)); } catch { changeField(key, event.target.value); } }}/>
           : <input id={id} value={String(value)} onChange={(event) => changeField(key, event.target.value)} placeholder={field.description ?? ""}/>}
-          {field.description && <p className="config-note">{field.description}</p>}</div>;
+          {field.type === "string" && kind === "action" && variableOptions.length > 0 && <select aria-label={"Insert variable into " + (field.title ?? key)} value="" onChange={(event) => {
+            const token = event.target.value;
+            if (token) changeField(key, (typeof value === "string" ? value : String(value)) + token);
+            event.currentTarget.value = "";
+          }}><option value="">Insert previous-step variable…</option>{variableOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>}
+          {field.description && <p className="config-note">{field.description}</p>}
+          {field.type === "string" && kind === "action" && <p className="config-note">You can map data from an earlier step using the variable picker or a {{stepId.outputField}} expression.</p>}</div>;
       })}
       {!Object.keys(properties).length && <p className="config-note">This operation has no configurable inputs.</p>}
     </>}
