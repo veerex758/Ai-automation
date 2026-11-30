@@ -8,7 +8,8 @@ import { buildRegistrySteps } from "@/lib/workflows/build-registry-steps";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-capability-guard.cjs";
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
-import { aiGateway } from "@/lib/ai/gateway";
+import { createAIGateway } from "@/lib/ai/gateway";
+import { getWorkspaceAIProviderSettings } from "@/lib/ai/provider-settings";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
 import type { AIProviderAttempt } from "@/lib/ai/types";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
@@ -16,6 +17,8 @@ import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+let gatewayForRequest: ReturnType<typeof createAIGateway> | undefined;
 
 const MAX_REAL_ESTATE_OUTCOME_LENGTH = 240;
 const REAL_ESTATE_CRM_PROVIDERS = new Set(["pipedrive", "zoho_crm", "freshsales"]);
@@ -57,7 +60,8 @@ export async function POST(request: NextRequest) {
     systemPrompt: string;
     prompt: string;
   }) => {
-    const result = await aiGateway.generateStructured(
+    if (!gatewayForRequest) throw new Error("AI_PROVIDER_SETTINGS_UNAVAILABLE");
+    const result = await gatewayForRequest.generateStructured(
       {
         systemPrompt: args.systemPrompt,
         prompt: args.prompt,
@@ -140,6 +144,13 @@ export async function POST(request: NextRequest) {
 
     const { getOrCreateDefaultWorkspace } = await import("@/lib/supabase/workspace");
     const workspace = await getOrCreateDefaultWorkspace(supabase);
+    const providerSettings = await getWorkspaceAIProviderSettings(workspace.id);
+    gatewayForRequest = createAIGateway(undefined, {
+      ...process.env,
+      AI_PRIMARY_PROVIDER: providerSettings.primaryProvider,
+      AI_AUTO_FALLBACK_ENABLED: providerSettings.autoFallbackEnabled ? "true" : "false",
+      AI_FAILOVER_ORDER: providerSettings.fallbackOrder.join(","),
+    });
 
     const nodeCatalog = getExecutableNodeCatalog();
     const unsupportedCapabilities = getUnsupportedRequestedCapabilities(body.prompt, nodeCatalog);
@@ -572,6 +583,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const code = error instanceof Error ? error.message : "AI_PROVIDER_ERROR";
     const responses: Record<string, { status: number; message: string }> = {
+      AI_PROVIDER_SETTINGS_UNAVAILABLE: { status: 503, message: "Workspace AI provider settings are unavailable. No Rexnora AI credit was charged. Retry after the settings store is restored." },
       AI_NOT_CONFIGURED: { status: 503, message: "No configured AI provider is available for this task. Check the server-side provider keys. No Rexnora AI credit was charged." },
       AI_PROVIDER_DISABLED: { status: 503, message: "No eligible AI provider is available for this request. No Rexnora AI credit was charged." },
       AI_CONFIGURATION_ERROR: { status: 503, message: "AI provider configuration is invalid. No Rexnora AI credit was charged." },
