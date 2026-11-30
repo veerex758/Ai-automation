@@ -286,16 +286,24 @@ export default function RunTestPanel({
         continue;
       }
       try {
-        const response = await fetch("/api/integrations/workspace/test", {
+        const resendCheck = provider === "resend";
+        const response = await fetch(resendCheck
+          ? "/api/integrations/workspace/resend/test"
+          : "/api/integrations/workspace/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider, integrationId: connection.id }),
+          body: JSON.stringify(resendCheck
+            ? { connectionId: connection.id }
+            : { provider, integrationId: connection.id }),
         });
         const data = await response.json();
+        const connectionReady = resendCheck
+          ? data.credentialValid === true && data.senderDomainVerified === true
+          : data.ok === true;
         checks.push({
           provider,
           label: connection.display_name || integrationLabel(provider),
-          status: response.ok && data.ok === true ? "connected" : "failed",
+          status: response.ok && connectionReady ? "connected" : "failed",
           message: data.message || data.error || (response.ok ? "Read-only credential check passed." : "Credential check failed."),
         });
       } catch {
