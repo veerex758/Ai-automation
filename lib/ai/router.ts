@@ -56,10 +56,13 @@ export function routeAIRequests(
   }
   const defaultFailoverOrder = primaryValue === "groq" ? "gemini,cloudflare"
     : primaryValue === "cloudflare" ? "gemini,groq" : "groq,cloudflare";
-  const configuredOrder = (env.AI_FAILOVER_ORDER || defaultFailoverOrder)
-    .split(",")
-    .map((value) => value.trim().toLowerCase())
-    .filter((value): value is AIProviderId => allowedIds.includes(value as AIProviderId));
+  const automaticFallbackEnabled = env.AI_AUTO_FALLBACK_ENABLED !== "false";
+  const configuredOrder = automaticFallbackEnabled
+    ? (env.AI_FAILOVER_ORDER || defaultFailoverOrder)
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter((value): value is AIProviderId => allowedIds.includes(value as AIProviderId))
+    : [];
   const order = [...new Set([primaryValue as AIProviderId, ...configuredOrder])];
   const excluded = new Set(excludedProviders);
   const capability = capabilityForTask(task);
@@ -75,11 +78,11 @@ export function routeAIRequests(
     if (providerId === "gemini") {
       primaryModel = configuredModel(env.GEMINI_AI_MODEL, DEFAULT_GEMINI_MODEL, providerId);
       const fallback = configuredModel(env.GEMINI_FALLBACK_MODEL, DEFAULT_GEMINI_FALLBACK_MODEL, providerId);
-      fallbackModels = fallback === primaryModel ? [] : [fallback];
+      fallbackModels = !automaticFallbackEnabled || fallback === primaryModel ? [] : [fallback];
     } else if (providerId === "groq") {
       primaryModel = configuredModel(env.GROQ_AI_MODEL, DEFAULT_GROQ_MODEL, providerId);
       const fallback = configuredModel(env.GROQ_FALLBACK_MODEL, DEFAULT_GROQ_FALLBACK_MODEL, providerId);
-      fallbackModels = fallback === primaryModel ? [] : [fallback];
+      fallbackModels = !automaticFallbackEnabled || fallback === primaryModel ? [] : [fallback];
     } else {
       primaryModel = configuredModel(env.CLOUDFLARE_AI_MODEL, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", providerId);
       fallbackModels = [];
