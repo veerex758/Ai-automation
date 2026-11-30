@@ -915,7 +915,7 @@ export default function WorkflowBuilderPage() {
               <select id="condition-operator" value={selectedNode.settings.operator ?? "equals"} onChange={(event) => updateSetting("operator", event.target.value)}>
                 <option value="equals">Equals</option><option value="not_equals">Does not equal</option><option value="contains">Contains</option><option value="greater_than">Greater than</option><option value="greater_or_equal">Greater than or equal</option><option value="less_than">Less than</option><option value="less_or_equal">Less than or equal</option><option value="is_set">Is set</option><option value="exists">Exists</option><option value="is_empty">Is empty</option>
               </select>
-              {selectedNode.settings.operator !== "is_set" && <>
+              {!["is_set", "exists", "is_empty"].includes(selectedNode.settings.operator ?? "equals") && <>
                 <label htmlFor="condition-value">{isCommentToDm ? "Keyword to match" : isLeadFollowUp ? "Status to match" : isSupportTriage ? "Urgency to match" : isContentApproval ? "Approval status to match" : "Expected value"}</label><input id="condition-value" maxLength={240} value={selectedNode.settings.value ?? ""} onChange={(event) => updateSetting("value", event.target.value)} placeholder={isCommentToDm ? "guide" : isLeadFollowUp ? "pending" : isSupportTriage ? "urgent" : isContentApproval ? "pending" : "Value to compare against"} />
               </>}
               <p className="config-note">Conditions evaluate against previous-step outputs during tests and runs. Test both true and false paths before activation.</p>
