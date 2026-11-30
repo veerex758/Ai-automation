@@ -134,6 +134,11 @@ function providerContext(
 ): AIRequestContext {
   return {
     ...context,
+    // Cloudflare's prior 16s x 3 retry policy could consume almost the whole
+    // 54s workflow deadline before another qualified provider was attempted.
+    timeoutMs: provider === "cloudflare"
+      ? Math.min(context.timeoutMs ?? 9_000, 9_000)
+      : context.timeoutMs,
     fallbackUsed,
     onProviderAttempt: (attempt) => {
       try {
@@ -147,6 +152,15 @@ function providerContext(
       }
     },
   };
+}
+
+function retryPolicyForProvider(provider: AIProviderId) {
+  if (provider === "cloudflare") {
+    // One bounded attempt (max 9s), then immediately hand control to the
+    // next qualified provider. Never spend the operation deadline retrying it.
+    return { ...DEFAULT_AI_RETRY_POLICY, maxAttempts: 1, maxRateLimitRetries: 0, baseDelayMs: 0, maxInlineWaitMs: 0 };
+  }
+  return DEFAULT_AI_RETRY_POLICY;
 }
 
 function circuitUnavailableError(provider: AIProviderId): AIProviderError {
@@ -362,6 +376,7 @@ export function createAIGateway(
               provider.id,
               providerContext(context, provider.id, providerFallback),
               (attemptContext) => invokeWithCircuit(route.primaryModel, attemptContext),
+              retryPolicyForProvider(provider.id),
             );
           }
         } catch (caught) {
