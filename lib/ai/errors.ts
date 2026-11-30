@@ -52,6 +52,7 @@ export class AIProviderError extends Error {
     this.providerParam = safeCode(args.providerParam, /^[A-Za-z0-9_.\[\]-]{1,120}$/);
     this.providerMessageCategory = args.providerMessageCategory;
     this.providerMessageCode = args.providerMessageCode;
+    this.providerMessageCode = args.providerMessageCode;
     this.providerAttempts = args.providerAttempts;
     this.retryable = args.retryable ?? false;
     this.safeMessage = args.message;
