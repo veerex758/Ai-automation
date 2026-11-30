@@ -54,6 +54,36 @@ type TestResult = {
   credentialSource?: "workspace" | "rexnora";
 };
 type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
+type SmokeCheck = {
+  success: boolean;
+  provider: "groq" | "cloudflare";
+  billingMode: "byok" | "rexnora_credits";
+  model?: string;
+  sampleId?: string;
+  durationMs?: number;
+  stepsValidated?: number;
+  edgeCount?: number;
+  graphValidated?: boolean;
+  fallbackUsed?: boolean;
+  customerCreditsCharged?: number | null;
+  reservationReleased?: boolean;
+  creditLedgerStatus?: string;
+  errorCode?: string;
+  error?: string;
+  providerStatus?: number;
+  providerParam?: string;
+  providerMessageCode?: string;
+  providerMessageCategory?: string;
+  requestBytes?: number;
+  estimatedInputTokens?: number;
+  contextWindowTokens?: number;
+  maxSafeInputTokens?: number;
+  stage?: string;
+  saved?: boolean;
+  activated?: boolean;
+  executed?: boolean;
+  httpStatus?: number;
+};
 type Model={model:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number};
 type Provider={provider:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number;totalTokens:number;creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;models:Model[]};
 type HealthData={windowHours:number;since:string;until:string;generatedAt:string;providers:Provider[];creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;note:string};
@@ -69,6 +99,7 @@ export default function AIProviderHealthPage(){
  const [testing,setTesting]=useState<ProviderId|null>(null),[testResults,setTestResults]=useState<Partial<Record<ProviderId,TestResult>>>({});
  const [credentialInputs,setCredentialInputs]=useState<Record<ProviderId,CredentialInput>>({gemini:{apiKey:"",accountId:"",apiToken:""},groq:{apiKey:"",accountId:"",apiToken:""},cloudflare:{apiKey:"",accountId:"",apiToken:""}});
  const [savingCredential,setSavingCredential]=useState<ProviderId|null>(null),[credentialMessages,setCredentialMessages]=useState<Partial<Record<ProviderId,string>>>({});
+ const [smokeTesting,setSmokeTesting]=useState(false),[smokeResults,setSmokeResults]=useState<SmokeCheck[]>([]),[smokeError,setSmokeError]=useState("");
  const loadHealth=useCallback(async()=>{
   setLoading(true);setError("");
   try{const r=await fetch("/api/operations/providers?hours="+hours,{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load provider health.");setData(d as HealthData);}
@@ -92,6 +123,44 @@ export default function AIProviderHealthPage(){
    setSaveMessage("Provider policy saved for this workspace.");await loadConfig();
   }catch(e){setConfigError(e instanceof Error?e.message:"Could not save provider settings.");}
   finally{setSaving(false);}
+ };
+ const runFourBusinessOutcomeChecks=async()=>{
+  if(smokeTesting)return;
+  setSmokeTesting(true);setSmokeError("");setSmokeResults([]);
+  const checks:Array<{provider:"groq"|"cloudflare";billingMode:"byok"|"rexnora_credits"}>=[
+   {provider:"groq",billingMode:"rexnora_credits"},
+   {provider:"cloudflare",billingMode:"rexnora_credits"},
+   {provider:"groq",billingMode:"byok"},
+   {provider:"cloudflare",billingMode:"byok"},
+  ];
+  const results:SmokeCheck[]=[];
+  try{
+   for(let index=0;index<checks.length;index++){
+    const check=checks[index];
+    try{
+     const r=await fetch("/api/operations/providers/benchmark",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({...check,caseIndex:index}),
+     });
+     const d=await r.json();
+     results.push({...d,provider:check.provider,billingMode:check.billingMode,success:d.success===true,httpStatus:r.status} as SmokeCheck);
+    }catch(e){
+     results.push({
+      success:false,provider:check.provider,billingMode:check.billingMode,
+      errorCode:"AI_BENCHMARK_TRANSPORT_FAILED",
+      error:e instanceof Error?e.message:"Could not reach the Business outcome test endpoint.",
+      customerCreditsCharged:check.billingMode==="byok"?0:null,
+      creditLedgerStatus:check.billingMode==="byok"?"not_applicable":"unknown",
+     });
+    }
+    setSmokeResults([...results]);
+   }
+   await loadHealth();await loadConfig();
+  }catch(e){
+   setSmokeError(e instanceof Error?e.message:"The four-mode test sequence stopped unexpectedly.");
+  }finally{
+   setSmokeTesting(false);
+  }
  };
  const testProvider=async(id:ProviderId)=>{
   setTesting(id);setTestResults(current=>({...current,[id]:undefined}));
@@ -219,6 +288,48 @@ export default function AIProviderHealthPage(){
     <div className="ai-provider-save-row"><span>Provider tests never consume Rexnora credits. BYOK generations are billed directly by the selected provider; managed mode uses the existing credit wallet.</span><button onClick={()=>void saveSettings()} disabled={saving}>{saving?"Saving…":"Save provider policy"}</button></div>
     <p className="ai-provider-footnote">Groq and Cloudflare can be configured and connection-tested but will not become automatic workflow-generation fallbacks until their selected models pass the current quality benchmark. A successful connection test is not a quality qualification.</p>
    </>}
+  </section>
+
+  <section className="operations-panel" aria-labelledby="business-outcome-smoke-heading">
+   <div className="ai-provider-section-heading">
+    <div>
+     <h2 id="business-outcome-smoke-heading">Business outcome acceptance test</h2>
+     <p>Runs the real planner with the complete registered-node catalogue and validates the generated steps. Four one-sample checks run in sequence: Groq and Cloudflare with Rexnora credits, then Groq and Cloudflare with verified workspace BYOK keys.</p>
+    </div>
+    <span className="ops-state">Staging smoke test</span>
+   </div>
+   <p className="ai-provider-help">These are real provider requests and may incur direct provider API charges for BYOK. Credits mode creates a temporary one-credit hold that must be released and verified before the result is reported. No draft is saved, activated or executed. A smoke test is not a 20-sample quality qualification.</p>
+   {smokeError&&<p className="operations-error" role="alert">{smokeError}</p>}
+   <div className="ai-provider-save-row">
+    <span>{smokeTesting?"Running checks sequentially…":smokeResults.length===4?"Four checks completed. Review each result below.":"No acceptance checks have been run in this session."}</span>
+    <button onClick={()=>void runFourBusinessOutcomeChecks()} disabled={smokeTesting||testing!==null||saving||savingCredential!==null}>
+     {smokeTesting?"Running…":"Run all four Business outcome checks"}
+    </button>
+   </div>
+   {!!smokeResults.length&&<div className="ai-provider-cards">
+    {smokeResults.map((result,index)=><article className="ai-provider-card" key={result.provider+"-"+result.billingMode}>
+     <div className="ai-provider-card-top">
+      <div><h3>{result.provider==="groq"?"Groq":"Cloudflare Workers AI"}</h3><small>{result.billingMode==="byok"?"Workspace BYOK":"Rexnora credits"} · sample {result.sampleId??index}</small></div>
+      <span className={"ai-status "+(result.success?"is-configured":"is-unavailable")}>{result.success?"Graph validated":"Failed"}</span>
+     </div>
+     <div className="ai-provider-facts">
+      <div><span>Model</span><strong>{result.model??"—"}</strong></div>
+      <div><span>Duration</span><strong>{typeof result.durationMs==="number"?fmt(result.durationMs)+" ms":"—"}</strong></div>
+      <div><span>Registered steps</span><strong>{typeof result.stepsValidated==="number"?fmt(result.stepsValidated):"—"}</strong></div>
+      <div><span>HTTP status</span><strong>{result.httpStatus??"—"}</strong></div>
+      <div><span>Rexnora credits charged</span><strong>{result.customerCreditsCharged===null?"Unknown":result.customerCreditsCharged??"—"}</strong></div>
+      <div><span>Credit hold released</span><strong>{result.billingMode==="byok"?"Not applicable":result.reservationReleased===true?"Verified":result.creditLedgerStatus==="release_unverified"?"Not verified":"—"}</strong></div>
+     </div>
+     {!result.success&&<p className="ai-provider-reasons">
+      {result.errorCode??"Generation failed"}{result.providerStatus?" · HTTP "+result.providerStatus:""}
+      {result.providerParam?" · parameter "+result.providerParam:""}
+      {result.providerMessageCode?" · "+result.providerMessageCode:""}
+      {result.providerMessageCategory?" · "+result.providerMessageCategory:""}
+     </p>}
+     {typeof result.requestBytes==="number"&&<p className="ai-provider-help">Business outcome request: {fmt(result.requestBytes)} bytes · {fmt(result.estimatedInputTokens??0)} estimated tokens{result.maxSafeInputTokens!==undefined?" / "+fmt(result.maxSafeInputTokens)+" safe input budget":""}</p>}
+     <p className="ai-provider-help">{result.saved===false&&result.activated===false&&result.executed===false?"Not saved · not activated · not executed":""}</p>
+    </article>)}
+   </div>}
   </section>
 
   {error&&<p className="operations-error" role="alert">{error}</p>}
