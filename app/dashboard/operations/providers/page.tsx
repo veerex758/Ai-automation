@@ -128,6 +128,7 @@ export default function AIProviderHealthPage(){
    setCredentialMessages(current=>({...current,[id]:"Key encrypted and saved. Run a connection test before using it."}));
    await loadConfig();
    if(config?.settings.billingMode==="byok")await testProvider(id);
+   else setCredentialMessages(current=>({...current,[id]:"Key saved encrypted. Switch AI usage billing to BYOK, then test the connection before using this key."}));
   }catch(e){setCredentialMessages(current=>({...current,[id]:e instanceof Error?e.message:"Could not save provider key."}));}
   finally{setSavingCredential(null);}
  };
@@ -173,7 +174,7 @@ export default function AIProviderHealthPage(){
        <div className="ai-provider-card-top"><div><h3>{label(id)}</h3><small>{provider?.model??"Model information unavailable"}</small></div><span className={"ai-status is-"+(provider?.configurationStatus??"unconfigured")}>{provider?.configurationStatus==="configured"?"Configured":provider?.configurationStatus==="unavailable"?"Unavailable":"Unconfigured"}</span></div>
        <p className="ai-provider-model-note">{config.settings.billingMode==="byok"
         ? provider?.keySaved?(provider.keyVerified?"Workspace key saved and verified.":"Workspace key saved but unavailable until its connection test passes."):"No workspace API key saved."
-        : provider?.configured?"Rexnora-managed provider credentials are present.":"Missing: "+(provider?.missingCredentials.join(", ")||"provider credentials")}</p>
+        : provider?.configured?("Rexnora-managed provider credentials are present."+(provider?.keySaved?" A workspace BYOK key is also saved.":"")):"Missing: "+(provider?.missingCredentials.join(", ")||"provider credentials") }</p>
        {provider?.credentialError&&<p className="ai-provider-help">{provider.credentialError}</p>}
        <div className="ai-provider-facts">
         <div><span>Runtime circuit</span><strong className={"circuit-"+(provider?.circuitState??"unknown")}>{provider?.circuitState==="closed"?"Closed":provider?.circuitState==="open"?"Open":provider?.circuitState==="half_open"?"Recovery probe":"Unknown"}</strong></div>
