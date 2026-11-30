@@ -22,7 +22,13 @@ type CatalogOperation = {
   description?: string;
   inputSchema?: { properties?: Record<string, { type?: string; title?: string; description?: string; enum?: unknown[] }>; required?: string[] };
 };
-type CatalogNode = { id: string; name: string; triggers: CatalogOperation[]; actions: CatalogOperation[] };
+type CatalogNode = {
+  id: string;
+  name: string;
+  auth?: { type: "none" | "oauth2" | "apiKey" | "connectionString" };
+  triggers: CatalogOperation[];
+  actions: CatalogOperation[];
+};
 type RunStep = {
   stepId: string;
   position: number;
@@ -79,14 +85,13 @@ const PROVIDER_ALIASES: Record<string, string> = {
   "http-request": "http",
   http_request: "http",
 };
-const INTERNAL_NODES = new Set([
-  "manual", "schedule", "webhooks", "if", "switch", "merge", "wait", "loop",
-  "data", "logic", "javascript", "internal",
-]);
-
-function integrationProviderForNode(node: WorkflowNode): string | null {
+function integrationProviderForNode(node: WorkflowNode, catalog: CatalogNode[]): string | null {
   const nodeId = node.registryNodeId ?? node.settings?.provider ?? "";
-  if (INTERNAL_NODES.has(nodeId)) return null;
+  const registered = catalog.find((item) => item.id === nodeId);
+  // The executable registry is the source of truth: internal/no-auth nodes do
+  // not need a workspace integration, while credential-backed nodes do.
+  if (registered?.auth?.type === "none") return null;
+  if (!registered) return null;
   return PROVIDER_ALIASES[nodeId] ?? nodeId;
 }
 
@@ -167,7 +172,7 @@ export default function RunTestPanel({
     setIntegrationCheckError("");
     const requiredProviders = [...new Set(definition.nodes
       .filter((node) => node.type === "action")
-      .map(integrationProviderForNode)
+      .map((node) => integrationProviderForNode(node, registryCatalog))
       .filter((provider): provider is string => Boolean(provider)))];
 
     if (!requiredProviders.length) {
