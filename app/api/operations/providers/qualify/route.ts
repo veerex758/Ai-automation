@@ -4,7 +4,7 @@ import { getAIProviderManagerAccess } from "@/lib/ai/provider-admin";
 import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import { AIProviderRegistry, createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { createAIGateway } from "@/lib/ai/gateway";
-import { SupabaseCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
+import { InMemoryCircuitBreakerStore, SupabaseCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
 import { AIProviderError } from "@/lib/ai/errors";
 import { generateWorkflow } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
@@ -292,11 +292,11 @@ export async function POST(request: NextRequest) {
 
   const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, true);
+      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), true);
       return true;
     } catch {
       try {
-        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, false);
+        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), false);
         return true;
       } catch {
         return false;
