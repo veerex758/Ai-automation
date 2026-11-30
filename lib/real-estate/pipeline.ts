@@ -52,6 +52,7 @@ type LeadRow = {
   contact_preference: string;
   created_at: string;
   pipeline_attempt_count: number | string;
+  pipeline_last_error_code: string | null;
   agent_notification_status: string;
   agent_notification_accepted_recipient_hashes: unknown;
   agent_notified_at: string | null;
