@@ -701,7 +701,8 @@ test("planner catalog compaction preserves every registered operation and valida
   assert.deepEqual(compact[0].actions[0].inputSchema.required, ["email"]);
   assert.equal(compact[0].actions[0].inputSchema.properties.email.format, "email");
   assert.equal(compact[0].actions[0].inputSchema.properties.email.maxLength, 254);
-  assert.equal(compact[0].triggers[0].outputSchema.properties.contactId.minLength, 1);
+  assert.equal(compact[0].triggers[0].outputSchema.properties.contactId.type, "string");
+  assert.equal(compact[0].triggers[0].outputSchema.properties.contactId.minLength, undefined);
   assert.equal(compact[0].triggers[0].inputSchema.properties.email.description, "Contact email");
   assert.equal("default" in compact[0].triggers[0].inputSchema.properties.email, false);
   assert.equal("title" in compact[0].actions[0].inputSchema, false);
@@ -716,6 +717,46 @@ test("planner catalog compaction preserves every registered operation and valida
   assert.equal(noDescriptions[0].triggers[0].inputSchema.properties.email.format, "email");
   assert.deepEqual(noDescriptions[0].actions.map((operation) => operation.id), ["search_contacts", "execute"]);
   assert.ok(noDescriptions[0].actions[0].description.length <= 80);
+});
+
+test("shape-only planner compaction keeps every node, operation and input field contract", () => {
+  const catalog = [{
+    id: "multi",
+    name: "Multi integration",
+    triggers: [{
+      id: "on_event", name: "On event", description: "Long description",
+      inputSchema: { type: "object", required: ["event"], properties: {
+        event: { type: "string", enum: ["created", "updated"], minLength: 1, description: "Verbose" },
+        options: { type: "array", items: { type: "object", required: ["key"], properties: {
+          key: { type: "string", format: "email", maxLength: 254 },
+        } } },
+      } },
+      outputSchema: { type: "object", properties: { payload: { type: "object", properties: {
+        id: { type: "string" }, score: { type: "number" },
+      } } } },
+    }],
+    actions: [
+      { id: "write", name: "Write", description: "Long description", inputSchema: {
+        type: "object", required: ["email"], additionalProperties: false,
+        properties: { email: { type: "string", format: "email", maxLength: 254 } },
+      } },
+      { id: "delete", name: "Delete", description: "Long description", inputSchema: {
+        type: "object", required: ["id"], properties: { id: { type: "string" } },
+      } },
+    ],
+  }];
+  const compact = compactPlanningCatalog(catalog, {
+    schemaDescriptionLimit: 0, operationDescriptionLimit: 48, shapeOnly: true,
+  });
+  assert.deepEqual(compact.map((node) => node.id), ["multi"]);
+  assert.deepEqual(compact[0].triggers.map((op) => op.id), ["on_event"]);
+  assert.deepEqual(compact[0].actions.map((op) => op.id), ["write", "delete"]);
+  assert.deepEqual(compact[0].triggers[0].inputSchema.required, ["event"]);
+  assert.deepEqual(compact[0].triggers[0].inputSchema.properties.event.enum, ["created", "updated"]);
+  assert.equal(compact[0].triggers[0].inputSchema.properties.options.items.properties.key.format, "email");
+  assert.equal(compact[0].actions[0].inputSchema.additionalProperties, false);
+  assert.equal(compact[0].actions[0].inputSchema.properties.email.maxLength, undefined);
+  assert.equal(compact[0].triggers[0].outputSchema.properties.payload.properties.score.type, "number");
 });
 
 test("registry planner refuses an over-budget context instead of truncating operations", async () => {
