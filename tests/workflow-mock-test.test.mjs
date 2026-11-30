@@ -68,7 +68,7 @@ test("preflight rejects unknown, forward, malformed, and missing mock variables"
   definition.nodes[2].registryInput.extra = "{{broken";
   const issues = validateVariableReferences(definition, createMockLeadInput(definition));
   assert.ok(issues.some((issue) => /unknown step/.test(issue.message)));
-  assert.ok(issues.some((issue) => /earlier step/.test(issue.message)));
+  assert.ok(issues.some((issue) => /upstream connected step/.test(issue.message)));
   assert.ok(issues.some((issue) => /does not provide/.test(issue.message)));
   assert.ok(issues.some((issue) => /malformed/.test(issue.message)));
 });
@@ -80,6 +80,17 @@ test("renders email previews from mock data without sending", () => {
   assert.equal(previews[0].to, "demo.lead@example.test");
   assert.match(previews[0].subject, /qualified lead/);
   assert.deepEqual(previews[0].unresolved, []);
+});
+
+test("preflight rejects scheduled triggers for lead payload tests", () => {
+  const definition = fixture();
+  definition.nodes[0].registryNodeId = "schedule";
+  definition.nodes[0].registryOperationId = "tick";
+  const issues = validateWorkflowForMockTest(definition, [
+    ...catalog,
+    { id: "schedule", triggers: [{ id: "tick", inputSchema: { properties: {}, required: [] } }], actions: [] },
+  ], createMockLeadInput(definition));
+  assert.ok(issues.some((issue) => issue.field === "trigger" && /Manual or Webhook/.test(issue.message)));
 });
 
 test("preflight rejects non-numeric condition thresholds", () => {
