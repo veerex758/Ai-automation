@@ -125,10 +125,8 @@ export default function AIProviderHealthPage(){
    const r=await fetch("/api/integrations/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
    const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save provider key.");
    setCredentialInputs(current=>({...current,[id]:{apiKey:"",accountId:"",apiToken:""}}));
-   setCredentialMessages(current=>({...current,[id]:"Key encrypted and saved. Run a connection test before using it."}));
    await loadConfig();
-   if(config?.settings.billingMode==="byok")await testProvider(id);
-   else setCredentialMessages(current=>({...current,[id]:"Key saved encrypted. Switch AI usage billing to BYOK, then test the connection before using this key."}));
+   setCredentialMessages(current=>({...current,[id]:"Key saved encrypted. Select BYOK, save the provider policy, then run a connection test before using this key."}));
   }catch(e){setCredentialMessages(current=>({...current,[id]:e instanceof Error?e.message:"Could not save provider key."}));}
   finally{setSavingCredential(null);}
  };
