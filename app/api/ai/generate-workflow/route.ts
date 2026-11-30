@@ -18,13 +18,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-let gatewayForRequest: ReturnType<typeof createAIGateway> | undefined;
-
 const MAX_REAL_ESTATE_OUTCOME_LENGTH = 240;
 const REAL_ESTATE_CRM_PROVIDERS = new Set(["pipedrive", "zoho_crm", "freshsales"]);
 const IDEMPOTENCY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function POST(request: NextRequest) {
+  let gatewayForRequest: ReturnType<typeof createAIGateway> | undefined;
   const requestId = getRequestId(request.headers.get("x-request-id"));
   const suppliedOperationId = request.headers.get("idempotency-key")?.trim() || "";
   const operationId = suppliedOperationId && IDEMPOTENCY_UUID.test(suppliedOperationId)
