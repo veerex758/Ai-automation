@@ -154,7 +154,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           errorCode: error.code, retryAfterMs: error.retryAfterMs,
           providerReason: error.providerReason, providerType: error.providerType,
           providerParam: error.providerParam, providerMessageCategory: error.providerMessageCategory,
-          providerRequestId: error.providerRequestId, fallbackUsed,
+          providerMessageCode: error.providerMessageCode, providerRequestId: error.providerRequestId, fallbackUsed,
         });
       }
       if (context.signal?.aborted) {
