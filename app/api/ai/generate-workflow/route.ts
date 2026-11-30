@@ -613,7 +613,7 @@ export async function POST(request: NextRequest) {
       AI_INVALID_JSON: { status: 502, message: "The AI provider returned an invalid workflow format. No Rexnora AI credit was charged. Please try again." },
       AI_INVALID_OUTPUT: { status: 422, message: "The AI provider returned an output that Rexnora could not safely validate. No Rexnora AI credit was charged." },
       AI_INVALID_REQUEST: { status: 502, message: "The AI provider request configuration is invalid. No Rexnora AI credit was charged." },
-      AI_REQUEST_TOO_LARGE: { status: 413, message: "The selected AI provider rejected this request because its payload is too large. Rexnora only tries alternate providers whose qualified model has enough context capacity. Shorten the workflow outcome or choose a provider with a larger supported context window. No Rexnora AI credit was charged." },
+      AI_REQUEST_TOO_LARGE: { status: 413, message: "Rexnora measured the complete Business outcome request and it exceeds this model’s safe context capacity. A qualified alternate is tried only when its model can fit the full request. Choose a larger-context qualified model or simplify the outcome. No Rexnora AI credit was charged." },
       AI_CONTEXT_TOO_LARGE: { status: 413, message: "The complete registered-node planning context exceeds Rexnora’s safe request limit. No node capabilities were removed and no Rexnora AI credit was charged. Reduce nonessential workflow detail and retry." },
       AI_SAFETY_REJECTED: { status: 422, message: "The AI provider declined this request for safety reasons. No Rexnora AI credit was charged." },
       AI_DEADLINE_EXCEEDED: { status: 504, message: "AI generation exceeded its request deadline. No Rexnora AI credit was charged. Please retry." },
