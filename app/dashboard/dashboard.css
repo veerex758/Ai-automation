@@ -419,6 +419,7 @@
 /* Grouped workspace navigation: every visible item is a real route. */
 .dashboard-nav{gap:15px}
 .dashboard-nav-group{display:flex;flex-direction:column;gap:4px}
+@media(min-width:721px){.dashboard-nav{flex:1;min-height:0;overflow-y:auto;padding-right:4px;scrollbar-width:thin}}
 .dashboard-nav-group .sidebar-label{padding-top:0;padding-bottom:6px}
 .dashboard-nav-group+.dashboard-nav-group{margin-top:1px}
 .dashboard-nav .side-link{min-height:38px;text-decoration:none}

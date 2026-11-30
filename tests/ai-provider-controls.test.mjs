@@ -15,6 +15,10 @@ test("workspace provider settings are private and seeded for existing and future
   assert.match(sql, /set search_path = ''/i);
   assert.match(sql, /primary_provider in \('gemini', 'groq', 'cloudflare'\)/);
   assert.match(sql, /auto_fallback_enabled boolean not null default true/i);
+  const byok = read("supabase/migrations/20261130093906_rexnora_workspace_ai_byok_controls.sql");
+  assert.match(byok, /billing_mode in/);
+  assert.match(byok, /cloudflare/);
+  assert.match(byok, /save_workspace_integration_connection/);
 });
 
 test("provider settings API requires operations permission and reports safe configuration state", () => {
@@ -22,6 +26,9 @@ test("provider settings API requires operations permission and reports safe conf
   const config = read("app/api/operations/providers/config/route.ts");
   assert.match(access, /hasWorkspacePermission\(supabase, workspace\.id, user\.id, "operations\.manage"\)/);
   assert.match(config, /configurationStatus/);
+  assert.match(config, /getWorkspaceAIProviderCredentials/);
+  assert.match(config, /credentialSource/);
+  assert.match(config, /unavailable/);
   assert.match(config, /missingCredentials/);
   assert.match(config, /fallbackQualified/);
   assert.match(config, /circuitState/);
@@ -30,9 +37,19 @@ test("provider settings API requires operations permission and reports safe conf
   assert.doesNotMatch(config, /GEMINI_API_KEY\s*:\s*process\.env|GROQ_API_KEY\s*:\s*process\.env|CLOUDFLARE_API_TOKEN\s*:\s*process\.env/);
 });
 
+test("changing billing mode revalidates the selected provider before saving", () => {
+  const config = read("app/api/operations/providers/config/route.ts");
+  assert.ok(config.includes("if (currentSettings.primaryProvider !== id || currentSettings.billingMode !== billingMode) {"));
+  assert.ok(config.includes('if ((currentSettings.primaryProvider !== id || currentSettings.billingMode !== billingMode) && process.env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true") {'));
+  assert.ok(config.indexOf("currentSettings.billingMode !== billingMode") < config.indexOf(".upsert("));
+});
+
 test("connection test calls one provider directly without consuming Rexnora credits", () => {
   const route = read("app/api/operations/providers/test/route.ts");
   assert.match(route, /getAIProviderManagerAccess/);
+  assert.match(route, /getWorkspaceAIProviderCredentials/);
+  assert.match(route, /buildWorkspaceAIProviderEnvironment/);
+  assert.match(route, /billingMode/);
   assert.match(route, /adapter\.generateText/);
   assert.match(route, /maxOutputTokens:\s*8/);
   assert.match(route, /timeoutMs:\s*8_000/);
@@ -42,16 +59,18 @@ test("connection test calls one provider directly without consuming Rexnora cred
   assert.doesNotMatch(route, /console\.(log|error).*apiKey|Authorization.*JSON\.stringify/);
 });
 
-test("workflow generation reads workspace provider policy before reserving customer credits", () => {
+test("workflow generation uses the shared workspace gateway before making a single optional credit reservation", () => {
   const route = read("app/api/ai/generate-workflow/route.ts");
-  const settings = route.indexOf("getWorkspaceAIProviderSettings(workspace.id)");
+  const gateway = read("lib/ai/workspace-gateway.ts");
+  const settings = route.indexOf("createWorkspaceAIGateway(workspace.id)");
   const reserve = route.indexOf('rpc("reserve_ai_generation_usage"');
-  assert.ok(settings >= 0, "workspace AI provider settings must be loaded");
-  assert.ok(reserve > settings, "provider policy must be read before credit reservation");
-  assert.match(route, /AI_PRIMARY_PROVIDER:\s*providerSettings\.primaryProvider/);
-  assert.match(route, /AI_AUTO_FALLBACK_ENABLED:\s*providerSettings\.autoFallbackEnabled\s*\?\s*"true"\s*:\s*"false"/);
-  assert.match(route, /AI_FAILOVER_ORDER:\s*providerSettings\.fallbackOrder\.join\(","\)/);
-  assert.match(route, /AI_PROVIDER_SETTINGS_UNAVAILABLE/);
+  assert.ok(settings >= 0, "workspace AI provider settings must be loaded through the shared gateway");
+  assert.ok(reserve > settings, "provider policy must be read before any credit reservation");
+  assert.match(gateway, /AI_PRIMARY_PROVIDER:\s*settings\.primaryProvider/);
+  assert.match(gateway, /AI_AUTO_FALLBACK_ENABLED:\s*settings\.autoFallbackEnabled\s*\?\s*"true"\s*:\s*"false"/);
+  assert.match(gateway, /AI_FAILOVER_ORDER:\s*settings\.fallbackOrder\.join\(","\)/);
+  assert.match(route, /providerSettings\.billingMode === "rexnora_credits"/);
+  assert.match(route, /BYOK requests are billed directly by the selected provider/);
 });
 
 test("automatic fallback can be disabled without changing the configured primary", () => {
@@ -70,5 +89,45 @@ test("provider console presents all providers, tests, primary selection and fall
   assert.match(page, /Fallback priority 2/);
   assert.match(page, /Configured/);
   assert.match(page, /Unconfigured/);
+  assert.match(page, /Unavailable/);
+  assert.match(page, /Use my own provider API keys/);
+  assert.match(page, /Save encrypted key/);
+  assert.match(page, /Remove key/);
   assert.match(page, /qualification/);
+});
+
+
+test("BYOK resolves tested workspace credentials from the existing encrypted integration vault and fails closed", () => {
+  const credentials = read("lib/ai/workspace-provider-credentials.ts");
+  const gateway = read("lib/ai/workspace-gateway.ts");
+  const integrationRoute = read("app/api/integrations/workspace/route.ts");
+  assert.match(credentials, /workspace_integrations/);
+  assert.match(credentials, /workspace_integration_secrets/);
+  assert.match(credentials, /decryptWorkspaceCredentials/);
+  assert.match(credentials, /workspaceId \+ ":" \+ provider \+ ":" \+ row\.id/);
+  assert.match(credentials, /CLOUDFLARE_API_TOKEN/);
+  assert.match(credentials, /GEMINI_API_KEY: credentialSet\.credentials\.gemini\?\.apiKey \?\? ""/);
+  assert.match(credentials, /GROQ_API_KEY: credentialSet\.credentials\.groq\?\.apiKey \?\? ""/);
+  assert.match(gateway, /createDefaultAIProviderRegistry\(routedEnv\)/);
+  assert.match(integrationRoute, /cloudflare: "Cloudflare Workers AI"/);
+  assert.doesNotMatch(credentials, /console\.(log|error)/);
+});
+
+test("workspace BYOK provider keys are only marked ready after a successful direct connection test", () => {
+  const route = read("app/api/operations/providers/test/route.ts");
+  assert.match(route, /status: "connected"/);
+  assert.match(route, /last_test_status: "passed"/);
+  assert.match(route, /status: "needs_attention"/);
+  assert.match(route, /last_test_status: "failed"/);
+  assert.match(route, /customerCreditsCharged: 0/);
+});
+
+
+test("Cloudflare Workers AI uses a read-only credential validation endpoint in workspace connections", () => {
+  const route = read("app/api/integrations/workspace/test/route.ts");
+  const page = read("app/dashboard/connections/page.tsx");
+  assert.match(route, /"groq", "cloudflare", "perplexity"/);
+  assert.match(route, /accounts\/" \+ encodeURIComponent\(account\) \+ "\/ai\/models\/search\?per_page=1/);
+  assert.match(route, /Workers AI Read or Write permission/);
+  assert.match(page, /cloudflare: \{ label: "Cloudflare Workers AI"/);
 });

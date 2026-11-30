@@ -1,6 +1,7 @@
 "use client";
 import { useCallback,useEffect,useState } from "react";
 import Link from "next/link";
+import DashboardSidebar from "../dashboard-sidebar";
 import "./dashboards.css";
 
 type Widget={id:string;type:"metric";title:string;metric:string};
@@ -70,7 +71,7 @@ export default function DashboardsPage(){
   finally{setBusy(false);}
  };
  const gridClass=layout.replace("_","-");
- return <main className="dashboards-shell">
+ return <div className="app-shell"><DashboardSidebar activePage="dashboards" /><section className="dashboard-main"><main className="dashboards-shell">
   <header className="dashboards-header">
    <div><Link href="/dashboard">← Workspace</Link><p>WORKSPACE ANALYTICS</p><h1>Dashboard Builder</h1><span>Build saved views from live Rexnora workspace data.</span></div>
    <div className="dashboards-actions"><button onClick={()=>void load()} disabled={loading}>↻ Refresh data</button><button className="primary" onClick={startNew}>＋ New dashboard</button></div>
@@ -97,5 +98,5 @@ export default function DashboardsPage(){
     </>}
    </section>
   </div>
- </main>;
+ </main></section></div>;
 }

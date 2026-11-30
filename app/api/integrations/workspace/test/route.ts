@@ -27,7 +27,7 @@ function signedS3Headers(url: URL, accessKeyId: string, secretAccessKey: string,
 }
 
 
-const TESTABLE = new Set(["openai", "gemini", "claude", "http", "mistral", "groq", "perplexity", "discord", "telegram", "whatsapp_business", "sendgrid", "mailgun", "postmark", "github", "gitlab", "sentry", "vercel", "calendly", "zendesk", "freshdesk", "serpapi", "openweather", "slack", "notion", "hubspot", "twilio", "shopify", "stripe", "linear", "elevenlabs", "stability_ai", "hugging_face", "pinecone", "microsoft_teams", "salesforce", "pipedrive", "zoho_crm", "freshsales", "close", "apollo", "intercom", "jira", "asana", "trello", "clickup", "monday", "todoist", "airtable", "bitbucket", "netlify", "woocommerce", "paypal", "paddle", "lemon_squeezy", "square", "razorpay", "zoom", "cal_com", "twilio_voice", "docusign", "x_twitter", "linkedin", "facebook_pages", "instagram", "tiktok", "mailchimp", "typeform", "supabase", "postgresql", "mysql", "mongodb", "redis", "firebase", "dropbox", "aws_s3", "cloudflare_r2"]);
+const TESTABLE = new Set(["openai", "gemini", "claude", "http", "mistral", "groq", "cloudflare", "perplexity", "discord", "telegram", "whatsapp_business", "sendgrid", "mailgun", "postmark", "github", "gitlab", "sentry", "vercel", "calendly", "zendesk", "freshdesk", "serpapi", "openweather", "slack", "notion", "hubspot", "twilio", "shopify", "stripe", "linear", "elevenlabs", "stability_ai", "hugging_face", "pinecone", "microsoft_teams", "salesforce", "pipedrive", "zoho_crm", "freshsales", "close", "apollo", "intercom", "jira", "asana", "trello", "clickup", "monday", "todoist", "airtable", "bitbucket", "netlify", "woocommerce", "paypal", "paddle", "lemon_squeezy", "square", "razorpay", "zoom", "cal_com", "twilio_voice", "docusign", "x_twitter", "linkedin", "facebook_pages", "instagram", "tiktok", "mailchimp", "typeform", "supabase", "postgresql", "mysql", "mongodb", "redis", "firebase", "dropbox", "aws_s3", "cloudflare_r2"]);
 type Provider = WorkspaceCredentialProvider;
 type Credentials = Record<string, string>;
 
@@ -385,6 +385,13 @@ async function check(provider: Provider, c: Credentials) {
         Object.assign(headers, signedS3Headers(target, required(c, "accessKeyId"), required(c, "secretAccessKey"), region));
         break;
       }
+      case "cloudflare": {
+        const account = required(c, "accountId");
+        if (!/^[a-f0-9]{32}$/i.test(account)) throw new Error("CREDENTIAL_FIELD_INVALID");
+        url = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) + "/ai/models/search?per_page=1";
+        headers.Authorization = "Bearer " + required(c, "apiToken");
+        break;
+      }
       case "cloudflare_r2": {
         const account = required(c, "accountId");
         if (!/^[a-f0-9]{32}$/i.test(account)) throw new Error("CREDENTIAL_FIELD_INVALID");
@@ -450,7 +457,8 @@ async function check(provider: Provider, c: Credentials) {
     try { data = await response.json(); } catch { /* some APIs return empty success bodies */ }
     if (provider === "slack" && (data as { ok?: unknown })?.ok !== true) return { ok: false, message: "Slack rejected the credential or required scopes.", status: 200 };
     if (provider === "linear" && !(data as { data?: { viewer?: { id?: unknown } } })?.data?.viewer?.id) return { ok: false, message: "Linear could not validate the API key.", status: 200 };
-    return { ok: true, message: "Credential authenticated. Aivanta performed a read-only connection check.", status: response.status };
+    if (provider === "cloudflare" && (data as { success?: unknown })?.success !== true) return { ok: false, message: "Cloudflare did not confirm access to Workers AI. Verify the account ID and Workers AI Read or Write permission.", status: 200 };
+    return { ok: true, message: "Credential authenticated. Rexnora performed a read-only connection check.", status: response.status };
   } finally { clearTimeout(timer); }
 }
 

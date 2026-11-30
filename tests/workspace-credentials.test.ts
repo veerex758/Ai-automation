@@ -62,6 +62,7 @@ test("workspace credential vault accepts the additional vendor providers with on
     linear: { apiKey: "linear-secret" },
     slack: { botToken: "slack-bot-secret" },
     claude: { apiKey: "claude-secret" },
+    cloudflare: { accountId: "0123456789abcdef0123456789abcdef", apiToken: "cloudflare-ai-secret" },
     discord: { botToken: "discord-secret" },
     whatsapp_business: { accessToken: "wa-secret", phoneNumberId: "123456", templateName: "real_estate_new_enquiry", templateLanguage: "en_US" },
     sendgrid: { apiKey: "sg-secret", fromEmail: "hello@example.test" },
@@ -82,6 +83,7 @@ test("workspace credential vault accepts the additional vendor providers with on
   assert.throws(() => encryptWorkspaceCredentials({ notion: { apiKey: "ok", accessToken: "not-allowed" } } as never, key));
   assert.throws(() => encryptWorkspaceCredentials({ twilio: { accountSid: "AC123" } } as never, key));
   assert.throws(() => encryptWorkspaceCredentials({ slack: {} } as never, key));
+  assert.throws(() => encryptWorkspaceCredentials({ cloudflare: { accountId: "bad", apiToken: "secret" } } as never, key));
 });
 
 

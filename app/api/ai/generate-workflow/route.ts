@@ -9,7 +9,7 @@ import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-capability-guard.cjs";
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
-import { getWorkspaceAIProviderSettings } from "@/lib/ai/provider-settings";
+import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
 import type { AIProviderAttempt } from "@/lib/ai/types";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
@@ -143,13 +143,9 @@ export async function POST(request: NextRequest) {
 
     const { getOrCreateDefaultWorkspace } = await import("@/lib/supabase/workspace");
     const workspace = await getOrCreateDefaultWorkspace(supabase);
-    const providerSettings = await getWorkspaceAIProviderSettings(workspace.id);
-    gatewayForRequest = createAIGateway(undefined, {
-      ...process.env,
-      AI_PRIMARY_PROVIDER: providerSettings.primaryProvider,
-      AI_AUTO_FALLBACK_ENABLED: providerSettings.autoFallbackEnabled ? "true" : "false",
-      AI_FAILOVER_ORDER: providerSettings.fallbackOrder.join(","),
-    });
+    const workspaceGateway = await createWorkspaceAIGateway(workspace.id);
+    const providerSettings = workspaceGateway.settings;
+    gatewayForRequest = workspaceGateway.gateway;
 
     const nodeCatalog = getExecutableNodeCatalog();
     const unsupportedCapabilities = getUnsupportedRequestedCapabilities(body.prompt, nodeCatalog);
@@ -166,6 +162,7 @@ export async function POST(request: NextRequest) {
       starterType: starterType ?? null,
       crmProvider: starterType === "real_estate" ? requestedCrmProvider : null,
     })).digest("hex");
+    if (providerSettings.billingMode === "rexnora_credits") {
     const { data: reservation, error: reservationError } = await supabase.rpc("reserve_ai_generation_usage", {
       p_workspace_id: workspace.id,
       p_operation_id: operationId,
@@ -231,6 +228,7 @@ export async function POST(request: NextRequest) {
       releaseReservation = null;
       return releaseResult;
     };
+    }
 
     const onProviderAttempt = (attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair" = "workflow_generation") => {
       const provider = attempt.provider || "gemini";
@@ -508,6 +506,7 @@ export async function POST(request: NextRequest) {
       if (!checked.steps) return jsonResponse({ error: checked.error || "The generated graph did not pass registry validation." }, { status: 422 });
       executableSteps = checked.steps;
     }
+    if (providerSettings.billingMode === "rexnora_credits") {
     // Preserve the post-validation billing invariant. Every provider attempt and
     // schema repair shares operationId and the single reservation created above.
     const { data: usage, error: usageError } = await supabase.rpc("consume_ai_generation_usage", {
@@ -564,6 +563,11 @@ export async function POST(request: NextRequest) {
     if (!usageError && usage?.allowed && usage.duplicate !== true) {
       pendingMetricWrites.push(recordAIProviderCreditLifecycle({workspaceId:workspace.id,provider:"platform",model:"credit-reservation",task:"workflow_generation",action:"charged",credits:1}));
     }
+    } else {
+      // BYOK requests are billed directly by the selected provider. They do not
+      // reserve, consume, or refund a Rexnora AI credit.
+      reservationConsumed = true;
+    }
 
     const { providerModelUsed, providerFallbackUsed, providerUsage, ...publicResult } = result;
     logOperationalEvent({
@@ -582,6 +586,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const code = error instanceof Error ? error.message : "AI_PROVIDER_ERROR";
     const responses: Record<string, { status: number; message: string }> = {
+      AI_PROVIDER_CREDENTIAL_QUERY_FAILED: { status: 503, message: "Workspace provider credentials are unavailable. No Rexnora AI credit was charged. Check the encrypted integration store and retry." },
       AI_PROVIDER_SETTINGS_UNAVAILABLE: { status: 503, message: "Workspace AI provider settings are unavailable. No Rexnora AI credit was charged. Retry after the settings store is restored." },
       AI_NOT_CONFIGURED: { status: 503, message: "No configured AI provider is available for this task. Check the server-side provider keys. No Rexnora AI credit was charged." },
       AI_PROVIDER_DISABLED: { status: 503, message: "No eligible AI provider is available for this request. No Rexnora AI credit was charged." },
