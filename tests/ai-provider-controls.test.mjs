@@ -191,3 +191,37 @@ test("provider configuration reads the same workspace-scoped health that generat
   assert.match(config, /const circuitScopeKey = settings\.billingMode === "byok" \? workspaceId : "platform"/);
   assert.match(config, /get_ai_provider_circuit_health.*p_scope_key: circuitScopeKey/);
 });
+
+
+test("four-mode Business outcome smoke test uses the real planner and always releases temporary credit holds", () => {
+  const route = read("app/api/operations/providers/benchmark/route.ts");
+  const page = read("app/dashboard/operations/providers/page.tsx");
+  const generator = read("scripts/run-ai-quality-benchmark.ts");
+  assert.match(route, /getAIProviderManagerAccess/);
+  assert.match(route, /getWorkspaceAIProviderCredentials/);
+  assert.match(route, /credentials\.status\[provider as AIProviderId\]\.verified/);
+  assert.match(route, /billingMode === "byok"/);
+  assert.match(route, /billingMode === "rexnora_credits"/);
+  assert.match(route, /rpc\("reserve_ai_generation_usage"/);
+  assert.match(route, /rpc\("release_ai_generation_usage"/);
+  assert.match(route, /finally \{/);
+  assert.match(route, /creditLedgerStatus = reservationReleased \? "released_verified" : "release_unverified"/);
+  assert.match(route, /AI_CREDIT_RESERVATION_RELEASE_FAILED/);
+  assert.doesNotMatch(route, /rpc\("consume_ai_generation_usage"/);
+  assert.match(route, /generateWorkflow\(/);
+  assert.match(route, /getExecutableNodeCatalog\(\)/);
+  assert.match(route, /validateRegisteredSteps\(/);
+  assert.match(route, /saved: false/);
+  assert.match(route, /activated: false/);
+  assert.match(route, /executed: false/);
+  assert.match(page, /Run all four Business outcome checks/);
+  assert.match(page, /provider:"groq",billingMode:"rexnora_credits"/);
+  assert.match(page, /provider:"cloudflare",billingMode:"rexnora_credits"/);
+  assert.match(page, /provider:"groq",billingMode:"byok"/);
+  assert.match(page, /provider:"cloudflare",billingMode:"byok"/);
+  assert.match(page, /\/api\/operations\/providers\/benchmark/);
+  assert.match(generator, /generateWorkflow/);
+  assert.match(generator, /getExecutableNodeCatalog/);
+  assert.match(generator, /validateRegisteredSteps/);
+  assert.match(generator, /stage: "business_outcome"/);
+});
