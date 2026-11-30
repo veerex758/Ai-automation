@@ -1,5 +1,5 @@
 begin;
-select plan(11);
+select plan(14);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000003','authenticated','authenticated','terminal-worker@example.invalid','',now(),now())
@@ -114,6 +114,25 @@ select is(
   (select pipeline_attempt_count from public.real_estate_leads where id='cc330000-0000-4000-8000-000000000405'),
   1::smallint,
   'normal pipeline attempts keep their existing bounded counter'
+);
+select is(
+  (select count(*) from public.claim_due_real_estate_lead_pipeline(10,180,'cc330000-0000-4000-8000-000000000405','cc330000-0000-4000-8000-000000000303')),
+  0::bigint,
+  'the active normal pipeline lease prevents a duplicate qualification run'
+);
+update public.real_estate_leads
+set pipeline_lease_until=now()-interval '1 minute'
+where id='cc330000-0000-4000-8000-000000000405'
+  and workspace_id='cc330000-0000-4000-8000-000000000303';
+select is(
+  (select job_type from public.claim_due_real_estate_lead_pipeline(10,180,'cc330000-0000-4000-8000-000000000405','cc330000-0000-4000-8000-000000000303')),
+  'pipeline'::text,
+  'an expired normal pipeline lease is recovered by the existing claim function'
+);
+select is(
+  (select pipeline_attempt_count from public.real_estate_leads where id='cc330000-0000-4000-8000-000000000405'),
+  2::smallint,
+  'normal recovery increments the pipeline attempt counter exactly once'
 );
 select ok(
   exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
