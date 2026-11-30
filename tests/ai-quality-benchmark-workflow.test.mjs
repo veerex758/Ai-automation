@@ -49,7 +49,7 @@ test("gateway guide documents live-provider boundaries, quality qualification an
   assert.match(gatewayDoc, /consume_ai_generation_usage/);
   assert.match(gatewayDoc, /exact dataset SHA-256/);
   assert.match(gatewayDoc, /20 deterministic/);
-  assert.match(gatewayDoc, /does not establish live provider credentials/);
+  assert.match(gatewayDoc, /do not establish live provider credentials/);
   assert.match(gatewayDoc, /default branch/);
 });
 
