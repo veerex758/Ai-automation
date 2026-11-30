@@ -1,6 +1,71 @@
 import { findOperation } from "./registry";
 import type { RegisteredWorkflowStep } from "./workflow-runner";
 
+const VARIABLE_PATTERN = /\{\{([a-zA-Z0-9_-]{1,64}(?:\.[a-zA-Z0-9_-]{1,64})*)\}\}/g;
+const EXACT_VARIABLE_PATTERN = /^\{\{[a-zA-Z0-9_-]{1,64}(?:\.[a-zA-Z0-9_-]{1,64})*\}\}$/;
+const FORBIDDEN_VARIABLE_SEGMENTS = new Set(["__proto__", "prototype", "constructor"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function visitStrings(value: unknown, visit: (value: string) => void): void {
+  if (typeof value === "string") {
+    visit(value);
+  } else if (Array.isArray(value)) {
+    value.forEach((item) => visitStrings(item, visit));
+  } else if (isRecord(value)) {
+    Object.values(value).forEach((item) => visitStrings(item, visit));
+  }
+}
+
+function validateVariableReferences(value: unknown, earlierStepIds: ReadonlySet<string>): boolean {
+  let valid = true;
+  visitStrings(value, (raw) => {
+    const matches = [...raw.matchAll(VARIABLE_PATTERN)];
+    if (raw.includes("{{") && matches.length === 0) {
+      valid = false;
+      return;
+    }
+    for (const match of matches) {
+      const parts = match[1].split(".");
+      if (parts.length < 2 || parts.some((part) => FORBIDDEN_VARIABLE_SEGMENTS.has(part)) ||
+          !earlierStepIds.has(parts[0])) {
+        valid = false;
+      }
+    }
+  });
+  return valid;
+}
+
+function substituteVariableValues(value: unknown, schema: unknown): unknown {
+  const schemaRecord = isRecord(schema) ? schema : {};
+  if (typeof value === "string") {
+    if (!/\{\{[^{}]+\}\}/.test(value)) return value;
+    const replacement = schemaRecord.type === "number" || schemaRecord.type === "integer" ? 1
+      : schemaRecord.type === "boolean" ? true
+        : schemaRecord.type === "object" ? {}
+          : schemaRecord.type === "array" ? []
+            : schemaRecord.format === "email" && EXACT_VARIABLE_PATTERN.test(value) ? "mock@example.test"
+              : "mock";
+    if (EXACT_VARIABLE_PATTERN.test(value)) return replacement;
+    return value.replace(VARIABLE_PATTERN, () => String(replacement));
+  }
+  if (Array.isArray(value)) {
+    const itemSchema = schemaRecord.items;
+    return value.map((item) => substituteVariableValues(item, itemSchema));
+  }
+  if (isRecord(value)) {
+    const properties = isRecord(schemaRecord.properties) ? schemaRecord.properties : {};
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key,
+      substituteVariableValues(item, properties[key] ?? schemaRecord.additionalProperties),
+    ]));
+  }
+  return value;
+}
+
+
 export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWorkflowStep[]; error?: string } {
   if (!Array.isArray(value) || value.length < 1 || value.length > 30) return { error: "Registry workflows require between 1 and 30 steps." };
   const steps: RegisteredWorkflowStep[] = [];
@@ -40,9 +105,26 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
     }
     const operation = findOperation(step.nodeId, step.operationId, step.kind);
     if (!operation) return { error: "Unknown registry operation: " + step.nodeId + "." + step.operationId + "." };
+    const earlierStepIds = new Set(steps.map((item) => item.id));
+    if (!validateVariableReferences(step.input, earlierStepIds)) {
+      return { error: "Invalid or unresolved variable reference in registry step " + step.id + "." };
+    }
     const parsed = operation.inputSchema.safeParse(step.input);
-    if (!parsed.success) return { error: "Invalid input for registry step " + step.id + "." };
-    steps.push({ id: step.id, nodeId: step.nodeId, operationId: step.operationId, kind: step.kind, input: parsed.data, ...(typeof connectionId === "string" ? { connectionId } : {}), ...(branch ? { branch } : {}), ...(branchPaths ? { branchPaths } : {}), ...(loop ? { loop } : {}) });
+    let validatedInput: unknown;
+    if (parsed.success) {
+      validatedInput = parsed.data;
+    } else {
+      // Validate templates against the field's expected type without replacing
+      // the original expression persisted for runtime resolution.
+      const schema = operation.inputSchema.toJSONSchema();
+      const templateInput = substituteVariableValues(step.input, schema);
+      const templateParsed = operation.inputSchema.safeParse(templateInput);
+      if (!templateParsed.success || !JSON.stringify(step.input).includes("{{")) {
+        return { error: "Invalid input for registry step " + step.id + "." };
+      }
+      validatedInput = step.input;
+    }
+    steps.push({ id: step.id, nodeId: step.nodeId, operationId: step.operationId, kind: step.kind, input: validatedInput, ...(typeof connectionId === "string" ? { connectionId } : {}), ...(branch ? { branch } : {}), ...(branchPaths ? { branchPaths } : {}), ...(loop ? { loop } : {}) });
     seen.add(step.id);
   }
   if (steps[0].kind !== "trigger" || steps.filter((step) => step.kind === "trigger").length !== 1) {
