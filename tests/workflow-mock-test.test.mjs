@@ -11,6 +11,9 @@ const catalog = [
     subject: { type: "string", title: "Subject" },
     text: { type: "string", title: "Body" },
   }, required: ["to", "subject", "text"] } }] },
+  { id: "slack", triggers: [], actions: [{ id: "send_message", inputSchema: { properties: {
+    message: { type: "string", title: "Message" },
+  }, required: ["message"] } }] },
 ];
 
 function fixture() {
@@ -23,11 +26,14 @@ function fixture() {
         subject: "New {{trigger-1.payload.status}} lead: {{trigger-1.payload.name}}",
         text: "Contact {{trigger-1.payload.name}} at {{trigger-1.payload.phone}}",
       } },
+      { id: "fallback-1", type: "action", registryNodeId: "slack", registryOperationId: "send_message", registryInput: {
+        message: "Lead needs review: {{trigger-1.payload.name}}",
+      } },
     ],
     edges: [
       { id: "edge-1", source: "trigger-1", target: "condition-1", label: "next" },
       { id: "edge-2", source: "condition-1", target: "email-1", label: "true" },
-      { id: "edge-3", source: "condition-1", target: "trigger-1", label: "false" },
+      { id: "edge-3", source: "condition-1", target: "fallback-1", label: "false" },
     ],
   };
 }
