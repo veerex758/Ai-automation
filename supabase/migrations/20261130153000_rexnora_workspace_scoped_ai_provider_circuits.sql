@@ -239,9 +239,9 @@ $$;
 -- any old serverless instances on the isolated platform scope. They cannot
 -- read or mutate a workspace BYOK circuit.
 create function public.get_ai_provider_circuit_state(p_provider text)
-returns jsonb language sql security invoker set search_path = '' as $
+returns jsonb language sql security invoker set search_path = '' as $wrapper$
   select private.get_ai_provider_circuit_state(p_provider,'platform');
-$;
+$wrapper$;
 
 create function public.record_ai_provider_circuit_result(
   p_provider text,p_success boolean,p_status_code integer default null,
@@ -251,13 +251,13 @@ create function public.record_ai_provider_circuit_result(
   p_base_cooldown_ms bigint default 30000,p_max_cooldown_ms bigint default 300000,
   p_auth_cooldown_ms bigint default 300000
 )
-returns jsonb language sql security invoker set search_path = '' as $
+returns jsonb language sql security invoker set search_path = '' as $wrapper$
   select private.record_ai_provider_circuit_result(
     p_provider,'platform',p_success,p_status_code,p_retry_after_ms,p_probe,
     p_failure_threshold,p_failure_rate_threshold,p_minimum_requests,p_window_seconds,
     p_base_cooldown_ms,p_max_cooldown_ms,p_auth_cooldown_ms
   );
-$;
+$wrapper$;
 
 revoke all on function public.get_ai_provider_circuit_state(text) from public,anon,authenticated;
 revoke all on function public.record_ai_provider_circuit_result(text,boolean,integer,bigint,boolean,integer,numeric,integer,integer,bigint,bigint,bigint) from public,anon,authenticated;
