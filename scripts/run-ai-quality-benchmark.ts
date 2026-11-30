@@ -267,6 +267,14 @@ async function runRecoveryProbe(
     await invokeGateway(gateway, benchmarkCase, contextFor(benchmarkCase.task));
     return true;
   } catch {
+    // Cloudflare deliberately has no same-request retry. Probe recovery is a
+    // separate operation so the user-facing workflow deadline is preserved.
+    if (provider.id !== "cloudflare") return false;
+  }
+  try {
+    await invokeGateway(gateway, benchmarkCase, contextFor(benchmarkCase.task));
+    return true;
+  } catch {
     return false;
   }
 }
