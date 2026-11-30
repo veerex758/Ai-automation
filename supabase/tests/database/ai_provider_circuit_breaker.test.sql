@@ -1,5 +1,5 @@
 begin;
-select plan(27);
+select plan(30);
 
 select ok(
   not has_function_privilege('anon','public.get_ai_provider_circuit_state(text)','EXECUTE'),
@@ -22,10 +22,31 @@ select ok(
   'service role cannot read circuit event history directly'
 );
 
+select is(
+  (select column_default from information_schema.columns
+   where table_schema='private' and table_name='ai_provider_circuit_breakers' and column_name='scope_key'),
+  '''legacy''::text',
+  'historical provider circuit rows default to the quarantined legacy scope'
+);
+select is(
+  (select column_default from information_schema.columns
+   where table_schema='private' and table_name='ai_provider_circuit_events' and column_name='scope_key'),
+  '''legacy''::text',
+  'historical provider event rows default to the same legacy scope'
+);
+
 delete from private.ai_provider_circuit_events;
 delete from private.ai_provider_circuit_breakers;
 insert into private.ai_provider_circuit_breakers(provider)
 values ('gemini'), ('groq'), ('cloudflare');
+
+insert into private.ai_provider_circuit_events(provider,succeeded,status_code,occurred_at)
+values ('gemini',true,200,clock_timestamp());
+select is(
+  (select scope_key from private.ai_provider_circuit_events where provider='gemini' order by id desc limit 1),
+  'legacy',
+  'retained provider events default to the same legacy scope as their breaker row'
+);
 
 set local role service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
