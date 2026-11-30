@@ -595,7 +595,7 @@ async function processTerminalFailureNotification(db: ServiceClient, claim: Pipe
             "",
             "No customer-facing follow-up is being sent by this alert. Review the lead, resolve the reported issue and decide the next action.",
             dashboardUrl,
-          ].join("\\n"),
+          ].join("\n"),
           idempotencyKey: "real-estate-terminal-failure:" + lead.id + ":" + hash.slice(0, 24),
         });
         messageId = result && typeof result === "object" && "messageId" in result && typeof result.messageId === "string"
