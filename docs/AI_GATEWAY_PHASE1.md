@@ -87,3 +87,22 @@ The staging code includes adapter, router, failover, circuit, provider-health, q
 6. Confirm provider-health aggregates show the attempts without recording prompts, credentials or lead data.
 
 Source code and mocked adapter tests establish the implementation contract. They do not establish live provider credentials, external network success, benchmark eligibility, customer acceptance or production readiness. Keep live workflow execution and production changes separately gated.
+
+
+## 8. Workspace provider controls
+
+The Operations → AI provider health page also provides **Provider configuration** for users with the workspace `operations.manage` permission.
+
+- Gemini, Groq and Cloudflare Workers AI are displayed independently with configured/unconfigured status, model, server-side missing-configuration names, circuit state and workflow-generation benchmark qualification.
+- The workspace primary provider and the order of the two alternate providers are stored in `workspace_ai_provider_settings`. The default remains Gemini with Groq and Cloudflare as the configured alternates.
+- Automatic fallback can be disabled per workspace. When disabled, workflow generation routes only to the selected primary provider; it does not silently try an alternate.
+- When enabled, transient failure failover is still subject to server credentials, provider task capability, shared circuit health, attempt limits, and Phase 4 benchmark qualification. An unqualified alternate is not made eligible merely because it was selected in the UI.
+- The `Test connection` action sends a tiny text request directly to one selected provider with an 8-second timeout. It does not reserve or consume Rexnora customer credits. The selected provider may still bill its own API request. Tests return only a safe status, model, duration and normalized failure reason; they do not return credentials, prompts, or provider response bodies.
+- Primary selection is rejected when its server credentials are missing or invalid. When strict primary qualification is enabled, a current workflow-generation qualification is also required.
+- Provider settings are workspace-scoped and stored server-side. Provider secrets remain deployment environment variables; they are never stored in the workspace settings row or returned to the browser.
+
+**Scope boundary:** these controls govern the AI gateway used by workflow generation. Agent creation and agent runs remain Gemini-only in the current read-only agent implementation and are not changed by the workflow provider selector. Changing the selector does not imply that agent routes, benchmark tasks other than workflow generation, or unrelated integrations have switched providers.
+
+### Operator interpretation
+
+`Configured` means the required environment variables are present and syntactically valid; it does not prove that the provider accepts them. `Connection successful` is a live, minimal API request. `Circuit open` indicates the shared runtime breaker is excluding the provider until the displayed cooldown; `half_open` means only a leased recovery probe may pass. `Fallback qualified` means the exact configured model passed a fresh workflow-generation benchmark against the current dataset. These are intentionally separate signals.
