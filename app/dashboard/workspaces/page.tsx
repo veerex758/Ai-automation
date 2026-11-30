@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useState} from "react";
 import Link from "next/link";
+import DashboardSidebar from "../dashboard-sidebar";
 import CustomRoles from "./custom-roles";
 import "./workspaces.css";
 type Workspace={id:string;name:string;owner_id:string;created_at:string};
@@ -62,7 +63,7 @@ export default function WorkspacesPage(){
   try{const r=await fetch("/api/workspaces/"+active+"/members?user_id="+encodeURIComponent(user_id),{method:"DELETE"}),d=await r.json();if(!r.ok)throw new Error(d.error||"Could not remove member.");await loadTeam(active);setNotice("Member removed.");}
   catch(e){setError(e instanceof Error?e.message:"Could not remove member.");}
  }
- return <main className="workspaces-shell">
+ return <div className="app-shell"><DashboardSidebar activePage="workspaces" /><section className="dashboard-main"><main className="workspaces-shell">
   <header><Link href="/dashboard">← Workspace</Link><p>WORKSPACE ADMINISTRATION</p><h1>Workspaces & team</h1><span>Create workspaces, switch context and manage access.</span></header>
   {notice&&<p className="workspace-notice" role="status">{notice}</p>}{error&&<p className="workspace-error" role="alert">{error}</p>}
   <div className="workspace-admin-grid">
@@ -81,5 +82,5 @@ export default function WorkspacesPage(){
   <section className="workspace-admin-panel workspace-team-panel"><h2>Pending invitations</h2>{invitations.map(i=><article className="workspace-member" key={i.id}><div><strong>{i.email}</strong><small>{i.role} · Expires {new Date(i.expires_at).toLocaleDateString()}</small></div><span className="workspace-current">{i.status}</span>{i.status==="pending"&&<button onClick={()=>void revokeInvitation(i.id)}>Revoke</button>}</article>)}{!invitations.length&&<p>No invitations for this workspace.</p>}</section>
   <section className="workspace-admin-panel workspace-team-panel"><h2>Security settings</h2><p>Control who can invite teammates. Live external actions continue to require the existing approval safeguards.</p><label className="workspace-security-toggle"><span><strong>Allow administrators to invite members</strong><small>When disabled, only the workspace owner can create invitations.</small></span><input type="checkbox" checked={allowInvites} disabled={workspaces.find(w=>w.id===active)?.owner_id!==currentUserId} onChange={e=>{setAllowInvites(e.target.checked);setSecurityDirty(true);}}/></label><div className="workspace-security-policy"><strong>Approval required for live external actions</strong><span>Always on · enforced by execution policy</span></div><button onClick={()=>void saveSecurity()} disabled={!securityDirty||busy||workspaces.find(w=>w.id===active)?.owner_id!==currentUserId}>Save security settings</button></section>
   {workspaces.find(w=>w.id===active)?.owner_id===currentUserId&&<section className="workspace-admin-panel workspace-team-panel"><h2>Transfer ownership</h2><p>Ownership transfer is immediate and audited. The previous owner becomes an administrator.</p><label>New workspace owner<select value={newOwner} onChange={e=>setNewOwner(e.target.value)}><option value="">Choose an existing member</option>{members.filter(m=>m.role!=="owner").map(m=><option key={m.user_id} value={m.user_id}>{m.email||m.user_id}</option>)}</select></label><button onClick={()=>void transferOwnership()} disabled={busy||!newOwner}>Transfer ownership</button></section>}
- </main>;
+ </main></section></div>;
 }
