@@ -93,9 +93,13 @@ function safeErrorCode(error: unknown, fallback: string) {
   return /^[A-Z0-9_]{1,80}$/.test(message) ? message : fallback;
 }
 
-function makeNodeContext(credentials: Record<string, Record<string, string>>): NodeContext {
+function makeNodeContext(
+  credentials: Record<string, Record<string, string>>,
+  idempotencyKey?: string,
+): NodeContext {
   return {
     credentials,
+    ...(idempotencyKey ? { idempotencyKey } : {}),
     previousOutputs: {},
     logger: {
       info(message, meta) { console.info("[real-estate-pipeline]", message, meta ?? {}); },
@@ -480,7 +484,6 @@ async function sendAgentNotifications(
       ? lead.agent_notification_accepted_recipient_hashes.filter((value: unknown): value is string => typeof value === "string")
       : [],
   );
-  const context = makeNodeContext({ resend: configured.credentials });
   const score = Number(lead.lead_score) || 0;
   const dashboardUrl = process.env.NEXT_PUBLIC_APP_URL
     ? process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "") + "/dashboard/real-estate"
@@ -510,12 +513,17 @@ async function sendAgentNotifications(
       "Next action: review the enquiry, assign an agent and contact the customer in line with the recorded consent.",
       dashboardUrl,
     ].join("\n");
-    const providerResult = await operation.run(context, {
-      to: recipient,
-      subject: "New property enquiry · " + lead.full_name + " · " + score + "/100",
-      text,
-      idempotencyKey: "real-estate-agent-alert:" + lead.id + ":" + hash.slice(0, 24),
-    });
+    const providerResult = await operation.run(
+      makeNodeContext(
+        { resend: configured.credentials },
+        "real-estate-agent-alert:" + lead.id + ":" + hash.slice(0, 24),
+      ),
+      {
+        to: recipient,
+        subject: "New property enquiry · " + lead.full_name + " · " + score + "/100",
+        text,
+      },
+    );
     acceptedHashes.add(hash);
     await updateClaim(db, claim, {
       agent_notification_accepted_recipient_hashes: [...acceptedHashes],
@@ -572,10 +580,9 @@ async function processTerminalFailureNotification(db: ServiceClient, claim: Pipe
       ? lead.terminal_failure_notification_accepted_recipient_hashes.filter((value: unknown): value is string => typeof value === "string")
       : [],
   );
-  const context = makeNodeContext({ resend: configured.credentials });
   const failureCode = lead.pipeline_last_error_code || "PIPELINE_RETRIES_EXHAUSTED";
   const dashboardUrl = process.env.NEXT_PUBLIC_APP_URL
-    ? process.env.NEXT_PUBLIC_APP_URL.replace(/\\/+$/, "") + "/dashboard/real-estate"
+    ? process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "") + "/dashboard/real-estate"
     : "Open the Rexnora dashboard and select Real Estate.";
 
   for (const recipient of recipients) {
@@ -583,21 +590,26 @@ async function processTerminalFailureNotification(db: ServiceClient, claim: Pipe
     let messageId: string | null = null;
     if (!acceptedHashes.has(hash)) {
       try {
-        const result = await operation.run(context, {
-          to: recipient,
-          subject: "Rexnora: lead processing stopped after retries",
-          text: [
-            "Rexnora could not finish processing a real-estate enquiry.",
-            "",
-            "Lead reference: " + lead.id.slice(0, 8),
-            "Pipeline attempts: " + Number(lead.pipeline_attempt_count),
-            "Last error code: " + failureCode,
-            "",
-            "No customer-facing follow-up is being sent by this alert. Review the lead, resolve the reported issue and decide the next action.",
-            dashboardUrl,
-          ].join("\n"),
-          idempotencyKey: "real-estate-terminal-failure:" + lead.id + ":" + hash.slice(0, 24),
-        });
+        const result = await operation.run(
+          makeNodeContext(
+            { resend: configured.credentials },
+            "real-estate-terminal-failure:" + lead.id + ":" + hash.slice(0, 24),
+          ),
+          {
+            to: recipient,
+            subject: "Rexnora: lead processing stopped after retries",
+            text: [
+              "Rexnora could not finish processing a real-estate enquiry.",
+              "",
+              "Lead reference: " + lead.id.slice(0, 8),
+              "Pipeline attempts: " + Number(lead.pipeline_attempt_count),
+              "Last error code: " + failureCode,
+              "",
+              "No customer-facing follow-up is being sent by this alert. Review the lead, resolve the reported issue and decide the next action.",
+              dashboardUrl,
+            ].join("\n"),
+          },
+        );
         messageId = result && typeof result === "object" && "messageId" in result && typeof result.messageId === "string"
           ? result.messageId : null;
         acceptedHashes.add(hash);
