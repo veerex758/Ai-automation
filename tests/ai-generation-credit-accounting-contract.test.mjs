@@ -65,7 +65,7 @@ test("a failed or malformed generation releases the hold in finally without cons
 });
 
 test("provider and invalid-graph failures occur before customer credit metering", () => {
-  const gatewayInvocation = route.indexOf("await aiGateway.generateStructured(");
+  const gatewayInvocation = route.indexOf("await gatewayForRequest.generateStructured(");
   const generation = route.indexOf("await generateWorkflow(");
   const metering = route.indexOf('supabase.rpc("consume_ai_generation_usage"');
   const catchBlock = route.indexOf("} catch (error)");
@@ -77,7 +77,7 @@ test("provider and invalid-graph failures occur before customer credit metering"
 });
 
 test("shared per-provider circuits gate generation and repair before the single credit charge site", () => {
-  const gatewayInvocation = route.indexOf("await aiGateway.generateStructured(");
+  const gatewayInvocation = route.indexOf("await gatewayForRequest.generateStructured(");
   const generation = route.indexOf("await generateWorkflow(");
   const repair = route.indexOf("await repairRegistryStepInputs(");
   const validation = route.indexOf("validateRegisteredSteps(rebuilt)");
