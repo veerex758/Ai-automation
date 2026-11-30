@@ -4,7 +4,7 @@
 alter table private.ai_provider_circuit_breakers
   add column if not exists scope_key text not null default 'legacy';
 alter table private.ai_provider_circuit_events
-  add column if not exists scope_key text not null default 'platform';
+  add column if not exists scope_key text not null default 'legacy';
 
 alter table private.ai_provider_circuit_breakers
   drop constraint if exists ai_provider_circuit_breakers_scope_key_check;
