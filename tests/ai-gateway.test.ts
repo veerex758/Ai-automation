@@ -1182,6 +1182,51 @@ test("HTTP 200 malformed structured output does not open the provider availabili
   assert.equal(admission.consecutiveFailures, 0);
 });
 
+
+test("Cloudflare gets one bounded 9-second attempt and leaves deadline for qualified failover", async () => {
+  let cloudflareCalls = 0;
+  let groqCalls = 0;
+  const registry = new AIProviderRegistry();
+  const cloudflare = createCloudflareProvider({
+    env: { NODE_ENV: "test", CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "test", CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+    fetchImpl: async () => {
+      cloudflareCalls += 1;
+      throw new Error("ECONNRESET");
+    },
+  });
+  const groq = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: fakeFetch({ choices: [{ message: { content: '{"registrySteps":[{"id":"start","nodeId":"manual","operationId":"start","kind":"trigger","input":{}}],"edges":[]}' }, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 4, total_tokens: 8 } }),
+  });
+  const wrappedGroq = {
+    ...groq,
+    async generateStructured(input: import("../lib/ai/types").AIStructuredRequest<unknown>, ctx: import("../lib/ai/types").AIRequestContext) {
+      groqCalls += 1;
+      return groq.generateStructured(input, ctx);
+    },
+  };
+  registry.register(cloudflare);
+  registry.register(wrappedGroq);
+  const rows = qualifiedProviderRows([
+    { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+  ]);
+  const gateway = createAIGateway(registry, {
+    NODE_ENV: "test", AI_PRIMARY_PROVIDER: "cloudflare", AI_FAILOVER_ORDER: "groq",
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "test",
+    GROQ_API_KEY: "test", AI_CIRCUIT_FAILURE_THRESHOLD: "5",
+  }, new InMemoryCircuitBreakerStore(), providerQualityStore(rows));
+  const started = Date.now();
+  const result = await gateway.generateStructured(
+    { systemPrompt: "Return JSON.", prompt: "Start manually.", maxOutputTokens: 100 },
+    { ...context, timeoutMs: 20_000, stage: "business_outcome", attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 20_000 } },
+  );
+  assert.equal(cloudflareCalls, 1);
+  assert.equal(groqCalls, 1);
+  assert.equal(result.provider, "groq");
+  assert.ok(Date.now() - started < 12_000);
+});
+
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
   const store = new InMemoryCircuitBreakerStore();
   const policy = {
