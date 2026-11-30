@@ -119,7 +119,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           provider: "groq", model, attempt, status: response.status, stage: context.stage, ...sizingFields, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
           errorCode: error.code, providerReason: error.providerReason,
           providerType: error.providerType, providerParam: error.providerParam,
-          providerMessageCategory: error.providerMessageCategory, providerRequestId: error.providerRequestId,
+          providerMessageCategory: error.providerMessageCategory, providerMessageCode: error.providerMessageCode, providerRequestId: error.providerRequestId,
           fallbackUsed,
         });
         attemptReported = true;
@@ -252,11 +252,20 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
 
     async generateStructured<T = unknown>(input: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>> {
       const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
+      const isGPTOSS = /^(?:openai\/)?gpt-oss-(?:20b|120b)$/i.test(input.model || env.GROQ_AI_MODEL || "openai/gpt-oss-120b");
+      const structuredInstructions = [
+        (input.systemPrompt ?? "") + schemaHint,
+        "Return exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
+      ].filter(Boolean).join("\\n\\n");
       const result = await request({
-        temperature: input.temperature ?? 0.2,
+        // Groq recommends 0.5–0.7 for GPT-OSS reasoning. JSON parsing and
+        // Rexnora's envelope/schema validation remain authoritative.
+        temperature: input.temperature ?? (isGPTOSS ? 0.6 : 0.2),
         max_completion_tokens: input.maxOutputTokens ?? 2200,
-        response_format: { type: "json_object" },
-        messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
+        // GPT-OSS can emit JSON reliably from explicit instructions; omit the
+        // optional JSON-mode switch to avoid a provider-side 400 incompatibility.
+        ...(isGPTOSS ? {} : { response_format: { type: "json_object" } }),
+        messages: messages({ ...input, systemPrompt: structuredInstructions }),
       }, context, input.model);
       try {
         const content = contentFrom(result.payload);
