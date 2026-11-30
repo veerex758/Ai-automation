@@ -66,7 +66,7 @@ type PreflightIssue = { nodeId: string; field: string; message: string };
 const { createMockLeadInput, validateWorkflowForMockTest, buildEmailDraftPreviews } = mockTest;
 
 const READ_ONLY_TEST_PROVIDERS = new Set([
-  "resend", "openai", "gemini", "slack", "notion", "hubspot", "twilio", "shopify", "stripe", "linear", "http",
+  "resend", "openai", "gemini", "slack", "notion", "hubspot", "twilio", "shopify", "stripe", "linear",
   "cloudflare", "groq", "mistral", "discord", "telegram", "whatsapp_business", "sendgrid", "mailgun", "postmark",
   "github", "gitlab", "sentry", "vercel", "calendly", "zendesk", "freshdesk", "serpapi", "openweather", "elevenlabs",
   "stability_ai", "hugging_face", "pinecone", "microsoft_teams", "salesforce", "pipedrive", "zoho_crm", "freshsales",
