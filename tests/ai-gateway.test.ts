@@ -184,6 +184,35 @@ test("Gemini adapter supports tool calls without executing them", async () => {
   assert.deepEqual(result.output.toolCalls[0].arguments, { limit: 5 });
 });
 
+
+test("provider-specific 400 parameters are classified for safe alternate routing", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: {
+        message: "Unsupported parameter: response_format",
+        type: "invalid_request_error",
+        param: "response_format",
+      },
+    }), { status: 400, headers: { "x-request-id": "groq-unsupported-param-1" } }),
+  });
+  let attempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  await assert.rejects(
+    provider.generateStructured(
+      { prompt: "Return JSON." },
+      { ...context, onProviderAttempt: (value) => { attempt = value; } },
+    ),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_INVALID_REQUEST" &&
+      error.providerParam === "response_format" &&
+      error.providerMessageCategory === "unsupported_parameter",
+  );
+  assert.equal(attempt?.providerParam, "response_format");
+  assert.equal(attempt?.providerMessageCategory, "unsupported_parameter");
+  assert.equal(attempt?.providerType, "invalid_request_error");
+  assert.equal(attempt?.providerRequestId, "groq-unsupported-param-1");
+});
+
 test("provider HTTP errors are standardized and preserve safe retry metadata", async () => {
   const provider = createGeminiProvider({
     env,
