@@ -1338,6 +1338,72 @@ test("workspace primary selection and fallback ordering are respected when fallb
 });
 
 
+
+test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict local validation", async () => {
+  let sent: Record<string, unknown> | undefined;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async (_url, init) => {
+      sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return fakeFetch({
+        choices: [{ message: { content: '{"registrySteps":[{"id":"start","nodeId":"manual","operationId":"start","kind":"trigger","input":{}}],"edges":[]}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+      })();
+    },
+  });
+  const result = await provider.generateStructured({
+    systemPrompt: "Return a registry workflow plan.",
+    prompt: "Start manually.",
+    maxOutputTokens: 300,
+    validate: (value) => {
+      assert.equal(typeof value, "object");
+      return value;
+    },
+  }, context);
+  assert.equal(sent?.temperature, 0.6);
+  assert.equal("response_format" in (sent || {}), false);
+  const messages = sent?.messages as Array<{ role: string; content: string }>;
+  assert.match(messages[0].content, /exactly one valid JSON object/i);
+  assert.equal(result.output && typeof result.output, "object");
+});
+
+test("provider error classifier preserves exact normalized unsupported parameter and response-format codes", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: {
+        message: "The response_format parameter is not supported for this model.",
+        type: "invalid_request_error",
+        param: "response_format",
+      },
+    }), { status: 400, headers: { "x-request-id": "groq-response-format-400" } }),
+  });
+  await assert.rejects(
+    provider.generateStructured({ systemPrompt: "Return JSON.", prompt: "Create a plan." }, context),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_INVALID_REQUEST" &&
+      error.providerParam === "response_format" &&
+      error.providerMessageCode === "unsupported_response_format" &&
+      error.providerMessageCategory === "unsupported_parameter" &&
+      error.providerRequestId === "groq-response-format-400",
+  );
+});
+
+test("Groq GPT-OSS structured output failures expose invalid schema reason separately from request fields", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: { message: "Invalid JSON schema: all object fields must be listed in required." , type: "invalid_request_error" },
+    }), { status: 400 }),
+  });
+  await assert.rejects(
+    provider.generateStructured({ systemPrompt: "Return JSON.", prompt: "Create a plan." }, context),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.providerMessageCode === "invalid_json_schema" &&
+      error.providerMessageCategory === "structured_output_rejected",
+  );
+});
+
 test("Groq HTTP 413 is classified as a payload-size error, not invalid configuration", async () => {
   const provider = createGroqProvider({
     env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
