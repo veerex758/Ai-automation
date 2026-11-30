@@ -325,12 +325,13 @@ export async function POST(request: NextRequest) {
   observations.push(...outcomes.map((x) => x.observation));
 
   const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
+    const recoveryCircuit = new InMemoryCircuitBreakerStore();
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), providerFailures, true);
+      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, true);
       return true;
     } catch {
       try {
-        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), providerFailures, false);
+        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, false);
         return true;
       } catch {
         return false;
