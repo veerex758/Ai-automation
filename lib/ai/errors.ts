@@ -121,7 +121,7 @@ export function classifyProviderError(args: {
     ? details.param
     : paramFromMessage && /^[A-Za-z0-9_.-]{1,120}$/.test(paramFromMessage) ? paramFromMessage : undefined;
   const providerMessageCode: AIProviderError["providerMessageCode"] =
-    /reasoning_format/.test(rawMessage) && /(unsupported|not supported|does not support|invalid)/.test(rawMessage)
+    /reasoning_format/.test(rawMessage) && /(unsupported|not supported|does not support|invalid|must|required)/.test(rawMessage)
       ? "unsupported_reasoning_format"
       : /response_format/.test(rawMessage) && /(unsupported|not supported|does not support|invalid)/.test(rawMessage)
         ? "unsupported_response_format"
