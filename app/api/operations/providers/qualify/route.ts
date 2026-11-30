@@ -275,7 +275,8 @@ export async function POST(request: NextRequest) {
 
   const started = Date.now();
   const observations: Observation[] = [];
-  const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);\n  const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
+  const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
+  const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
     try {
       return await runBusinessOutcome(provider, env, benchmarkCase, circuitStore);
     } catch {
