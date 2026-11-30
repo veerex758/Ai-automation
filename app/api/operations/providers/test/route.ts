@@ -75,7 +75,10 @@ export async function POST(request: Request) {
       systemPrompt: "This is a provider connectivity check. Reply with only OK.",
       prompt: "Reply OK.",
       temperature: 0,
-      maxOutputTokens: 8,
+      // Gemini's max_tokens includes hidden thinking tokens. Keep this tiny probe
+      // deterministic and reserve enough budget for its visible "OK" response.
+      ...(provider === "gemini" ? { reasoningEffort: "none" as const } : {}),
+      maxOutputTokens: 64,
     }, {
       task: "summarization",
       operationId: randomUUID(),
