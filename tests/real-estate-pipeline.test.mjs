@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const pipeline = read("../lib/real-estate/pipeline.ts");
 const migration = read("../supabase/migrations/20261120104000_real_estate_pipeline_delivery.sql");
-const gatewayTerminalMigration = read("../supabase/migrations/20261130110000_rexnora_real_estate_gateway_terminal_notifications.sql");
+const gatewayTerminalMigration = read("../supabase/migrations/20261130092937_rexnora_real_estate_gateway_terminal_notifications.sql");
 const workspaceGateway = read("../lib/ai/workspace-gateway.ts");
 const activationRoute = read("../app/api/workflows/[workflowId]/route.ts");
 const pilotMigration = read("../supabase/migrations/20261124170000_rexnora_real_estate_crm_and_whatsapp_retries.sql");
