@@ -1,11 +1,12 @@
 import Link from "next/link";
 
-type ActivePage = "overview" | "workflows" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces";
+type ActivePage = "overview" | "workflows" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces" | "dashboards" | "operations" | "providers" | "recovery" | "marketplace-review";
 
 const groups = [
   { label: "WORKSPACE", items: [
     { label: "Overview", icon: "⌂", href: "/dashboard", key: "overview" },
     { label: "Workflows", icon: "↗", href: "/dashboard#workflows", key: "workflows" },
+    { label: "Dashboards", icon: "▥", href: "/dashboard/dashboards", key: "dashboards" },
     { label: "Activity logs", icon: "◷", href: "/dashboard/activity", key: "activity" },
   ] },
   { label: "BUILD", items: [
@@ -17,12 +18,18 @@ const groups = [
     { label: "Integrations", icon: "⌘", href: "/dashboard/integrations", key: "integrations" },
     { label: "Connected accounts", icon: "↗", href: "/dashboard/connections", key: "connections" },
   ] },
+  { label: "OPERATIONS", items: [
+    { label: "Monitoring", icon: "◉", href: "/dashboard/operations", key: "operations" },
+    { label: "AI providers", icon: "✳", href: "/dashboard/operations/providers", key: "providers" },
+    { label: "Recovery", icon: "↻", href: "/dashboard/operations/recovery", key: "recovery" },
+  ] },
   { label: "MANAGE", items: [
     { label: "Real Estate", icon: "⌂", href: "/dashboard/real-estate", key: "realestate" },
     { label: "Workspace & team", icon: "♙", href: "/dashboard/workspaces", key: "workspaces" },
     { label: "Analytics", icon: "▥", href: "/dashboard/analytics", key: "analytics" },
     { label: "Billing", icon: "◇", href: "/dashboard/billing", key: "billing" },
     { label: "Settings", icon: "⚙", href: "/dashboard/settings", key: "settings" },
+    { label: "Marketplace review", icon: "✓", href: "/dashboard/marketplace/review", key: "marketplace-review" },
   ] },
 ] as const;
 
