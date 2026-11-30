@@ -236,7 +236,7 @@ test("Cloudflare receives one bounded attempt and cannot consume the workflow ge
   assert.match(gateway, /retryPolicyForProvider\(provider\.id\)/);
 });
 
-test("Groq GPT-OSS structured output avoids optional JSON response_format but keeps local strict JSON validation", () => {
+test("Groq GPT-OSS structured output supplies hidden reasoning format and keeps local strict JSON validation", () => {
   const groq = read("lib/ai/providers/groq.ts");
   assert.match(groq, /gpt-oss-\(\?:20b\|120b\)/i);
   assert.match(groq, /Return exactly one valid JSON object/);
