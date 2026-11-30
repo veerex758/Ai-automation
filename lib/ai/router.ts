@@ -56,10 +56,13 @@ export function routeAIRequests(
   }
   const defaultFailoverOrder = primaryValue === "groq" ? "gemini,cloudflare"
     : primaryValue === "cloudflare" ? "gemini,groq" : "groq,cloudflare";
-  const configuredOrder = (env.AI_FAILOVER_ORDER || defaultFailoverOrder)
-    .split(",")
-    .map((value) => value.trim().toLowerCase())
-    .filter((value): value is AIProviderId => allowedIds.includes(value as AIProviderId));
+  const automaticFallbackEnabled = env.AI_AUTO_FALLBACK_ENABLED !== "false";
+  const configuredOrder = automaticFallbackEnabled
+    ? (env.AI_FAILOVER_ORDER || defaultFailoverOrder)
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter((value): value is AIProviderId => allowedIds.includes(value as AIProviderId))
+    : [];
   const order = [...new Set([primaryValue as AIProviderId, ...configuredOrder])];
   const excluded = new Set(excludedProviders);
   const capability = capabilityForTask(task);
