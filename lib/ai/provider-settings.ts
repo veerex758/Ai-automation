@@ -5,6 +5,7 @@ export const AI_PROVIDER_IDS = ["gemini", "groq", "cloudflare"] as const;
 export type ManagedAIProviderId = (typeof AI_PROVIDER_IDS)[number];
 
 export type WorkspaceAIProviderSettings = {
+  billingMode: "rexnora_credits" | "byok";
   primaryProvider: ManagedAIProviderId;
   autoFallbackEnabled: boolean;
   fallbackOrder: ManagedAIProviderId[];
@@ -33,6 +34,7 @@ export function normalizeWorkspaceAIProviderSettings(
     if (provider !== primaryProvider && !fallbackOrder.includes(provider)) fallbackOrder.push(provider);
   }
   return {
+    billingMode: row.billing_mode === "byok" ? "byok" : "rexnora_credits",
     primaryProvider,
     autoFallbackEnabled: typeof row.auto_fallback_enabled === "boolean"
       ? row.auto_fallback_enabled : env.AI_AUTO_FALLBACK_ENABLED !== "false",
@@ -45,7 +47,7 @@ export async function getWorkspaceAIProviderSettings(
 ): Promise<WorkspaceAIProviderSettings> {
   const { data, error } = await createAdminClient()
     .from("workspace_ai_provider_settings")
-    .select("primary_provider,auto_fallback_enabled,fallback_order")
+    .select("primary_provider,auto_fallback_enabled,fallback_order,billing_mode")
     .eq("workspace_id", workspaceId)
     .maybeSingle();
   if (error) throw new Error("AI_PROVIDER_SETTINGS_UNAVAILABLE");
