@@ -68,7 +68,7 @@ test("Gemini qualification receives no direct contact identifiers and redacts co
 test("lead qualification uses the shared Gemini/Groq/Cloudflare workspace gateway and keeps Resend as a registered operation", () => {
   assert.match(pipeline, /createWorkspaceAIGateway\(lead\.workspace_id\)/);
   assert.match(pipeline, /task: "lead_qualification"/);
-  assert.match(pipeline, /AI_FAILOVER_ORDER/);
+  assert.match(workspaceGateway, /AI_FAILOVER_ORDER/);
   assert.match(pipeline, /recordAIProviderAttemptMetric/);
   assert.doesNotMatch(pipeline, /findOperation\("gemini", "qualify_real_estate_lead", "action"\)/);
   assert.match(workspaceGateway, /getWorkspaceAIProviderSettings/);
