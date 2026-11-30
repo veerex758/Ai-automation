@@ -1,10 +1,8 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
-  getClarificationQuestions,
-  analyzeDraftRequirements,
-  createDraftSavePayload,
-} = require("../lib/workflows/conversational-builder.cjs");
+import test from "node:test";
+import assert from "node:assert/strict";
+import builderUtils from "../lib/workflows/conversational-builder.cjs";
+
+const { getClarificationQuestions, analyzeDraftRequirements, createDraftSavePayload } = builderUtils;
 
 test("asks for a trigger/source and action when a request is too vague", () => {
   const questions = getClarificationQuestions("I want to automate my business");
