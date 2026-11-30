@@ -51,7 +51,8 @@ test("connection test calls one provider directly without consuming Rexnora cred
   assert.match(route, /buildWorkspaceAIProviderEnvironment/);
   assert.match(route, /billingMode/);
   assert.match(route, /adapter\.generateText/);
-  assert.match(route, /maxOutputTokens:\s*8/);
+  assert.match(route, /maxOutputTokens:\s*64/);
+  assert.match(route, /reasoningEffort: "none"/);
   assert.match(route, /timeoutMs:\s*8_000/);
   assert.match(route, /customerCreditsCharged:\s*0/);
   assert.match(route, /provider may still bill its own API usage/i);
