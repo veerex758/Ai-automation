@@ -240,7 +240,8 @@ test("Groq GPT-OSS structured output supplies hidden reasoning format and keeps 
   const groq = read("lib/ai/providers/groq.ts");
   assert.match(groq, /gpt-oss-\(\?:20b\|120b\)/i);
   assert.match(groq, /Return exactly one valid JSON object/);
-  assert.match(groq, /response_format: \{ type: "json_object" \}/);\n  assert.match(groq, /isGPTOSS \? \{ reasoning_format: "hidden" \} : \{\}/);
+  assert.match(groq, /response_format: \{ type: "json_object" \}/);
+  assert.match(groq, /isGPTOSS \? \{ reasoning_format: "hidden" \} : \{\}/);
   assert.match(groq, /parseStructuredJson<T>\(content\.text, "groq", input\.validate\)/);
   assert.match(groq, /temperature: input\.temperature \?\? \(isGPTOSS \? 0\.6 : 0\.2\)/);
 });
