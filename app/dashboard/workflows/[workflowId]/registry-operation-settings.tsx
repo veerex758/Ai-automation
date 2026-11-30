@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 
-type Field = { type?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown };
+type Field = { type?: string; format?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown };
 type Operation = { id: string; name: string; description: string; inputSchema: { properties?: Record<string, Field>; required?: string[] } };
 type CatalogNode = { id: string; name: string; triggers: Operation[]; actions: Operation[] };
 type VariableOption = { value: string; label: string };
@@ -52,17 +52,23 @@ export default function RegistryOperationSettings({ catalog, kind, nodeId, opera
         const id = kind + "-input-" + key;
         return <div key={key}><label htmlFor={id}>{field.title ?? key}{required.includes(key) && <span> Required</span>}</label>
           {field.enum?.length ? <select id={id} value={String(value)} onChange={(event) => changeField(key, event.target.value)}><option value="">Choose…</option>{field.enum.map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}</select>
-          : field.type === "boolean" ? <select id={id} value={String(value)} onChange={(event) => changeField(key, event.target.value === "true")}><option value="true">True</option><option value="false">False</option></select>
-          : field.type === "number" || field.type === "integer" ? <input id={id} type="number" value={value === "" ? "" : Number(value)} onChange={(event) => changeField(key, event.target.value === "" ? "" : Number(event.target.value))}/>
+          : field.type === "boolean" ? typeof value === "string" && value.includes("{{") ? <input id={id} value={value} onChange={(event) => changeField(key, event.target.value)}/> : <select id={id} value={String(value)} onChange={(event) => changeField(key, event.target.value === "true")}><option value="true">True</option><option value="false">False</option></select>
+          : field.type === "number" || field.type === "integer" ? typeof value === "string" && value.includes("{{") ? <input id={id} value={value} onChange={(event) => changeField(key, event.target.value)}/> : <input id={id} type="number" value={value === "" ? "" : Number(value)} onChange={(event) => changeField(key, event.target.value === "" ? "" : Number(event.target.value))}/>
           : field.type === "object" || field.type === "array" ? <textarea id={id} rows={3} value={typeof value === "string" ? value : JSON.stringify(value, null, 2)} onChange={(event) => { try { changeField(key, JSON.parse(event.target.value)); } catch { changeField(key, event.target.value); } }}/>
           : <input id={id} value={String(value)} onChange={(event) => changeField(key, event.target.value)} placeholder={field.description ?? ""}/>}
-          {field.type === "string" && kind === "action" && variableOptions.length > 0 && <select aria-label={"Insert variable into " + (field.title ?? key)} value="" onChange={(event) => {
+          {kind === "action" && variableOptions.length > 0 && <select aria-label={"Insert variable into " + (field.title ?? key)} value="" onChange={(event) => {
             const token = event.target.value;
-            if (token) changeField(key, (typeof value === "string" ? value : String(value)) + token);
+            if (token) {
+              const current = typeof value === "string" ? value : "";
+              const nextValue = field.type === "string" && field.format !== "email"
+                ? current + (current && !/\\s$/.test(current) ? " " : "") + token
+                : token;
+              changeField(key, nextValue);
+            }
             event.currentTarget.value = "";
           }}><option value="">Insert previous-step variable…</option>{variableOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>}
           {field.description && <p className="config-note">{field.description}</p>}
-          {field.type === "string" && kind === "action" && <p className="config-note">You can map data from an earlier step using the variable picker or a {"{{stepId.outputField}}"} expression.</p>}</div>;
+          {kind === "action" && <p className="config-note">Map earlier-step output with the variable picker or a {"{{stepId.outputField}}"} expression.</p>}</div>;
       })}
       {!Object.keys(properties).length && <p className="config-note">This operation has no configurable inputs.</p>}
     </>}
