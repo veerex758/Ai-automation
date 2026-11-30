@@ -76,7 +76,9 @@ alter table public.real_estate_followup_attempts
 alter table public.real_estate_followup_dispatch_authorizations
   drop constraint if exists real_estate_followup_dispatch_authorizations_followup_id_fkey;
 alter table public.real_estate_followup_dispatch_authorizations
-  add constraint real_estate_followup_dispatch_authorizations_followup_workspace_fk
+  drop constraint if exists real_estate_dispatch_auth_followup_workspace_fk;
+alter table public.real_estate_followup_dispatch_authorizations
+  add constraint real_estate_dispatch_auth_followup_workspace_fk
   foreign key (followup_id, workspace_id)
   references public.real_estate_followups(id, workspace_id)
   on delete cascade;
