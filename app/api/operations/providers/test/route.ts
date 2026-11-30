@@ -5,8 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getWorkspaceAIProviderSettings } from "@/lib/ai/provider-settings";
 import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import { createDefaultAIProviderRegistry } from "@/lib/ai/registry";
-import { AIProviderError, normalizeProviderError } from "@/lib/ai/errors";
-import { SupabaseCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
+import { normalizeProviderError } from "@/lib/ai/errors";
+import { SupabaseCircuitBreakerStore, type CircuitAdmission } from "@/lib/ai/circuit-breaker";
 import { getAICircuitPolicy, isAIProviderAvailabilityFailure } from "@/lib/ai/gateway";
 import { AI_PROVIDER_IDS, type ManagedAIProviderId } from "@/lib/ai/provider-settings";
 
@@ -83,7 +83,7 @@ export async function POST(request: Request) {
   const circuitScopeKey = credentialSource === "workspace" ? access.workspace.id : "platform";
   const circuitStore = new SupabaseCircuitBreakerStore(circuitScopeKey);
   const circuitPolicy = getAICircuitPolicy(process.env);
-  let circuitAdmission;
+  let circuitAdmission: CircuitAdmission;
   try {
     circuitAdmission = await circuitStore.acquire(provider, circuitPolicy, circuitScopeKey);
   } catch {
