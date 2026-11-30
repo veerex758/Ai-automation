@@ -256,7 +256,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
       const structuredInstructions = [
         (input.systemPrompt ?? "") + schemaHint,
         "Return exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
-      ].filter(Boolean).join("\\n\\n");
+      ].filter(Boolean).join("\n\n");
       const result = await request({
         // Groq recommends 0.5–0.7 for GPT-OSS reasoning. JSON parsing and
         // Rexnora's envelope/schema validation remain authoritative.
