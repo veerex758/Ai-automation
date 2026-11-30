@@ -119,7 +119,7 @@ export function createCloudflareProvider(options: { env?: CloudflareEnv; fetchIm
           provider: "cloudflare", model, attempt, status: response.status, stage: context.stage, ...sizingFields, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
           errorCode: error.code, providerReason: error.providerReason,
           providerType: error.providerType, providerParam: error.providerParam,
-          providerMessageCategory: error.providerMessageCategory, providerRequestId: error.providerRequestId,
+          providerMessageCategory: error.providerMessageCategory, providerMessageCode: error.providerMessageCode, providerRequestId: error.providerRequestId,
           fallbackUsed,
         });
         attemptReported = true;
