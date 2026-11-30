@@ -1,35 +1,177 @@
 "use client";
-import {useCallback,useEffect,useState} from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import "../operations.css";
+
+type ProviderId = "gemini" | "groq" | "cloudflare";
+type ProviderStatus = {
+  id: ProviderId;
+  name: string;
+  model: string;
+  configured: boolean;
+  configurationStatus: "configured" | "unconfigured";
+  missingCredentials: string[];
+  capabilities: { text: boolean; structuredOutput: boolean; toolCalling: boolean };
+  circuitState: "closed" | "open" | "half_open" | "unknown";
+  circuitOpenUntil: string | null;
+  lastStatusCode: number | null;
+  recentAttempts: number;
+  recentFailures: number;
+  recentFailureRate: number;
+  fallbackQualified: boolean | null;
+  qualificationEvaluatedAt: string | null;
+  qualificationReasons: string[];
+  reasons: string[];
+};
+type Settings = {
+  primaryProvider: ProviderId;
+  autoFallbackEnabled: boolean;
+  fallbackOrder: ProviderId[];
+};
+type ConfigData = {
+  settings: Settings;
+  providers: ProviderStatus[];
+  strictPrimaryQualification: boolean;
+};
+type TestResult = {
+  success: boolean;
+  reason?: string;
+  message?: string;
+  code?: string;
+  providerStatus?: number | null;
+  model?: string;
+  durationMs?: number;
+  customerCreditsCharged?: number;
+  note?: string;
+};
 type Model={model:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number};
 type Provider={provider:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number;totalTokens:number;creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;models:Model[]};
-type Data={windowHours:number;since:string;until:string;generatedAt:string;providers:Provider[];creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;note:string};
+type HealthData={windowHours:number;since:string;until:string;generatedAt:string;providers:Provider[];creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;note:string};
+const providerIds:ProviderId[]=["gemini","groq","cloudflare"];
+const label=(id:ProviderId)=>id==="cloudflare"?"Cloudflare Workers AI":id==="groq"?"Groq":"Gemini";
 const percent=(v:number|null)=>v===null?"—":(v*100).toFixed(1)+"%";
 const fmt=(v:number)=>new Intl.NumberFormat().format(v);
 function Metric({label,value,hint}:{label:string;value:string;hint:string}){return <article><small>{label}</small><strong>{value}</strong><span>{hint}</span></article>;}
 export default function AIProviderHealthPage(){
- const [data,setData]=useState<Data|null>(null),[hours,setHours]=useState(168),[loading,setLoading]=useState(true),[error,setError]=useState("");
- const load=useCallback(async()=>{setLoading(true);setError("");try{const r=await fetch("/api/operations/providers?hours="+hours,{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load provider health.");setData(d as Data);}catch(e){setError(e instanceof Error?e.message:"Could not load provider health.");}finally{setLoading(false);}},[hours]);
- useEffect(()=>{void load();},[load]);
- const providers=data?.providers??[],requests=providers.reduce((s,p)=>s+p.requests,0),tokens=providers.reduce((s,p)=>s+p.totalTokens,0),charged=data?.creditsCharged??0,rolled=data?.creditsRolledBack??0;
+ const [data,setData]=useState<HealthData|null>(null),[hours,setHours]=useState(168),[loading,setLoading]=useState(true),[error,setError]=useState("");
+ const [config,setConfig]=useState<ConfigData|null>(null),[configLoading,setConfigLoading]=useState(true),[configError,setConfigError]=useState("");
+ const [saving,setSaving]=useState(false),[saveMessage,setSaveMessage]=useState("");
+ const [testing,setTesting]=useState<ProviderId|null>(null),[testResults,setTestResults]=useState<Partial<Record<ProviderId,TestResult>>>({});
+ const loadHealth=useCallback(async()=>{
+  setLoading(true);setError("");
+  try{const r=await fetch("/api/operations/providers?hours="+hours,{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load provider health.");setData(d as HealthData);}
+  catch(e){setError(e instanceof Error?e.message:"Could not load provider health.");}
+  finally{setLoading(false);}
+ },[hours]);
+ const loadConfig=useCallback(async()=>{
+  setConfigLoading(true);setConfigError("");
+  try{const r=await fetch("/api/operations/providers/config",{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load provider controls.");setConfig(d as ConfigData);}
+  catch(e){setConfigError(e instanceof Error?e.message:"Could not load provider controls.");}
+  finally{setConfigLoading(false);}
+ },[]);
+ useEffect(()=>{void loadHealth();},[loadHealth]);
+ useEffect(()=>{void loadConfig();},[loadConfig]);
+ const saveSettings=async()=>{
+  if(!config)return;
+  setSaving(true);setSaveMessage("");setConfigError("");
+  try{
+   const r=await fetch("/api/operations/providers/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(config.settings)});
+   const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save provider settings.");
+   setSaveMessage("Provider policy saved for this workspace.");await loadConfig();
+  }catch(e){setConfigError(e instanceof Error?e.message:"Could not save provider settings.");}
+  finally{setSaving(false);}
+ };
+ const testProvider=async(id:ProviderId)=>{
+  setTesting(id);setTestResults(current=>({...current,[id]:undefined}));
+  try{
+   const r=await fetch("/api/operations/providers/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider:id})});
+   const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not test provider.");
+   setTestResults(current=>({...current,[id]:d as TestResult}));
+  }catch(e){setTestResults(current=>({...current,[id]:{success:false,reason:e instanceof Error?e.message:"Provider test failed."}}));}
+  finally{setTesting(null);}
+ };
+ const changePrimary=(value:ProviderId)=>{
+  if(!config)return;
+  setConfig(current=>{
+   if(!current)return current;
+   const next=[...current.settings.fallbackOrder.filter(id=>id!==value)];
+   if(!next.includes(current.settings.primaryProvider))next.push(current.settings.primaryProvider);
+   for(const id of providerIds)if(id!==value&&!next.includes(id))next.push(id);
+   return {...current,settings:{...current.settings,primaryProvider:value,fallbackOrder:next.slice(0,2)}};
+  });
+ };
+ const changeFallbackOrder=(index:number,value:ProviderId)=>{
+  if(!config)return;
+  setConfig(current=>{
+   if(!current)return current;
+   const next=[...current.settings.fallbackOrder];
+   next[index]=value;
+   const otherIndex=index===0?1:0;
+   if(next[otherIndex]===value)next[otherIndex]=current.settings.fallbackOrder[index];
+   return {...current,settings:{...current.settings,fallbackOrder:next}};
+  });
+ };
+ const providers=config?.providers??[];
+ const requests=data?.providers.reduce((s,p)=>s+p.requests,0)??0;
+ const tokens=data?.providers.reduce((s,p)=>s+p.totalTokens,0)??0;
+ const charged=data?.creditsCharged??0,rolled=data?.creditsRolledBack??0;
  return <main className="operations-shell">
-  <header className="operations-header"><div><Link href="/dashboard/operations">← Operations</Link><p>AI PLATFORM CONTROL</p><h1>Provider health</h1><span>Reliability, rate limits, latency, fallbacks, quality and usage for this workspace.</span></div>
-   <div className="provider-health-actions"><select aria-label="Metrics period" value={hours} onChange={e=>setHours(Number(e.target.value))}><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option><option value={720}>Last 30 days</option></select><button onClick={()=>void load()} disabled={loading}>↻ Refresh</button></div>
+  <header className="operations-header"><div><Link href="/dashboard/operations">← Operations</Link><p>AI PLATFORM CONTROL</p><h1>AI provider controls</h1><span>Configure workflow-generation routing and inspect provider reliability.</span></div>
+   <div className="provider-health-actions"><select aria-label="Metrics period" value={hours} onChange={e=>setHours(Number(e.target.value))}><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option><option value={720}>Last 30 days</option></select><button onClick={()=>{void loadHealth();void loadConfig();}} disabled={loading||configLoading}>↻ Refresh</button></div>
   </header>
+
+  <section className="operations-panel ai-provider-controls">
+   <div className="ai-provider-section-heading"><div><h2>Provider configuration</h2><p>These controls apply to AI workflow generation in this workspace. API credentials remain server-side deployment secrets.</p></div><span className="ops-state">Workspace policy</span></div>
+   {configError&&<p className="operations-error" role="alert">{configError}</p>}
+   {configLoading&&!config?<p>Loading provider configuration…</p>:config&&<>
+    <div className="ai-provider-cards">
+     {providerIds.map(id=>{
+      const provider=providers.find(item=>item.id===id);
+      const test=testResults[id];
+      return <article className="ai-provider-card" key={id}>
+       <div className="ai-provider-card-top"><div><h3>{label(id)}</h3><small>{provider?.model??"Model information unavailable"}</small></div><span className={"ai-status "+(provider?.configured?"is-configured":"is-unconfigured")}>{provider?.configured?"Configured":"Unconfigured"}</span></div>
+       <p className="ai-provider-model-note">{provider?.configured?"Server-side credentials are present. This does not mean the provider has passed a live connection test.":"Missing: "+(provider?.missingCredentials.join(", ")||"provider credentials")}</p>
+       <div className="ai-provider-facts">
+        <div><span>Runtime circuit</span><strong className={"circuit-"+(provider?.circuitState??"unknown")}>{provider?.circuitState==="closed"?"Closed":provider?.circuitState==="open"?"Open":provider?.circuitState==="half_open"?"Recovery probe":"Unknown"}</strong></div>
+        <div><span>Workflow fallback qualification</span><strong>{provider?.fallbackQualified===true?"Qualified":provider?.fallbackQualified===false?"Not qualified":"Unknown"}</strong></div>
+        <div><span>Recent circuit failures</span><strong>{provider?fmt(provider.recentFailures)+" / "+fmt(provider.recentAttempts):"—"}</strong></div>
+       </div>
+       {provider?.reasons?.length? <ul className="ai-provider-reasons">{provider.reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul>:<p className="ai-provider-good">No current configuration or circuit blocker is reported.</p>}
+       {provider?.fallbackQualified===false&&provider.qualificationReasons.length>0&&<p className="ai-provider-help">Qualification: {provider.qualificationReasons[0]}</p>}
+       <div className="ai-provider-card-footer"><button onClick={()=>void testProvider(id)} disabled={!provider?.configured||testing!==null}>{testing===id?"Testing…":"Test connection"}</button>
+        {test&&<span className={"ai-test-result "+(test.success?"test-ok":"test-failed")}>{test.success?"Connection successful":test.reason||"Connection failed"}{test.success&&typeof test.durationMs==="number"?" · "+test.durationMs+" ms":""}{!test.success&&test.providerStatus?" · HTTP "+test.providerStatus:""}</span>}
+       </div>
+      </article>;
+     })}
+    </div>
+    <div className="ai-provider-policy">
+     <div><label htmlFor="ai-primary-provider">Primary provider</label><select id="ai-primary-provider" value={config.settings.primaryProvider} onChange={e=>changePrimary(e.target.value as ProviderId)}>
+      {providerIds.map(id=><option key={id} value={id} disabled={!providers.find(p=>p.id===id)?.configured}>{label(id)}{providers.find(p=>p.id===id)?.configured?"":" — unconfigured"}</option>)}
+     </select><small>The primary is attempted first for eligible workflow-generation requests.</small></div>
+     <div className="ai-fallback-toggle"><label htmlFor="ai-auto-fallback">Automatic fallback</label><label className="ai-switch"><input id="ai-auto-fallback" type="checkbox" checked={config.settings.autoFallbackEnabled} onChange={e=>setConfig(current=>current?{...current,settings:{...current.settings,autoFallbackEnabled:e.target.checked}}:current)}/><span>{config.settings.autoFallbackEnabled?"Enabled":"Disabled"}</span></label><small>When enabled, eligible alternate providers are attempted after a recoverable primary failure. Quality qualification and circuit protection still apply.</small></div>
+     <div><label htmlFor="ai-fallback-first">Fallback priority 1</label><select id="ai-fallback-first" value={config.settings.fallbackOrder[0]} onChange={e=>changeFallbackOrder(0,e.target.value as ProviderId)}>{providerIds.filter(id=>id!==config.settings.primaryProvider).map(id=><option key={id} value={id}>{label(id)}</option>)}</select></div>
+     <div><label htmlFor="ai-fallback-second">Fallback priority 2</label><select id="ai-fallback-second" value={config.settings.fallbackOrder[1]} onChange={e=>changeFallbackOrder(1,e.target.value as ProviderId)}>{providerIds.filter(id=>id!==config.settings.primaryProvider).map(id=><option key={id} value={id}>{label(id)}</option>)}</select></div>
+    </div>
+    {config.strictPrimaryQualification&&<p className="ai-provider-help">Strict primary qualification is enabled. The selected primary must also have a current passing benchmark.</p>}
+    {saveMessage&&<p className="ai-provider-good" role="status">{saveMessage}</p>}
+    <div className="ai-provider-save-row"><span>Connection tests do not use Rexnora customer credits. The provider may charge its own API usage.</span><button onClick={()=>void saveSettings()} disabled={saving||!providers.find(p=>p.id===config.settings.primaryProvider)?.configured}>{saving?"Saving…":"Save provider policy"}</button></div>
+    <p className="ai-provider-footnote">Groq and Cloudflare can be configured and connection-tested but will not become automatic workflow-generation fallbacks until their selected models pass the current quality benchmark. A successful connection test is not a quality qualification.</p>
+   </>}
+  </section>
+
   {error&&<p className="operations-error" role="alert">{error}</p>}
-  {loading&&!data?<p>Loading provider health…</p>:<>
-   <section className="operations-stats">
-    <Metric label="PROVIDER ATTEMPTS" value={fmt(requests)} hint="Recorded provider attempts"/>
-    <Metric label="TOKEN USAGE" value={fmt(tokens)} hint="Input + output tokens"/>
-    <Metric label="GENERATION CREDITS CHARGED" value={fmt(charged)} hint="Validated workflow generations"/>
-    <Metric label="RESERVATIONS RELEASED" value={fmt(rolled)} hint="Failed generations; no charge"/>
-    <Metric label="GENERATION ROLLBACK RATE" value={percent(data?.creditRollbackRate??null)} hint="Released ÷ finalized reservations"/>
-    <Metric label="AGENT CREDITS CHARGED" value={fmt(data?.agentCreditsCharged??0)} hint="Agent runs charged at start"/>
-    <Metric label="PROVIDERS OBSERVED" value={fmt(providers.length)} hint="With attempts in this period"/>
-   </section>
-   {!providers.length?<section className="operations-panel"><h2>No provider metrics yet</h2><p>Metrics appear after an instrumented workflow generation or agent request.</p></section>:
-    providers.map(p=><section className="operations-panel provider-health-card" key={p.provider}>
+  <section className="operations-stats">
+   <Metric label="PROVIDER ATTEMPTS" value={fmt(requests)} hint="Recorded provider attempts"/>
+   <Metric label="TOKEN USAGE" value={fmt(tokens)} hint="Input + output tokens"/>
+   <Metric label="GENERATION CREDITS CHARGED" value={fmt(charged)} hint="Validated workflow generations"/>
+   <Metric label="RESERVATIONS RELEASED" value={fmt(rolled)} hint="Failed generations; no charge"/>
+   <Metric label="GENERATION ROLLBACK RATE" value={percent(data?.creditRollbackRate??null)} hint="Released ÷ finalized reservations"/>
+   <Metric label="AGENT CREDITS CHARGED" value={fmt(data?.agentCreditsCharged??0)} hint="Agent runs charged at start"/>
+   <Metric label="PROVIDERS OBSERVED" value={fmt(data?.providers.length??0)} hint="With attempts in this period"/>
+  </section>
+  {loading&&!data?<p>Loading provider metrics…</p>:<>
+   {!data?.providers.length?<section className="operations-panel"><h2>No provider metrics yet</h2><p>Metrics appear after an instrumented workflow generation or agent request.</p></section>:
+    data.providers.map(p=><section className="operations-panel provider-health-card" key={p.provider}>
      <div className="provider-health-title"><div><h2>{p.provider}</h2><small>{fmt(p.requests)} provider attempts</small></div><span className="ops-state">{percent(p.successRate)} success</span></div>
      <div className="operations-stats provider-health-stats">
       <Metric label="SUCCESS RATE" value={percent(p.successRate)} hint="Successful ÷ all attempts"/>
@@ -50,7 +192,7 @@ export default function AIProviderHealthPage(){
    <section className="operations-panel"><h2>Definitions and data boundaries</h2>
     <p>Success rate counts each provider attempt, including retries. Average latency includes failed attempts. Fallback frequency counts attempts selected as a fallback. Schema failure uses only structured requests with validation active.</p>
     <p>Credit rollback rate measures workflow-generation reservation holds released before charge divided by all finalized generation reservations. It is not a refund of credits already consumed. Agent-run charges are shown separately because the current agent billing path consumes credits at run start and does not use the workflow reservation release lifecycle.</p>
-    <p>Stored data is restricted to provider/model/task, status, latency, fallback flags, token counts and credit counters. Prompts, API keys, credentials, user identifiers, lead information and raw provider responses are excluded.</p>
+    <p>Stored diagnostics are allowlisted aggregate data. Prompts, API keys, credentials, user identifiers, lead information and raw provider responses are excluded.</p>
     <p>Period: {data?.since?new Date(data.since).toLocaleString():"—"} – {data?.until?new Date(data.until).toLocaleString():"—"} · Updated {data?.generatedAt?new Date(data.generatedAt).toLocaleString():"—"}</p>
    </section>
    <p className="operations-footnote">{data?.note}</p>
