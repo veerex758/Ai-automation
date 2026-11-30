@@ -90,7 +90,7 @@ export default function ConversationalAutomationBuilderPage() {
       const payload = await readJson(response);
       if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Rexnora could not generate a safe workflow draft.");
       const generated = payload as unknown as GeneratedDraft;
-      if (!generated.definition || !Array.isArray(generated.definition.nodes) ||
+      if (generated.saved !== false || generated.executed !== false || !generated.definition || !Array.isArray(generated.definition.nodes) ||
           !Array.isArray(generated.registrySteps) || generated.registrySteps.length === 0) {
         throw new Error("The AI response did not contain a complete registered workflow. Nothing was saved or activated.");
       }
@@ -110,8 +110,8 @@ export default function ConversationalAutomationBuilderPage() {
         registryNodes: Array.isArray(catalogPayload?.registryNodes) ? catalogPayload.registryNodes as Array<Record<string, unknown>> : [],
         integrations: Array.isArray(integrationsPayload?.integrations) ? integrationsPayload.integrations as Array<Record<string, unknown>> : [],
         googleConnections: Array.isArray(googlePayload?.connections) ? googlePayload.connections as Array<Record<string, unknown>> : [],
-        workspaceConnectionsAvailable: Boolean(integrationsPayload),
-        googleConnectionsAvailable: Boolean(googlePayload),
+        workspaceConnectionsAvailable: Boolean(integrationsPayload && catalogPayload),
+        googleConnectionsAvailable: Boolean(googlePayload && catalogPayload),
       });
       setAnalysis(requirements);
       setMessages([...conversation, {
@@ -177,7 +177,7 @@ export default function ConversationalAutomationBuilderPage() {
       });
       const result = await readJson(response);
       const workflow = result.workflow as { id?: string } | undefined;
-      if (!response.ok || !workflow?.id) throw new Error(typeof result.error === "string" ? result.error : "Rexnora did not confirm that the draft was saved.");
+      if (!response.ok || !workflow?.id || !Number.isSafeInteger(result.version) || Number(result.version) < 1) throw new Error(typeof result.error === "string" ? result.error : "Rexnora did not confirm that the draft and its first version were saved.");
       setNotice("Draft saved. Opening the editable workflow canvas.");
       router.push("/dashboard/workflows/" + encodeURIComponent(workflow.id));
     } catch (cause) {
