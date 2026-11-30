@@ -34,10 +34,10 @@ export type SerializedRequestBudget = {
  * bias high; the provider's returned usage remains the authoritative count.
  */
 export function estimateSerializedInputTokens(serializedRequest: string): number {
-  const pieces = serializedRequest.match(/[\\p{L}\\p{N}_]+|[^\\s]/gu) ?? [];
+  const pieces = serializedRequest.match(/[\p{L}\p{N}_]+|[^\s]/gu) ?? [];
   let estimated = 0;
   for (const piece of pieces) {
-    if (/^[\\p{L}\\p{N}_]+$/u.test(piece)) {
+    if (/^[\p{L}\p{N}_]+$/u.test(piece)) {
       estimated += Math.max(1, Math.ceil(Array.from(piece).length / 3));
     } else {
       estimated += 1;
