@@ -4,17 +4,21 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("workflow test panel cannot dispatch or activate live workflows", () => {
-  const panel = read("../app/dashboard/workflows/[workflowId]/run-test-panel.tsx");
+test("mock test surface cannot dispatch or activate live workflows", () => {
+  const panel = read("../app/dashboard/workflows/[workflowId]/safe-mock-test-panel.tsx");
   assert.doesNotMatch(panel, /\/dispatch|runLive|workflow\/activate/);
   assert.match(panel, /mode: "dry_run"/);
   assert.match(panel, /data\.sideEffectsPerformed !== false/);
   assert.match(panel, /data\.result\?\.sideEffectsPerformed !== false/);
   assert.match(panel, /data\.persisted !== true/);
+  const livePanel = read("../app/dashboard/workflows/[workflowId]/run-test-panel.tsx");
+  assert.match(livePanel, /window\.confirm/);
+  assert.match(livePanel, /workflowStatus !== "active"/);
+  assert.match(livePanel, /\/dispatch/);
 });
 
 test("connected checks use only registered credential probes, including Google read-only connections", () => {
-  const panel = read("../app/dashboard/workflows/[workflowId]/run-test-panel.tsx");
+  const panel = read("../app/dashboard/workflows/[workflowId]/safe-mock-test-panel.tsx");
   assert.match(panel, /\/api\/integrations\/workspace\/test/);
   assert.match(panel, /\/api\/integrations\/workspace\/resend\/test/);
   assert.match(panel, /\/api\/integrations\/google\/connections/);
