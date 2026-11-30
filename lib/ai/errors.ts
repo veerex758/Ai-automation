@@ -52,7 +52,6 @@ export class AIProviderError extends Error {
     this.providerParam = safeCode(args.providerParam, /^[A-Za-z0-9_.\[\]-]{1,120}$/);
     this.providerMessageCategory = args.providerMessageCategory;
     this.providerMessageCode = args.providerMessageCode;
-    this.providerMessageCode = args.providerMessageCode;
     this.providerAttempts = args.providerAttempts;
     this.retryable = args.retryable ?? false;
     this.safeMessage = args.message;
@@ -117,7 +116,7 @@ export function classifyProviderError(args: {
     ? details.type : undefined;
 
   const rawMessage = typeof details.message === "string" ? details.message.toLowerCase() : "";
-  const paramFromMessage = rawMessage.match(/(?:unsupported|unknown|invalid|unrecognized)\\s+(?:parameter|field)\\s*[:=]?\\s*["'`]?([a-z][a-z0-9_.-]{0,79})/i)?.[1];
+  const paramFromMessage = rawMessage.match(/(?:unsupported|unknown|invalid|unrecognized)\s+(?:parameter|field)\s*[:=]?\s*["'`]?([a-z][a-z0-9_.-]{0,79})/i)?.[1];
   const param = typeof details.param === "string" && /^[A-Za-z0-9_.-]{1,120}$/.test(details.param)
     ? details.param
     : paramFromMessage && /^[A-Za-z0-9_.-]{1,120}$/.test(paramFromMessage) ? paramFromMessage : undefined;
@@ -162,6 +161,7 @@ export function classifyProviderError(args: {
     providerType: type,
     providerParam: param,
     providerMessageCategory,
+    providerMessageCode,
     retryable,
     cause: args.cause,
   });
