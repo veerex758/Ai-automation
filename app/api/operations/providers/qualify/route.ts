@@ -4,7 +4,7 @@ import { getAIProviderManagerAccess } from "@/lib/ai/provider-admin";
 import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import { AIProviderRegistry, createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { createAIGateway } from "@/lib/ai/gateway";
-import { InMemoryCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
+import { SupabaseCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
 import { AIProviderError } from "@/lib/ai/errors";
 import { generateWorkflow } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
@@ -111,6 +111,7 @@ async function runBusinessOutcome(
   provider: AIProvider,
   env: Record<string, string | undefined>,
   benchmarkCase: AIQualityCase,
+  circuitStore: ProviderCircuitBreakerStore,
   faultOnce = false,
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
   const registry = new AIProviderRegistry();
@@ -136,7 +137,7 @@ async function runBusinessOutcome(
   const gateway = createAIGateway(
     registry,
     env,
-    new InMemoryCircuitBreakerStore(),
+    circuitStore,
     noQualificationStore,
   );
   const operationId = randomUUID();
@@ -274,9 +275,9 @@ export async function POST(request: NextRequest) {
 
   const started = Date.now();
   const observations: Observation[] = [];
-  const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
+  const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);\n  const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
     try {
-      return await runBusinessOutcome(provider, env, benchmarkCase);
+      return await runBusinessOutcome(provider, env, benchmarkCase, circuitStore);
     } catch {
       return {
         observation: { schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false, latencyMs: 8_500, costUsd: null } as Observation,
@@ -288,11 +289,11 @@ export async function POST(request: NextRequest) {
 
   const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, true);
+      await runBusinessOutcome(provider, env, benchmarkCase, circuitStore, true);
       return true;
     } catch {
       try {
-        await runBusinessOutcome(provider, env, benchmarkCase, false);
+        await runBusinessOutcome(provider, env, benchmarkCase, circuitStore, false);
         return true;
       } catch {
         return false;
