@@ -234,6 +234,36 @@ returns jsonb language sql security invoker set search_path = '' as $$
   );
 $$;
 
+
+-- Backward-compatible service-role-only entry points keep legacy SQL tests and
+-- any old serverless instances on the isolated platform scope. They cannot
+-- read or mutate a workspace BYOK circuit.
+create function public.get_ai_provider_circuit_state(p_provider text)
+returns jsonb language sql security invoker set search_path = '' as $
+  select private.get_ai_provider_circuit_state(p_provider,'platform');
+$;
+
+create function public.record_ai_provider_circuit_result(
+  p_provider text,p_success boolean,p_status_code integer default null,
+  p_retry_after_ms bigint default 0,p_probe boolean default false,
+  p_failure_threshold integer default 3,p_failure_rate_threshold numeric default 0.5,
+  p_minimum_requests integer default 5,p_window_seconds integer default 300,
+  p_base_cooldown_ms bigint default 30000,p_max_cooldown_ms bigint default 300000,
+  p_auth_cooldown_ms bigint default 300000
+)
+returns jsonb language sql security invoker set search_path = '' as $
+  select private.record_ai_provider_circuit_result(
+    p_provider,'platform',p_success,p_status_code,p_retry_after_ms,p_probe,
+    p_failure_threshold,p_failure_rate_threshold,p_minimum_requests,p_window_seconds,
+    p_base_cooldown_ms,p_max_cooldown_ms,p_auth_cooldown_ms
+  );
+$;
+
+revoke all on function public.get_ai_provider_circuit_state(text) from public,anon,authenticated;
+revoke all on function public.record_ai_provider_circuit_result(text,boolean,integer,bigint,boolean,integer,numeric,integer,integer,bigint,bigint,bigint) from public,anon,authenticated;
+grant execute on function public.get_ai_provider_circuit_state(text) to service_role;
+grant execute on function public.record_ai_provider_circuit_result(text,boolean,integer,bigint,boolean,integer,numeric,integer,integer,bigint,bigint,bigint) to service_role;
+
 drop function if exists public.get_ai_provider_circuit_health();
 create function public.get_ai_provider_circuit_health(p_scope_key text)
 returns table(scope_key text,provider text,state text,open_until timestamptz,last_status_code integer,
