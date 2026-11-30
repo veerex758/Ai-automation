@@ -50,6 +50,10 @@ function circuitPolicy(env: Record<string, string | undefined>): CircuitPolicy {
 }
 
 function isCircuitFailure(error: AIProviderError): boolean {
+  // The circuit is a transport/availability signal, not a workflow-quality
+  // grader. A 2xx response with invalid JSON or schema still proves the
+  // provider responded; those outcomes belong in model-quality metrics.
+
   if ([
     "AI_PROVIDER_AUTH_ERROR",
     "AI_RATE_LIMITED",
@@ -57,10 +61,6 @@ function isCircuitFailure(error: AIProviderError): boolean {
     "AI_TIMEOUT",
     "AI_PROVIDER_UNAVAILABLE",
     "AI_NETWORK_ERROR",
-    "AI_INVALID_RESPONSE",
-    "AI_EMPTY_RESPONSE",
-    "AI_INVALID_JSON",
-    "AI_INVALID_OUTPUT",
   ].includes(error.code)) return true;
   const status = Number(error.providerStatus ?? error.status);
   return [408, 429, 500, 502, 503, 504].includes(status);
