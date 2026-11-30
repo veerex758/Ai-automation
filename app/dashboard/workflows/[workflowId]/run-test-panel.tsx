@@ -24,12 +24,21 @@ type WorkflowDefinition = {
   }>;
   edges?: Array<{ id: string; source: string; target: string; label: "true" | "false" | "next" }>;
 };
+type CatalogOperation = {
+  id: string;
+  name: string;
+  description?: string;
+  inputSchema?: {
+    properties?: Record<string, { type?: string; title?: string; description?: string; enum?: unknown[] }>;
+    required?: string[];
+  };
+};
 type CatalogNode = {
   id: string;
   name: string;
   auth?: { type: "none" | "oauth2" | "apiKey" | "connectionString" };
-  triggers: Array<{ id: string; name: string; inputSchema?: unknown; outputSchema?: unknown }>;
-  actions: Array<{ id: string; name: string; inputSchema?: unknown; outputSchema?: unknown }>;
+  triggers: CatalogOperation[];
+  actions: CatalogOperation[];
 };
 
 export default function RunTestPanel({
