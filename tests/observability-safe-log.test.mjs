@@ -307,3 +307,106 @@ test("safe request-size diagnostics reject unsafe or unbounded numeric values", 
     assert.equal(key in record, false, key);
   }
 });
+
+
+test("provider rejection logs retain normalized reason and exact parameter but never raw messages", () => {
+  let output = "";
+  logOperationalEvent({
+    event: "workflow_generation",
+    requestId,
+    route: "/api/ai/generate-workflow",
+    outcome: "failure",
+    statusCode: 400,
+    errorCode: "AI_INVALID_REQUEST",
+    provider: "groq",
+    model: "openai/gpt-oss-120b",
+    providerStatus: 400,
+    providerType: "invalid_request_error",
+    providerParam: "response_format",
+    providerMessageCategory: "unsupported_parameter",
+    providerMessageCode: "unsupported_response_format",
+    providerRequestId: "req_groq_400",
+    stage: "business_outcome",
+    requestBytes: 24_109,
+    estimatedInputTokens: 15_361,
+    contextWindowTokens: 131_072,
+    maxSafeInputTokens: 104_767,
+    prompt: "private workflow outcome",
+    providerMessage: "raw provider text must not be logged",
+    apiKey: "private",
+  }, value => { output = value; });
+  const record = JSON.parse(output);
+  assert.equal(record.providerParam, "response_format");
+  assert.equal(record.providerMessageCategory, "unsupported_parameter");
+  assert.equal(record.providerMessageCode, "unsupported_response_format");
+  assert.equal(record.requestBytes, 24_109);
+  assert.equal(record.estimatedInputTokens, 15_361);
+  assert.equal("providerMessage" in record, false);
+  assert.equal("prompt" in record, false);
+  assert.equal("apiKey" in record, false);
+});
+
+
+test("normalized provider rejection code and parameter remain allowlisted without raw provider text", () => {
+  let output = "";
+  logOperationalEvent({
+    event: "workflow_generation",
+    requestId,
+    route: "/api/ai/generate-workflow",
+    outcome: "failure",
+    statusCode: 400,
+    errorCode: "AI_INVALID_REQUEST",
+    provider: "groq",
+    model: "openai/gpt-oss-120b",
+    providerStatus: 400,
+    providerType: "invalid_request_error",
+    providerParam: "response_format",
+    providerMessageCategory: "unsupported_parameter",
+    providerMessageCode: "unsupported_response_format",
+    providerRequestId: "groq-request-safe-1",
+    stage: "business_outcome",
+    requestBytes: 24_109,
+    estimatedInputTokens: 15_361,
+    contextWindowTokens: 131_072,
+    maxSafeInputTokens: 104_767,
+    providerMessage: "Never log this raw provider response.",
+    prompt: "private lead and workflow data",
+    apiKey: "private-api-key",
+  }, value => { output = value; });
+  const record = JSON.parse(output);
+  assert.equal(record.providerParam, "response_format");
+  assert.equal(record.providerMessageCategory, "unsupported_parameter");
+  assert.equal(record.providerMessageCode, "unsupported_response_format");
+  assert.equal(record.stage, "business_outcome");
+  assert.equal(record.requestBytes, 24_109);
+  assert.equal(record.estimatedInputTokens, 15_361);
+  assert.equal("providerMessage" in record, false);
+  assert.equal("prompt" in record, false);
+  assert.equal("apiKey" in record, false);
+});
+
+
+test("provider rejection reason code is a strict enum and never permits raw message text", () => {
+  let output = "";
+  logOperationalEvent({
+    event: "workflow_generation",
+    requestId,
+    route: "/api/ai/generate-workflow",
+    outcome: "failure",
+    statusCode: 400,
+    errorCode: "AI_INVALID_REQUEST",
+    provider: "groq",
+    model: "openai/gpt-oss-120b",
+    providerParam: "reasoning_format",
+    providerMessageCategory: "unsupported_parameter",
+    providerMessageCode: "unsupported_reasoning_format",
+    providerMessage: "raw text with account or customer details",
+    prompt: "must not be included",
+  }, value => { output = value; });
+  const record = JSON.parse(output);
+  assert.equal(record.providerParam, "reasoning_format");
+  assert.equal(record.providerMessageCode, "unsupported_reasoning_format");
+  assert.equal(record.providerMessageCategory, "unsupported_parameter");
+  assert.equal("providerMessage" in record, false);
+  assert.equal("prompt" in record, false);
+});

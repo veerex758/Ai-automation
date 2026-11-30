@@ -1182,6 +1182,54 @@ test("HTTP 200 malformed structured output does not open the provider availabili
   assert.equal(admission.consecutiveFailures, 0);
 });
 
+
+test("Cloudflare gets one bounded 9-second attempt and leaves deadline for qualified failover", async () => {
+  let cloudflareCalls = 0;
+  let groqCalls = 0;
+  const registry = new AIProviderRegistry();
+  const cloudflare = createCloudflareProvider({
+    env: { NODE_ENV: "test", CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "test", CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+    fetchImpl: async () => {
+      cloudflareCalls += 1;
+      throw new Error("ECONNRESET");
+    },
+  });
+  const groq = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: fakeFetch({ choices: [{ message: { content: '{"registrySteps":[{"id":"start","nodeId":"manual","operationId":"start","kind":"trigger","input":{}}],"edges":[]}' }, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 4, total_tokens: 8 } }),
+  });
+  const wrappedGroq = {
+    ...groq,
+    async generateStructured<T>(
+      input: import("../lib/ai/types").AIStructuredRequest<T>,
+      ctx: import("../lib/ai/types").AIRequestContext,
+    ): Promise<import("../lib/ai/types").AIResult<T>> {
+      groqCalls += 1;
+      return groq.generateStructured<T>(input, ctx);
+    },
+  };
+  registry.register(cloudflare);
+  registry.register(wrappedGroq);
+  const rows = qualifiedProviderRows([
+    { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+  ]);
+  const gateway = createAIGateway(registry, {
+    NODE_ENV: "test", AI_PRIMARY_PROVIDER: "cloudflare", AI_FAILOVER_ORDER: "groq",
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "test",
+    GROQ_API_KEY: "test", AI_CIRCUIT_FAILURE_THRESHOLD: "5",
+  }, new InMemoryCircuitBreakerStore(), providerQualityStore(rows));
+  const started = Date.now();
+  const result = await gateway.generateStructured(
+    { systemPrompt: "Return JSON.", prompt: "Start manually.", maxOutputTokens: 100 },
+    { ...context, timeoutMs: 20_000, stage: "business_outcome", attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 20_000 } },
+  );
+  assert.equal(cloudflareCalls, 1);
+  assert.equal(groqCalls, 1);
+  assert.equal(result.provider, "groq");
+  assert.ok(Date.now() - started < 12_000);
+});
+
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
   const store = new InMemoryCircuitBreakerStore();
   const policy = {
@@ -1292,6 +1340,73 @@ test("workspace primary selection and fallback ordering are respected when fallb
   assert.deepEqual(routes.map((route) => route.provider.id), ["cloudflare", "groq", "gemini"]);
 });
 
+
+
+test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict local validation", async () => {
+  let sent: Record<string, unknown> | undefined;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async (_url, init) => {
+      sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return fakeFetch({
+        choices: [{ message: { content: '{"registrySteps":[{"id":"start","nodeId":"manual","operationId":"start","kind":"trigger","input":{}}],"edges":[]}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+      })();
+    },
+  });
+  const result = await provider.generateStructured({
+    systemPrompt: "Return a registry workflow plan.",
+    prompt: "Start manually.",
+    maxOutputTokens: 300,
+    validate: (value) => {
+      assert.equal(typeof value, "object");
+      return value;
+    },
+  }, context);
+  assert.equal(sent?.temperature, 0.6);
+  assert.deepEqual(sent?.response_format, { type: "json_object" });
+  assert.equal(sent?.reasoning_format, "hidden");
+  const messages = sent?.messages as Array<{ role: string; content: string }>;
+  assert.match(messages[0].content, /exactly one valid JSON object/i);
+  assert.equal(result.output && typeof result.output, "object");
+});
+
+test("provider error classifier preserves exact normalized reasoning-format requirements", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: {
+        message: "reasoning_format must be hidden or parsed when response_format is json_object.",
+        type: "invalid_request_error",
+        param: "reasoning_format",
+      },
+    }), { status: 400, headers: { "x-request-id": "groq-response-format-400" } }),
+  });
+  await assert.rejects(
+    provider.generateStructured({ systemPrompt: "Return JSON.", prompt: "Create a plan." }, context),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_INVALID_REQUEST" &&
+      error.providerParam === "reasoning_format" &&
+      error.providerMessageCode === "unsupported_reasoning_format" &&
+      error.providerMessageCategory === "unsupported_parameter" &&
+      error.providerRequestId === "groq-response-format-400",
+  );
+});
+
+test("Groq GPT-OSS structured output failures expose invalid schema reason separately from request fields", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: { message: "Invalid JSON schema: all object fields must be listed in required." , type: "invalid_request_error" },
+    }), { status: 400 }),
+  });
+  await assert.rejects(
+    provider.generateStructured({ systemPrompt: "Return JSON.", prompt: "Create a plan." }, context),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.providerMessageCode === "invalid_json_schema" &&
+      error.providerMessageCategory === "structured_output_rejected",
+  );
+});
 
 test("Groq HTTP 413 is classified as a payload-size error, not invalid configuration", async () => {
   const provider = createGroqProvider({
@@ -1485,10 +1600,14 @@ test("provider measures the exact serialized body and blocks over-budget request
   );
   const exactBody = JSON.stringify({
     model,
-    temperature: 0.2,
+    temperature: 0.6,
     max_completion_tokens: 2_200,
     response_format: { type: "json_object" },
-    messages: [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }],
+    reasoning_format: "hidden",
+    messages: [{
+      role: "system",
+      content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
+    }, { role: "user", content: prompt }],
   });
   const exactBudget = measureSerializedAIRequest("groq", model, exactBody, 2_200);
   assert.equal(networkCalls, 0);

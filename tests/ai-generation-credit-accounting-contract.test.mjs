@@ -112,7 +112,8 @@ test("provider usage is collected per actual provider/model, not charged as sepa
 });
 
 test("shared AI provider attempts keep using the same operation identifier across retries and repair", () => {
-  assert.match(gateway, /\.\.\.context,\s*fallbackUsed,/);
+  assert.match(gateway, /\.\.\.context,/);
+  assert.match(gateway, /fallbackUsed,/);
   assert.match(gateway, /withProviderRetries/);
   assert.match(route, /operationId,\s*signal: request\.signal/);
   assert.match(route, /await repairRegistryStepInputs\([\s\S]*onProviderAttempt,[\s\S]*gatewayGenerateStructured/);

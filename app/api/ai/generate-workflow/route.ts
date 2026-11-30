@@ -295,6 +295,7 @@ export async function POST(request: NextRequest) {
         ...(attempt.providerType ? { providerType: attempt.providerType } : {}),
         ...(attempt.providerParam ? { providerParam: attempt.providerParam } : {}),
         ...(attempt.providerMessageCategory ? { providerMessageCategory: attempt.providerMessageCategory } : {}),
+        ...(attempt.providerMessageCode ? { providerMessageCode: attempt.providerMessageCode } : {}),
         ...(attempt.providerRequestId ? { providerRequestId: attempt.providerRequestId } : {}),
         stage,
         ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
@@ -636,6 +637,8 @@ export async function POST(request: NextRequest) {
         providerStatus: error && typeof error === "object" && "providerStatus" in error ? Number((error as { providerStatus?: unknown }).providerStatus) : undefined,
         providerReason: error && typeof error === "object" && "providerReason" in error ? (error as { providerReason?: unknown }).providerReason : undefined,
         providerType: error && typeof error === "object" && "providerType" in error ? (error as { providerType?: unknown }).providerType : undefined,
+        providerParam: error && typeof error === "object" && "providerParam" in error ? (error as { providerParam?: unknown }).providerParam : undefined,
+        providerMessageCode: error && typeof error === "object" && "providerMessageCode" in error ? (error as { providerMessageCode?: unknown }).providerMessageCode : undefined,
         providerRequestId: error && typeof error === "object" && "providerRequestId" in error ? (error as { providerRequestId?: unknown }).providerRequestId : undefined,
         providerAttempt: error && typeof error === "object" && "providerAttempts" in error ? Number((error as { providerAttempts?: unknown }).providerAttempts) : undefined,
       }, console.error);

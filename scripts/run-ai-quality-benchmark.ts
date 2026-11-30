@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { AIProviderError } from "../lib/ai/errors";
+import { generateWorkflow } from "../lib/workflows/ai-workflow-generator.cjs";
+import { getExecutableNodeCatalog } from "../nodes/registry";
+import { validateRegisteredSteps } from "../nodes/validate-steps";
+import { validateWorkflowPlannerEnvelope } from "../lib/ai/validation/workflow-schema";
 import { createAIGateway } from "../lib/ai/gateway";
 import { InMemoryCircuitBreakerStore } from "../lib/ai/circuit-breaker";
 import { createDefaultAIProviderRegistry, AIProviderRegistry } from "../lib/ai/registry";
@@ -74,7 +78,68 @@ function usageCost(usage: { inputTokens: number; outputTokens: number; providerC
 }
 
 function contextFor(task: AITask): AIRequestContext {
-  return { task, operationId: randomUUID(), timeoutMs: 30_000 };
+  return { task, stage: task === "workflow_generation" ? "business_outcome" : undefined, operationId: randomUUID(), timeoutMs: 9_000 };
+}
+
+function modelEnvironment(env: Record<string, string | undefined>, provider: AIProviderId, model: string) {
+  const key = provider === "gemini" ? "GEMINI_AI_MODEL"
+    : provider === "groq" ? "GROQ_AI_MODEL" : "CLOUDFLARE_AI_MODEL";
+  return {
+    ...env,
+    [key]: model,
+    NODE_ENV: "test",
+    AI_PRIMARY_PROVIDER: provider,
+    AI_AUTO_FALLBACK_ENABLED: "false",
+    AI_FAILOVER_ORDER: "",
+    AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION: "false",
+  };
+}
+
+async function invokeActualBusinessOutcome(
+  gateway: ReturnType<typeof createAIGateway>,
+  benchmarkCase: AIQualityCase,
+  context: AIRequestContext,
+) {
+  const nodeCatalog = getExecutableNodeCatalog();
+  let usage: import("../lib/ai/types").AIUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  const result = await generateWorkflow({
+    prompt: benchmarkCase.prompt,
+    nodeCatalog,
+    mode: "registry",
+    onProviderAttempt: () => undefined,
+    gatewayGenerateStructured: async (request: { task: AITask; stage: "business_outcome" | "schema_repair"; systemPrompt: string; prompt: string }) => {
+      const generated = await gateway.generateStructured({
+        systemPrompt: request.systemPrompt,
+        prompt: request.prompt,
+        maxOutputTokens: 2_200,
+        validate: (value, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini"),
+      }, {
+        ...context,
+        task: "workflow_generation",
+        stage: "business_outcome",
+      });
+      usage = generated.usage;
+      return {
+        parsed: generated.output,
+        modelUsed: generated.model,
+        fallbackUsed: generated.fallbackUsed,
+        usage,
+      };
+    },
+  });
+  if (!("registrySteps" in result) || !Array.isArray(result.registrySteps)) {
+    throw new Error("AI_BENCHMARK_PLANNER_DID_NOT_RETURN_REGISTRY_STEPS");
+  }
+  const validated = validateRegisteredSteps(result.registrySteps);
+  if (!validated.steps || validated.steps.length !== result.registrySteps.length) {
+    throw new Error("AI_BENCHMARK_REGISTERED_STEP_VALIDATION_FAILED");
+  }
+  return {
+    output: { registrySteps: result.registrySteps, edges: result.edges },
+    usage: result.providerUsage ?? usage,
+    model: result.providerModelUsed,
+    fallbackUsed: result.providerFallbackUsed,
+  };
 }
 
 async function invokeProvider(provider: AIProvider, model: string, benchmarkCase: AIQualityCase, context: AIRequestContext) {
@@ -102,6 +167,9 @@ async function invokeProvider(provider: AIProvider, model: string, benchmarkCase
 }
 
 async function invokeGateway(gateway: ReturnType<typeof createAIGateway>, benchmarkCase: AIQualityCase, context: AIRequestContext) {
+  if (benchmarkCase.task === "workflow_generation") {
+    return invokeActualBusinessOutcome(gateway, benchmarkCase, context);
+  }
   if (benchmarkCase.mode === "text") {
     return gateway.generateText({
       systemPrompt: benchmarkCase.systemPrompt, prompt: benchmarkCase.prompt, temperature: 0, maxOutputTokens: 700,
@@ -125,13 +193,26 @@ async function invokeGateway(gateway: ReturnType<typeof createAIGateway>, benchm
 
 async function runObservation(
   provider: AIProvider, model: string, benchmarkCase: AIQualityCase, pricing: Pricing | null,
+  env: Record<string, string | undefined>,
 ): Promise<BenchmarkObservation> {
   const started = Date.now();
   try {
-    const result = await invokeProvider(provider, model, benchmarkCase, contextFor(benchmarkCase.task));
+    let result: { output: unknown; usage: { inputTokens: number; outputTokens: number; providerCostUsd?: number } };
+    if (benchmarkCase.task === "workflow_generation") {
+      const probeEnv = modelEnvironment(env, provider.id, model);
+      const registry = new AIProviderRegistry();
+      registry.register(provider);
+      const gateway = createAIGateway(
+        registry, probeEnv, new InMemoryCircuitBreakerStore(), noQualificationStore,
+      );
+      result = await invokeActualBusinessOutcome(gateway, benchmarkCase, contextFor("workflow_generation"));
+    } else {
+      result = await invokeProvider(provider, model, benchmarkCase, contextFor(benchmarkCase.task));
+    }
     const grade = benchmarkCase.grade(result.output);
     return {
-      ...grade, latencyMs: Math.max(0, Date.now() - started),
+      ...grade,
+      latencyMs: Math.max(0, Date.now() - started),
       costUsd: usageCost(result.usage, pricing),
     };
   } catch {
@@ -186,6 +267,14 @@ async function runRecoveryProbe(
     await invokeGateway(gateway, benchmarkCase, contextFor(benchmarkCase.task));
     return true;
   } catch {
+    // Cloudflare deliberately has no same-request retry. Probe recovery is a
+    // separate operation so the user-facing workflow deadline is preserved.
+    if (provider.id !== "cloudflare") return false;
+  }
+  try {
+    await invokeGateway(gateway, benchmarkCase, contextFor(benchmarkCase.task));
+    return true;
+  } catch {
     return false;
   }
 }
@@ -194,8 +283,14 @@ async function main(): Promise<void> {
   try {
     const cli = parseCli(process.argv.slice(2));
     const env = process.env as Record<string, string | undefined>;
-    const registry = createDefaultAIProviderRegistry(env);
-    const routes = routeAIRequests(cli.task, registry, { ...env, AI_PRIMARY_PROVIDER: cli.provider });
+    const defaultModel = cli.provider === "gemini" ? "gemini-3.8-flash"
+      : cli.provider === "groq" ? "openai/gpt-oss-120b"
+        : "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+    const selectedModel = cli.model || (cli.provider === "gemini" ? env.GEMINI_AI_MODEL
+      : cli.provider === "groq" ? env.GROQ_AI_MODEL : env.CLOUDFLARE_AI_MODEL) || defaultModel;
+    const benchmarkEnv = modelEnvironment(env, cli.provider, selectedModel);
+    const registry = createDefaultAIProviderRegistry(benchmarkEnv);
+    const routes = routeAIRequests(cli.task, registry, benchmarkEnv);
     const route = routes.find((candidate) => candidate.provider.id === cli.provider);
     if (!route || !route.provider.isConfigured()) throw new Error("Selected provider is not configured for this task.");
     const model = cli.model || route.primaryModel;
@@ -205,7 +300,7 @@ async function main(): Promise<void> {
     const pricing = pricingFor(cli.provider, model);
     const observations: BenchmarkObservation[] = [];
     for (const benchmarkCase of cases) {
-      observations.push(await runObservation(route.provider, model, benchmarkCase, pricing));
+      observations.push(await runObservation(route.provider, model, benchmarkCase, pricing, benchmarkEnv));
     }
     for (let i = 0; i < cli.recoveryProbes; i += 1) {
       const recovered = await runRecoveryProbe(route.provider, model, cases[i % cases.length], env);
