@@ -143,7 +143,7 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings, workspace
       configured,
       configurationStatus: !configured
         ? (settings.billingMode === "byok" && (keyStatus.saved || keyStatus.connectionId || keyStatus.error) ? "unavailable" : "unconfigured")
-        : (circuitState === "open" || circuitState === "half_open" ? "unavailable" : "configured"),
+        : (circuitError || circuitState === "open" || circuitState === "half_open" ? "unavailable" : "configured"),
       credentialSource: settings.billingMode === "byok" ? "workspace" : "rexnora",
       keySaved: keyStatus.saved,
       keyVerified: keyStatus.verified,
