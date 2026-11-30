@@ -771,7 +771,7 @@ test("registry planner refuses an over-budget context instead of truncating oper
       description: "A concise operation description.",
       inputSchema: {
         type: "object",
-        properties: Object.fromEntries(Array.from({ length: 2200 }, (_, index) => [
+        properties: Object.fromEntries(Array.from({ length: 5000 }, (_, index) => [
           "required_field_" + String(index).padStart(4, "0") + "_with_long_name",
           { type: "string", minLength: 1, maxLength: 256 },
         ])),
