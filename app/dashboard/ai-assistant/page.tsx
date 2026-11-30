@@ -200,7 +200,7 @@ export default function ConversationalAutomationBuilderPage() {
 
   return (
     <main className="app-shell ai-assistant-shell">
-      <DashboardSidebar activePage="ai-assistant" />
+      <DashboardSidebar activePage="playbooks" />
       <section className="dashboard-main">
         <header className="dashboard-topbar">
           <div className="breadcrumbs">Workspace <span>/</span><strong>AI builder</strong></div>
