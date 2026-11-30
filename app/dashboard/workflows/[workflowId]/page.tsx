@@ -764,6 +764,8 @@ export default function WorkflowBuilderPage() {
             hasUnsavedChanges={isDirty}
             workflowStatus={workflow?.status ?? "draft"}
             isWebhookTrigger={definition.nodes.some((node) => node.type === "trigger" && (node.registryNodeId === "webhooks" || node.settings.provider === "webhooks"))}
+            workflowStatus={workflow?.status ?? "draft"}
+            isWebhookTrigger={definition.nodes.some((node) => node.type === "trigger" && (node.registryNodeId === "webhooks" || node.settings?.provider === "webhooks"))}
             definition={definition}
             registryCatalog={registryCatalog}
           />
