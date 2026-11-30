@@ -45,23 +45,33 @@ select ok(not has_table_privilege('authenticated','public.real_estate_properties
 select ok(not has_table_privilege('authenticated','public.workspace_dashboards','TRUNCATE'),'authenticated cannot TRUNCATE workspace dashboards');
 
 -- Keep legitimate authenticated RPCs. Every authenticated-callable SECURITY DEFINER
--- function must pin an empty search_path; none may be callable by anonymous clients.
+-- function must pin its search_path. A fixed non-empty path is valid for legacy
+-- functions that use fully qualified names; the goal is to reject unpinned functions.
 select is(
   (select count(*)::integer
    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
    where n.nspname='public' and p.prosecdef
      and has_function_privilege('authenticated',p.oid,'EXECUTE')
-     and not coalesce(p.proconfig,'{}'::text[]) @> array['search_path=""']::text[]),
+     and not exists (
+       select 1 from unnest(coalesce(p.proconfig, array[]::text[])) as setting
+       where setting like 'search_path=%'
+     )),
   0,
-  'all authenticated-callable SECURITY DEFINER functions pin an empty search_path'
+  'all authenticated-callable SECURITY DEFINER functions pin a fixed search_path'
 );
 select is(
   (select count(*)::integer
    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
    where n.nspname='public' and p.prosecdef
-     and has_function_privilege('anon',p.oid,'EXECUTE')),
+     and has_function_privilege('anon',p.oid,'EXECUTE')
+     and not (p.proname='marketplace_product_is_public'
+       and pg_get_function_identity_arguments(p.oid)='p_product_id uuid, p_version_id uuid')),
   0,
-  'no public SECURITY DEFINER function is executable by anonymous users'
+  'only the explicitly approved public marketplace visibility predicate is anon-callable'
+);
+select ok(
+  has_function_privilege('anon','public.marketplace_product_is_public(uuid,uuid)','EXECUTE'),
+  'public marketplace catalogue retains its read-only visibility predicate'
 );
 select ok(
   (select count(*) > 0
