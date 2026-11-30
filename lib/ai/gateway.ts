@@ -73,7 +73,14 @@ function isDeadlineOrCancellation(error: AIProviderError): boolean {
 /** These errors must not be routed around. In particular, safety refusals stay refusals. */
 function canFailOver(error: AIProviderError): boolean {
   if (isDeadlineOrCancellation(error)) return false;
-  if (["AI_INVALID_REQUEST", "AI_SAFETY_REJECTED", "AI_UNSAFE_WORKFLOW"].includes(error.code)) {
+  if (error.code === "AI_INVALID_REQUEST") {
+    // A provider-specific request incompatibility may be handled by a different
+    // qualified provider. Generic 400s remain terminal because their cause is
+    // not sufficiently understood to justify another provider attempt.
+    return ["unsupported_parameter", "invalid_model", "invalid_message_format",
+      "context_limit", "structured_output_rejected"].includes(error.providerMessageCategory || "");
+  }
+  if (["AI_SAFETY_REJECTED", "AI_UNSAFE_WORKFLOW"].includes(error.code)) {
     return error.code === "AI_UNSAFE_WORKFLOW";
   }
   const status = Number(error.providerStatus ?? error.status);
