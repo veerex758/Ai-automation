@@ -304,7 +304,7 @@ test("terminal failure notifications reuse the existing lead lease, approved Res
 
 test("terminal notifications contain no direct lead contact identifiers and accepted deliveries are not repeated", () => {
   const start = pipeline.indexOf("async function processTerminalFailureNotification(");
-  const end = pipeline.indexOf("\\nasync function retryTerminalFailureNotification(", start);
+  const end = pipeline.indexOf("\nasync function retryTerminalFailureNotification(", start);
   const helper = pipeline.slice(start, end);
   assert.ok(start >= 0 && end > start);
   assert.doesNotMatch(helper, /lead\.full_name|lead\.email|lead\.phone/);
