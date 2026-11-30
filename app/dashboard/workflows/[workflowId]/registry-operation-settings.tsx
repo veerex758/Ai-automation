@@ -62,7 +62,7 @@ export default function RegistryOperationSettings({ catalog, kind, nodeId, opera
             event.currentTarget.value = "";
           }}><option value="">Insert previous-step variable…</option>{variableOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>}
           {field.description && <p className="config-note">{field.description}</p>}
-          {field.type === "string" && kind === "action" && <p className="config-note">You can map data from an earlier step using the variable picker or a {{stepId.outputField}} expression.</p>}</div>;
+          {field.type === "string" && kind === "action" && <p className="config-note">You can map data from an earlier step using the variable picker or a {"{{stepId.outputField}}"} expression.</p>}</div>;
       })}
       {!Object.keys(properties).length && <p className="config-note">This operation has no configurable inputs.</p>}
     </>}
