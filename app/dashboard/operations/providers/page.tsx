@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import DashboardSidebar from "../../dashboard-sidebar";
 import "../operations.css";
 
 type ProviderId = "gemini" | "groq" | "cloudflare";
@@ -155,7 +156,7 @@ export default function AIProviderHealthPage(){
  const requests=data?.providers.reduce((s,p)=>s+p.requests,0)??0;
  const tokens=data?.providers.reduce((s,p)=>s+p.totalTokens,0)??0;
  const charged=data?.creditsCharged??0,rolled=data?.creditsRolledBack??0;
- return <main className="operations-shell">
+ return <div className="app-shell"><DashboardSidebar activePage="providers" /><section className="dashboard-main"><main className="operations-shell">
   <header className="operations-header"><div><Link href="/dashboard/operations">← Operations</Link><p>AI PLATFORM CONTROL</p><h1>AI provider controls</h1><span>Choose the workspace billing source, provider routing and reliability policy.</span></div>
    <div className="provider-health-actions"><select aria-label="Metrics period" value={hours} onChange={e=>setHours(Number(e.target.value))}><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option><option value={720}>Last 30 days</option></select><button onClick={()=>{void loadHealth();void loadConfig();}} disabled={loading||configLoading}>↻ Refresh</button></div>
   </header>
@@ -257,5 +258,5 @@ export default function AIProviderHealthPage(){
    </section>
    <p className="operations-footnote">{data?.note}</p>
   </>}
- </main>;
+ </main></section></div>;
 }
