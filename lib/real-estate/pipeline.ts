@@ -546,6 +546,168 @@ async function sendAgentNotifications(
 }
 
 
+async function processTerminalFailureNotification(db: ServiceClient, claim: PipelineClaim) {
+  const { data, error } = await db.from("real_estate_leads")
+    .select("*")
+    .eq("id", claim.lead_id)
+    .eq("workspace_id", claim.workspace_id)
+    .eq("pipeline_lease_token", claim.lease_token)
+    .maybeSingle();
+  if (error || !data) throw new Error("TERMINAL_FAILURE_LEAD_LOOKUP_FAILED");
+  const lead = data as LeadRow;
+  if (Number(lead.pipeline_attempt_count) < 20) throw new Error("TERMINAL_FAILURE_NOT_EXHAUSTED");
+
+  const runtime = await loadPlaybookRuntime(db, lead);
+  const emailStep = runtime.mode === "playbook"
+    ? runtime.steps?.find((step) => step.nodeId === "email" && step.operationId === "send_email")
+    : undefined;
+  const configured = await approvedCredentials(
+    db, claim.workspace_id, "resend", "email", "send_email",
+    emailStep?.connectionId, runtime.mode === "playbook",
+  );
+  if (!configured.ok) return { ok: false as const, blocked: true, code: configured.code };
+
+  const recipients = await workspaceNotificationRecipients(db, claim.workspace_id);
+  if (!recipients.length) {
+    return { ok: false as const, blocked: true, code: "AGENCY_NOTIFICATION_RECIPIENT_NOT_APPROVED" };
+  }
+
+  const operation = findOperation("email", "send_email", "action");
+  if (!operation) return { ok: false as const, blocked: true, code: "RESEND_OPERATION_NOT_REGISTERED" };
+  const acceptedHashes = new Set(
+    Array.isArray(lead.terminal_failure_notification_accepted_recipient_hashes)
+      ? lead.terminal_failure_notification_accepted_recipient_hashes.filter((value: unknown): value is string => typeof value === "string")
+      : [],
+  );
+  const context = makeNodeContext({ resend: configured.credentials });
+  const failureCode = lead.pipeline_last_error_code || "PIPELINE_RETRIES_EXHAUSTED";
+  const dashboardUrl = process.env.NEXT_PUBLIC_APP_URL
+    ? process.env.NEXT_PUBLIC_APP_URL.replace(/\\/+$/, "") + "/dashboard/real-estate"
+    : "Open the Rexnora dashboard and select Real Estate.";
+
+  for (const recipient of recipients) {
+    const hash = createHash("sha256").update(recipient, "utf8").digest("hex");
+    let messageId: string | null = null;
+    if (!acceptedHashes.has(hash)) {
+      try {
+        const result = await operation.run(context, {
+          to: recipient,
+          subject: "Rexnora: lead processing stopped after retries",
+          text: [
+            "Rexnora could not finish processing a real-estate enquiry.",
+            "",
+            "Lead reference: " + lead.id.slice(0, 8),
+            "Pipeline attempts: " + Number(lead.pipeline_attempt_count),
+            "Last error code: " + failureCode,
+            "",
+            "No customer-facing follow-up is being sent by this alert. Review the lead, resolve the reported issue and decide the next action.",
+            dashboardUrl,
+          ].join("\\n"),
+          idempotencyKey: "real-estate-terminal-failure:" + lead.id + ":" + hash.slice(0, 24),
+        });
+        messageId = result && typeof result === "object" && "messageId" in result && typeof result.messageId === "string"
+          ? result.messageId : null;
+        acceptedHashes.add(hash);
+        await updateClaim(db, claim, {
+          terminal_failure_notification_accepted_recipient_hashes: [...acceptedHashes],
+        });
+      } catch (sendError) {
+        return {
+          ok: false as const,
+          blocked: false,
+          code: safeErrorCode(sendError, "TERMINAL_FAILURE_RESEND_FAILED"),
+        };
+      }
+    }
+
+    const { data: priorEvent, error: eventLookupError } = await db.from("real_estate_lead_activities")
+      .select("id")
+      .eq("workspace_id", claim.workspace_id)
+      .eq("lead_id", lead.id)
+      .eq("activity_type", "lead.pipeline_terminal_failure_notification_accepted")
+      .contains("details", { recipientHash: hash })
+      .limit(1)
+      .maybeSingle();
+    if (eventLookupError) throw new Error("TERMINAL_FAILURE_AUDIT_LOOKUP_FAILED");
+    if (!priorEvent) {
+      const { error: eventError } = await db.from("real_estate_lead_activities").insert({
+        workspace_id: claim.workspace_id,
+        lead_id: lead.id,
+        actor_user_id: null,
+        activity_type: "lead.pipeline_terminal_failure_notification_accepted",
+        details: {
+          provider: "resend",
+          recipientHash: hash,
+          providerMessageId: messageId,
+          pipelineAttempts: Number(lead.pipeline_attempt_count),
+          failureCode,
+          acceptedAt: new Date().toISOString(),
+        },
+      });
+      if (eventError) throw new Error("TERMINAL_FAILURE_AUDIT_WRITE_FAILED");
+    }
+  }
+
+  const { data: priorSummary, error: summaryLookupError } = await db.from("real_estate_lead_activities")
+    .select("id")
+    .eq("workspace_id", claim.workspace_id)
+    .eq("lead_id", lead.id)
+    .eq("activity_type", "lead.pipeline_terminal_failure_notification_completed")
+    .limit(1)
+    .maybeSingle();
+  if (summaryLookupError) throw new Error("TERMINAL_FAILURE_SUMMARY_LOOKUP_FAILED");
+  if (!priorSummary) {
+    const { error: summaryError } = await db.from("real_estate_lead_activities").insert({
+      workspace_id: claim.workspace_id,
+      lead_id: lead.id,
+      actor_user_id: null,
+      activity_type: "lead.pipeline_terminal_failure_notification_completed",
+      details: {
+        provider: "resend",
+        recipientCount: recipients.length,
+        pipelineAttempts: Number(lead.pipeline_attempt_count),
+        failureCode,
+        completedAt: new Date().toISOString(),
+      },
+    });
+    if (summaryError) throw new Error("TERMINAL_FAILURE_SUMMARY_WRITE_FAILED");
+  }
+  await updateClaim(db, claim, {
+    pipeline_status: "failed",
+    terminal_failure_notification_status: "accepted",
+    terminal_failure_notification_error_code: null,
+    terminal_failure_notified_at: new Date().toISOString(),
+    pipeline_lease_token: null,
+    pipeline_lease_until: null,
+  });
+  return { ok: true as const };
+}
+
+async function retryTerminalFailureNotification(
+  db: ServiceClient,
+  claim: PipelineClaim,
+  code: string,
+  blocked: boolean,
+) {
+  const { data, error } = await db.from("real_estate_leads")
+    .select("terminal_failure_notification_attempt_count")
+    .eq("id", claim.lead_id)
+    .eq("workspace_id", claim.workspace_id)
+    .eq("pipeline_lease_token", claim.lease_token)
+    .maybeSingle();
+  if (error || !data) throw new Error("TERMINAL_FAILURE_RETRY_LOOKUP_FAILED");
+  const attempt = Math.max(1, Number(data.terminal_failure_notification_attempt_count) || 1);
+  const delayMs = Math.min(60 * 60 * 1000, 5 * 60 * 1000 * (2 ** Math.min(4, attempt - 1)));
+  await updateClaim(db, claim, {
+    pipeline_status: "failed",
+    terminal_failure_notification_status: blocked ? "blocked" : "failed",
+    terminal_failure_notification_error_code: code,
+    terminal_failure_notification_next_attempt_at: new Date(Date.now() + delayMs).toISOString(),
+    pipeline_lease_token: null,
+    pipeline_lease_until: null,
+  });
+}
+
 async function ensureBackOfficeTask(db: ServiceClient, lead: LeadRow) {
   const idempotencyKey = "real-estate-new-enquiry-review:" + lead.id;
   const dueAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
