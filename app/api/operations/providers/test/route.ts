@@ -36,10 +36,19 @@ export async function POST(request: Request) {
   }
   const provider = raw as ManagedAIProviderId;
   const adapter = createDefaultAIProviderRegistry(process.env).get(provider)!;
-  if (!adapter.isConfigured()) {
+  const required = provider === "cloudflare"
+    ? ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
+    : [provider === "groq" ? "GROQ_API_KEY" : "GEMINI_API_KEY"];
+  const missing = required.filter((key) => {
+    const value = process.env[key];
+    if (key === "CLOUDFLARE_ACCOUNT_ID") return !value || !/^[a-f0-9]{32}$/i.test(value.trim());
+    return !value || !value.trim();
+  });
+  if (!adapter.isConfigured() || missing.length) {
     return NextResponse.json({
       success: false, provider,
       code: "AI_NOT_CONFIGURED",
+      missingCredentials: missing,
       reason: provider === "cloudflare"
         ? "Cloudflare requires both CLOUDFLARE_ACCOUNT_ID (32 hexadecimal characters) and CLOUDFLARE_API_TOKEN."
         : "Missing server-side credential: " + (provider === "groq" ? "GROQ_API_KEY." : "GEMINI_API_KEY."),
