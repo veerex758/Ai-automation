@@ -47,6 +47,20 @@ const noQualificationStore = {
   async recordEvaluation() { return { eligible: false, reasons: ["benchmark_candidate_is_not_yet_qualified"] }; },
 };
 
+type SafeProviderFailure = {
+  model?: string;
+  status?: number;
+  errorCode?: string;
+  providerParam?: string;
+  providerMessageCategory?: string;
+  providerMessageCode?: string;
+  providerReason?: string;
+  providerRequestId?: string;
+  stage?: string;
+  requestBytes?: number;
+  estimatedInputTokens?: number;
+};
+
 type Observation = {
   schemaValid: boolean | null;
   taskCorrect: boolean;
@@ -113,6 +127,7 @@ async function runBusinessOutcome(
   benchmarkCase: AIQualityCase,
   workspaceId: string,
   circuitStore: ProviderCircuitBreakerStore,
+  providerFailures: SafeProviderFailure[],
   faultOnce = false,
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
   const registry = new AIProviderRegistry();
@@ -153,7 +168,25 @@ async function runBusinessOutcome(
     prompt: benchmarkCase.prompt,
     nodeCatalog: getExecutableNodeCatalog(),
     mode: "registry",
-    onProviderAttempt: (_attempt: AIProviderAttempt) => { requestCount += 1; },
+    onProviderAttempt: (attempt: AIProviderAttempt) => {
+      requestCount += 1;
+      if (attempt.errorCode || (typeof attempt.status === "number" && attempt.status >= 400)) {
+        providerFailures.push({
+          ...(typeof attempt.model === "string" ? { model: attempt.model } : {}),
+          ...(Number.isSafeInteger(attempt.status) ? { status: attempt.status } : {}),
+          ...(attempt.errorCode ? { errorCode: attempt.errorCode } : {}),
+          ...(attempt.providerParam ? { providerParam: attempt.providerParam } : {}),
+          ...(attempt.providerMessageCategory ? { providerMessageCategory: attempt.providerMessageCategory } : {}),
+          ...(attempt.providerMessageCode ? { providerMessageCode: attempt.providerMessageCode } : {}),
+          ...(attempt.providerReason ? { providerReason: attempt.providerReason } : {}),
+          ...(attempt.providerRequestId ? { providerRequestId: attempt.providerRequestId } : {}),
+          ...(attempt.stage ? { stage: attempt.stage } : {}),
+          ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
+          ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
+        });
+        if (providerFailures.length > 100) providerFailures.shift();
+      }
+    },
     gatewayGenerateStructured: async (requestArgs: {
       task: "workflow_generation" | "workflow_schema_repair";
       stage: "business_outcome" | "schema_repair";
@@ -277,10 +310,11 @@ export async function POST(request: NextRequest) {
 
   const started = Date.now();
   const observations: Observation[] = [];
+  const providerFailures: SafeProviderFailure[] = [];
   const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
   const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
     try {
-      return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore);
+      return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures);
     } catch {
       return {
         observation: { schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false, latencyMs: 8_500, costUsd: null } as Observation,
@@ -292,11 +326,11 @@ export async function POST(request: NextRequest) {
 
   const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), true);
+      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), providerFailures, true);
       return true;
     } catch {
       try {
-        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), false);
+        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(), providerFailures, false);
         return true;
       } catch {
         return false;
@@ -339,7 +373,7 @@ export async function POST(request: NextRequest) {
     return json({
       errorCode: "AI_QUALIFICATION_PERSIST_FAILED",
       error: "The 20-sample benchmark finished, but Rexnora could not persist its qualification result. No model was made eligible.",
-      provider: providerId, model: selectedModel, metrics, reasons,
+      provider: providerId, model: selectedModel, metrics, reasons, providerFailures: providerFailures.slice(0, 20),
       sampleCount: cases.length, recoverySampleCount: recoveryResults.length,
       durationMs: Date.now() - started,
       customerCreditsCharged: 0,
@@ -356,6 +390,7 @@ export async function POST(request: NextRequest) {
     sampleCount: cases.length,
     recoverySampleCount: recoveryResults.length,
     metrics,
+    providerFailures: providerFailures.slice(0, 20),
     thresholds,
     eligible: persistedEligibility === true,
     reasons,
