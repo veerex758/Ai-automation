@@ -82,6 +82,7 @@ test("workspace credential vault accepts the additional vendor providers with on
   assert.throws(() => encryptWorkspaceCredentials({ notion: { apiKey: "ok", accessToken: "not-allowed" } } as never, key));
   assert.throws(() => encryptWorkspaceCredentials({ twilio: { accountSid: "AC123" } } as never, key));
   assert.throws(() => encryptWorkspaceCredentials({ slack: {} } as never, key));
+  assert.throws(() => encryptWorkspaceCredentials({ cloudflare: { accountId: "bad", apiToken: "secret" } } as never, key));
 });
 
 
