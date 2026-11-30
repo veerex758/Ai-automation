@@ -11,7 +11,7 @@ test("mock test surface cannot dispatch or activate live workflows", () => {
   assert.match(panel, /data\.sideEffectsPerformed !== false/);
   assert.match(panel, /data\.result\?\.sideEffectsPerformed !== false/);
   assert.match(panel, /data\.persisted !== true/);
-  const livePanel = read("../app/dashboard/workflows/[workflowId]/run-test-panel.tsx");
+  const livePanel = read("../app/dashboard/workflows/[workflowId]/safe-mock-test-panel.tsx");
   assert.match(livePanel, /window\.confirm/);
   assert.match(livePanel, /workflowStatus !== "active"/);
   assert.match(livePanel, /\/dispatch/);
