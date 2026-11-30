@@ -293,6 +293,8 @@ export async function POST(request: NextRequest) {
         providerStatus: status,
         ...(attempt.providerReason ? { providerReason: attempt.providerReason } : {}),
         ...(attempt.providerType ? { providerType: attempt.providerType } : {}),
+        ...(attempt.providerParam ? { providerParam: attempt.providerParam } : {}),
+        ...(attempt.providerMessageCategory ? { providerMessageCategory: attempt.providerMessageCategory } : {}),
         ...(attempt.providerRequestId ? { providerRequestId: attempt.providerRequestId } : {}),
         stage,
         ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
