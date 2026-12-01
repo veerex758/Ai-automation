@@ -1,7 +1,7 @@
 import { AIProviderError, classifyProviderError, normalizeProviderError } from "../errors";
 import { parseStructuredJson } from "../validation/workflow-schema";
 import { normalizeAIUsage, EMPTY_AI_USAGE } from "../usage";
-import { getProviderRateLimitTokens, measureSerializedAIRequest } from "../context-budget";
+import { measureSerializedAIRequest } from "../context-budget";
 import type {
   AIProvider, AIRequestContext, AIResult, AIUsage, AITextRequest,
   AIStructuredRequest, AIToolRequest, AIToolOutput, AIToolCall,
@@ -17,7 +17,7 @@ function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIReques
     estimatedInputTokens: budget.estimatedInputTokens,
     ...(budget.contextWindowTokens !== undefined ? { contextWindowTokens: budget.contextWindowTokens } : {}),
     ...(budget.maxSafeInputTokens !== undefined ? { maxSafeInputTokens: budget.maxSafeInputTokens } : {}),
-    ...(budget.providerRequestTokenLimit !== undefined ? { providerRequestTokenLimit: budget.providerRequestTokenLimit } : {}),
+    ...(budget.contextUtilizationLimit !== undefined ? { contextUtilizationLimit: budget.contextUtilizationLimit } : {}),
   };
 }
 
@@ -74,7 +74,6 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
       model,
       serializedBody,
       outputTokenBudget,
-      getProviderRateLimitTokens("groq", model, env),
     );
     const sizingFields = requestBudgetFields(requestBudget);
     let timedOut = false;
@@ -90,7 +89,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           code: "AI_REQUEST_TOO_LARGE",
           status: 413,
           providerModel: model,
-          message: "AI request exceeds the model context or configured account TPM budget.",
+          message: "AI request exceeds the model's conservative safe input budget.",
         });
         reportAttempt(context, {
           provider: "groq", model, attempt, status: 413, stage: context.stage,
