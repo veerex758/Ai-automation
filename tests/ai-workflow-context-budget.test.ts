@@ -363,7 +363,7 @@ test("ID-only planning is marked for mandatory schema completion", async () => {
       maxSafeInputTokens: 17_000,
       fitsContext: systemPrompt.includes("TWO-STAGE PLANNING"),
     }],
-    onPromptMeasure: (measurement: typeof measurements[number]) => measurements.push(measurement),
+    onPromptMeasure: (measurement: typeof measurements[number]) => { measurements.push(measurement); },
     gatewayGenerateStructured: async () => ({
       parsed: {
         registrySteps: [{
