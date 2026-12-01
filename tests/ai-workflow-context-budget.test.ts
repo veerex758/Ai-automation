@@ -867,11 +867,13 @@ test("planner compacts for the primary provider before accepting a larger fallba
     env: { NODE_ENV: "test" },
     getRequestBudgets: () => {
       budgetCall += 1;
-      const primaryFits = budgetCall > 1;
+      const groqBytesByPass = [100_000, 45_000, 60_000, 55_000];
+      const groqRequestBytes = groqBytesByPass[budgetCall - 1] ?? 100_000;
+      const primaryFits = groqRequestBytes <= GROQ_GPT_OSS_MAX_REQUEST_BYTES;
       return [
         {
           provider: "groq", model: "openai/gpt-oss-120b",
-          requestBytes: primaryFits ? 50_000 : 100_000,
+          requestBytes: groqRequestBytes,
           estimatedInputTokens: 20_000, outputTokenBudget: 2200,
           contextWindowTokens: 131_072, contextUtilizationLimit: 0.65,
           maxSafeInputTokens: 82_484, maxRequestBytes: 64_000,
@@ -915,6 +917,8 @@ test("planner compacts for the primary provider before accepting a larger fallba
   assert.equal(selectedBudget.preferredProvider, "groq");
   assert.equal(selectedBudget.fitsPreferredProvider, true);
   assert.equal(selectedBudget.requestBudgets.find((budget) => budget.provider === "groq")?.fitsContext, true);
+  assert.equal(selectedBudget.requestBudgets.find((budget) => budget.provider === "groq")?.requestBytes, 45_000,
+    "planner must choose the smallest candidate that fits Groq, not just the first fitting candidate");
 });
 
 
