@@ -83,11 +83,12 @@ for (const candidate of providers) {
       assert.ok(selectedRequest, "the selected prompt must reach the provider gateway");
       assert.equal(measurements.length, 4, "all planner compaction passes must be measured");
       assert.ok(measurements.every((measurement) => measurement.requestBudgets.length === 1));
-      assert.equal(result.promptContextBudget.pass, measurements.find((measurement) => measurement.fitsAtLeastOneModel)?.pass);
+      const selectedBudget = result.promptContextBudget!;
+      assert.equal(selectedBudget.pass, measurements.find((measurement) => measurement.fitsAtLeastOneModel)?.pass);
       assert.equal(result.saved, false);
       assert.equal(result.executed, false);
-      assert.ok(result.promptContextBudget.systemPromptBytes > 0);
-      const budget = result.promptContextBudget.requestBudgets[0] as unknown as Record<string, unknown>;
+      assert.ok(selectedBudget.systemPromptBytes > 0);
+      const budget = selectedBudget.requestBudgets[0] as unknown as Record<string, unknown>;
       assert.equal(budget.provider, candidate.provider);
       assert.equal(budget.model, candidate.model);
       assert.ok(Number(budget.preflightSerializedBytes) > 0);
