@@ -37,10 +37,14 @@ const PROVIDER_DEFAULTS: Record<AIProviderId, {
   softTokensPerMinute: number;
   softRequestsPerMinute: number;
 }> = {
-  // These are Rexnora-side conservative scheduling defaults, not provider-plan
-  // quotas. Workspace operators may override them for the actual account tier.
-  groq: { intervalMs: 2_500, backoffMs: 30_000, softTokensPerMinute: 60_000, softRequestsPerMinute: 4 },
-  cloudflare: { intervalMs: 1_000, backoffMs: 15_000, softTokensPerMinute: 45_000, softRequestsPerMinute: 3 },
+  // Rexnora-side soft caps, not a claim about an individual account's entitlement.
+  // Groq's published Developer-plan base for GPT-OSS 120B is 8K TPM / 30 RPM;
+  // leave headroom and let each workspace override this from its Limits page.
+  // Cloudflare publishes text-generation RPM limits (300 default, lower for
+  // certain paid models), but no general TPM cap for this model. Its token cap
+  // below is an independent Rexnora workload guard, not a Cloudflare quota.
+  groq: { intervalMs: 2_500, backoffMs: 30_000, softTokensPerMinute: 7_500, softRequestsPerMinute: 20 },
+  cloudflare: { intervalMs: 1_000, backoffMs: 15_000, softTokensPerMinute: 300_000, softRequestsPerMinute: 60 },
   gemini: { intervalMs: 500, backoffMs: 5_000, softTokensPerMinute: 120_000, softRequestsPerMinute: 10 },
 };
 
