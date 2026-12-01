@@ -77,7 +77,7 @@ export function createCloudflareProvider(options: { env?: CloudflareEnv; fetchIm
     context.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      if (requestBudget.contextWindowTokens !== undefined && !requestBudget.fitsContext) {
+      if (!requestBudget.fitsContext) {
         const error = new AIProviderError({
           provider: "cloudflare",
           code: "AI_REQUEST_TOO_LARGE",
