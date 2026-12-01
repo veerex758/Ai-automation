@@ -1660,13 +1660,14 @@ test("Groq GPT-OSS keeps JSON Object Mode and omits unsupported reasoning_format
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     },
   });
-  const result = await provider.generateStructured({ prompt: "Return JSON.", maxOutputTokens: 100 }, context);
+  const result = await provider.generateStructured({ prompt: "Return JSON." }, context);
   assert.deepEqual(result.output, { registrySteps: [], edges: [] });
   assert.deepEqual(requestBody?.response_format, { type: "json_object" });
   assert.equal(requestBody?.include_reasoning, false);
   assert.equal(requestBody?.reasoning_effort, "medium");
   assert.equal(requestBody?.reasoning_format, undefined);
   assert.equal(requestBody?.temperature, 0.6);
+  assert.equal(requestBody?.max_completion_tokens, 4096);
   const messages = requestBody?.messages as Array<{ role: string; content: string }>;
   assert.equal(messages.length, 1);
   assert.equal(messages[0].role, "user");
