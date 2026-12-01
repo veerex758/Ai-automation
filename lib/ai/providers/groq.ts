@@ -170,28 +170,21 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     }
   }
 
-  function messages(request: AITextRequest, systemPrompt = request.systemPrompt): Array<Record<string, string>> {
+  function messages(
+    request: AITextRequest,
+    systemPrompt = request.systemPrompt,
+    mergeSystemIntoUser = false,
+  ): Array<Record<string, string>> {
+    if (mergeSystemIntoUser) {
+      return [{
+        role: "user",
+        content: [systemPrompt, request.prompt].filter((part) => part?.trim().length > 0).join("\n\n"),
+      }];
+    }
     return [
       ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
       { role: "user", content: request.prompt },
     ];
-  }
-
-  /**
-   * GPT-OSS on Groq is optimized for user-message instructions. Keep the
-   * complete planning contract in one user message instead of sending a
-   * system role, while retaining ordinary chat roles for other Groq models.
-   */
-  function structuredMessages(
-    request: AIStructuredRequest,
-    systemPrompt: string,
-    isGPTOSS: boolean,
-  ): Array<Record<string, string>> {
-    if (!isGPTOSS) return messages({ ...request, systemPrompt });
-    return [{
-      role: "user",
-      content: [systemPrompt, request.prompt].filter((part) => part.trim().length > 0).join("\n\n"),
-    }];
   }
 
   function contentFrom(payload: Record<string, unknown>): { text: string; finishReason?: string; toolCalls: AIToolCall[] } {
@@ -286,7 +279,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
         // reasoning field with the documented include_reasoning flag.
         response_format: { type: "json_object" },
         ...(isGPTOSS ? { include_reasoning: false, reasoning_effort: "medium" } : {}),
-        messages: structuredMessages(input, structuredInstructions, isGPTOSS),
+        messages: messages({ ...input, systemPrompt: structuredInstructions }, structuredInstructions, isGPTOSS),
       }, context, input.model);
       try {
         const content = contentFrom(result.payload);
