@@ -714,6 +714,8 @@ export async function POST(request: NextRequest) {
       errorCode: code,
       ...(error && typeof error === "object" && "promptContextBudget" in error
         ? { promptContextBudget: (error as { promptContextBudget?: unknown }).promptContextBudget } : {}),
+      ...(error && typeof error === "object" && "validationIssues" in error
+        ? { validationIssues: (error as { validationIssues?: unknown }).validationIssues } : {}),
     }, { status: mapped.status });
     if (error && typeof error === "object" && "retryAfterMs" in error) {
       const retryAfterMs = Number((error as { retryAfterMs?: unknown }).retryAfterMs);
