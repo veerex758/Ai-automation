@@ -193,11 +193,7 @@ async function runBusinessOutcome(
   let outputTokens = 0;
   let requestCount = 0;
   const usageByModel = new Map<string, ProviderModelUsage>();
-  const result = await generateWorkflow({
-    prompt: benchmarkCase.prompt,
-    nodeCatalog: getExecutableNodeCatalog(),
-    mode: "registry",
-    onProviderAttempt: (attempt: AIProviderAttempt) => {
+  const onProviderAttempt = (attempt: AIProviderAttempt) => {
       requestCount += 1;
       const hasInputUsage = Number.isSafeInteger(attempt.inputTokens) && (attempt.inputTokens ?? -1) >= 0;
       const hasOutputUsage = Number.isSafeInteger(attempt.outputTokens) && (attempt.outputTokens ?? -1) >= 0;
@@ -236,7 +232,12 @@ async function runBusinessOutcome(
         });
         if (providerFailures.length > 100) providerFailures.shift();
       }
-    },
+  };
+  const result = await generateWorkflow({
+    prompt: benchmarkCase.prompt,
+    nodeCatalog: getExecutableNodeCatalog(),
+    mode: "registry",
+    onProviderAttempt,
     gatewayGenerateStructured: async (requestArgs: {
       task: "workflow_generation" | "workflow_schema_repair";
       stage: "business_outcome" | "schema_repair";
