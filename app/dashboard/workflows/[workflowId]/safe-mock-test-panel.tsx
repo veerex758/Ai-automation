@@ -173,7 +173,7 @@ export default function SafeMockTestPanel({
   async function checkIntegrationReadiness(): Promise<IntegrationCheck[]> {
     setIntegrationCheckError("");
     const requiredProviders = [...new Set(definition.nodes
-      .filter((node) => node.type === "action")
+      .filter((node) => node.type === "trigger" || node.type === "action")
       .map((node) => integrationProviderForNode(node, registryCatalog))
       .filter((provider): provider is string => Boolean(provider)))];
 
