@@ -236,6 +236,7 @@ export function createCloudflareProvider(options: { env?: CloudflareEnv; fetchIm
       totalTokens: result.usage.totalTokens,
       ...(result.usage.providerCostUsd !== undefined ? { providerCostUsd: result.usage.providerCostUsd } : {}),
       ...(code ? { errorCode: code } : {}),
+      ...(error instanceof AIProviderError && error.validationIssues?.length ? { validationIssues: error.validationIssues } : {}),
       fallbackUsed: context.fallbackUsed === true,
     });
   }
