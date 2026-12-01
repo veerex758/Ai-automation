@@ -6,6 +6,7 @@ import type { AIProviderRegistry } from "./registry";
 import { SupabaseAIModelQualityStore } from "./quality/store";
 import { applyQualityAwareRouting } from "./quality/routing";
 import { routeAIRequests } from "./router";
+import type { AIRoute } from "./router";
 import { claimProviderAttempt, DEFAULT_AI_RETRY_POLICY, withProviderRetries } from "./retry";
 import { EMPTY_AI_USAGE } from "./usage";
 import { estimateInputTokenUpperBound, measureSerializedAIRequest, modelCanFitRequest } from "./context-budget";
@@ -208,18 +209,33 @@ export function createAIGateway(
     env.NODE_ENV === "test" ? undefined : new SupabaseAIModelQualityStore()
   );
 
+  const routePlanCache = new Map<string, Promise<AIRoute[]>>();
   async function resolveRoutes(task: AIRequestContext["task"], excludedProviders: AIProviderId[] = []) {
-    const baseRoutes = routeAIRequests(task, registry, env, excludedProviders);
-    // Production applies persistent qualification before choosing any fallback.
-    return qualityStore
-      ? applyQualityAwareRouting(
-        baseRoutes,
-        task,
-        qualityStore,
-        env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true",
-        (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase() as AIProviderId,
-      )
-      : baseRoutes;
+    const excluded = [...new Set(excludedProviders)].sort();
+    const cacheKey = task + ":" + excluded.join(",");
+    let routePlan = routePlanCache.get(cacheKey);
+    if (!routePlan) {
+      routePlan = (async () => {
+        const baseRoutes = routeAIRequests(task, registry, env, excluded);
+        // Production applies persistent qualification before choosing any fallback.
+        return qualityStore
+          ? applyQualityAwareRouting(
+            baseRoutes,
+            task,
+            qualityStore,
+            env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true",
+            (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase() as AIProviderId,
+          )
+          : baseRoutes;
+      })();
+      routePlanCache.set(cacheKey, routePlan);
+    }
+    try {
+      return await routePlan;
+    } catch (error) {
+      routePlanCache.delete(cacheKey);
+      throw error;
+    }
   }
 
   async function execute<T>(
