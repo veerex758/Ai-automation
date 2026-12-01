@@ -103,6 +103,7 @@ export async function POST(request: NextRequest) {
   let latestAttempt: AIProviderAttempt | undefined;
   let resultModel = "";
   let resultUsage: AIUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  let providerFallbackUsed = false;
   const promptBudgetMeasurements: Array<Record<string, unknown>> = [];
   const startedAt = Date.now();
 
@@ -166,7 +167,7 @@ export async function POST(request: NextRequest) {
         prompt: requestArgs.prompt,
         maxOutputTokens: 2_200,
         ...(requestArgs.task === "workflow_generation" ? {
-          validate: (value: unknown, selectedProvider: string) => validateWorkflowPlannerEnvelope(
+          validate: (value, selectedProvider) => validateWorkflowPlannerEnvelope(
             value, "registry", selectedProvider || (provider as AIProviderId),
           ),
         } : {}),
@@ -177,6 +178,7 @@ export async function POST(request: NextRequest) {
         onProviderAttempt: (attempt) => { latestAttempt = attempt; },
       });
       resultModel = response.model;
+      providerFallbackUsed = providerFallbackUsed || response.fallbackUsed;
       resultUsage = {
         inputTokens: resultUsage.inputTokens + response.usage.inputTokens,
         outputTokens: resultUsage.outputTokens + response.usage.outputTokens,
@@ -280,7 +282,7 @@ export async function POST(request: NextRequest) {
       edgeCount: generated.edges.length,
       graphValidated: true,
       promptBudgetMeasurements,
-      fallbackUsed: generated.providerFallbackUsed === true,
+      fallbackUsed: providerFallbackUsed,
       usage: {
         inputTokens: resultUsage.inputTokens,
         outputTokens: resultUsage.outputTokens,
@@ -299,6 +301,7 @@ export async function POST(request: NextRequest) {
       success: false,
       provider,
       model: resultModel || (typeof error.providerModel === "string" ? error.providerModel : undefined),
+      promptBudgetMeasurements,
       billingMode,
       credentialSource: billingMode === "byok" ? "workspace" : "rexnora",
       sampleId: sample.id,
