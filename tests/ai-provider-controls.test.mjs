@@ -260,10 +260,11 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /buildWorkspaceAIProviderEnvironment\(process\.env, "byok", credentials\)/);
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
-  assert.match(route, /mapLimit\(cases\.slice\(0, 10\), 10/);
-  assert.match(route, /secondWaveJobs/);
-  assert.match(route, /mapLimit\(secondWaveJobs, 10/);
+  assert.match(route, /firstWaveJobs/);
+  assert.match(route, /mapLimit\(firstWaveJobs, 13/);
+  assert.match(route, /mapLimit\([\s\S]*cases\.slice\(10\)[\s\S]*10/);
   assert.match(route, /cases\.slice\(0, 3\)/);
+  assert.doesNotMatch(route, /secondWaveJobs/);
   assert.match(route, /new InMemoryCircuitBreakerStore\(\), providerFailures/);
   assert.doesNotMatch(route, /SupabaseCircuitBreakerStore/);
   assert.match(route, /timeoutMs: 25_000/);
