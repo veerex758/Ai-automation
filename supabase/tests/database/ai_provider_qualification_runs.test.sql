@@ -32,17 +32,13 @@ select ok(
   'one active qualification run per workspace/provider is enforced by a unique index'
 );
 
-select has_function(
-  'public',
-  'claim_ai_provider_qualification_run',
-  array['uuid','uuid','integer'],
+select ok(
+  to_regprocedure('public.claim_ai_provider_qualification_run(uuid,uuid,integer)') is not null,
   'qualification run leases are claimed atomically'
 );
 
-select has_function(
-  'public',
-  'append_ai_provider_qualification_batch',
-  array['uuid','uuid','uuid','integer','integer','integer','jsonb','jsonb','jsonb','jsonb','timestamp with time zone'],
+select ok(
+  to_regprocedure('public.append_ai_provider_qualification_batch(uuid,uuid,uuid,integer,integer,integer,jsonb,jsonb,jsonb,jsonb,timestamp with time zone)') is not null,
   'qualification batches advance the persisted cursor atomically'
 );
 
