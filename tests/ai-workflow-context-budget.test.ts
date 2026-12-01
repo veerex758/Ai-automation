@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getExecutableNodeCatalog } from "../nodes/registry";
+import { measureSerializedAIRequest } from "../lib/ai/context-budget";
+
+const providers = [
+  { provider: "gemini" as const, model: "gemini-3.8-flash" },
+  { provider: "groq" as const, model: "openai/gpt-oss-120b" },
+  { provider: "cloudflare" as const, model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+] as const;
+
+const planner = {
+  registrySteps: [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
+  ],
+  edges: [],
+};
+
+for (const candidate of providers) {
+  for (const scenario of [
+    { name: "normal", starterType: "", prompt: "When a new customer enquiry arrives, qualify it, route it for approval and notify the assigned team." },
+    { name: "real-estate starter", starterType: "real_estate", prompt: "Qualify new buyer enquiries, check WhatsApp consent, notify the agency and sync the verified contact to Pipedrive." },
+  ]) {
+    test("real executable catalog fits " + candidate.provider + " for " + scenario.name, async () => {
+      const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+      const nodeCatalog = getExecutableNodeCatalog();
+      assert.ok(nodeCatalog.length > 0, "the real executable registry must not be empty");
+      const measurements: Array<{
+        pass: string;
+        systemPromptBytes: number;
+        requestBudgets: Array<Record<string, unknown>>;
+        fitsAtLeastOneModel: boolean;
+      }> = [];
+      let selectedRequest: { systemPrompt: string; prompt: string } | undefined;
+
+      const result = await generateWorkflow({
+        prompt: scenario.prompt,
+        nodeCatalog,
+        mode: "registry",
+        starterType: scenario.starterType,
+        crmProvider: "pipedrive",
+        env: { NODE_ENV: "test" },
+        getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+          systemPrompt: string;
+          prompt: string;
+          maxOutputTokens: number;
+        }) => {
+          const serialized = JSON.stringify({
+            model: candidate.model,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: prompt },
+            ],
+          });
+          return [{
+            provider: candidate.provider,
+            model: candidate.model,
+            ...measureSerializedAIRequest(candidate.provider, candidate.model, serialized, maxOutputTokens),
+          }];
+        },
+        onPromptMeasure: (measurement: typeof measurements[number]) => {
+          measurements.push(measurement);
+        },
+        gatewayGenerateStructured: async ({ systemPrompt, prompt }: {
+          systemPrompt: string;
+          prompt: string;
+        }) => {
+          selectedRequest = { systemPrompt, prompt };
+          return {
+            parsed: planner,
+            modelUsed: candidate.model,
+            fallbackUsed: false,
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          };
+        },
+      });
+
+      assert.ok(selectedRequest, "the selected prompt must reach the provider gateway");
+      assert.ok(measurements.length >= 1 && measurements.length <= 4);
+      assert.equal(measurements.at(-1)?.fitsAtLeastOneModel, true);
+      assert.equal(result.planningMode, measurements.at(-1)?.pass);
+      assert.equal(result.saved, false);
+      assert.equal(result.executed, false);
+      assert.ok(result.promptContextBudget.systemPromptBytes > 0);
+      const budget = result.promptContextBudget.requestBudgets[0] as Record<string, number>;
+      assert.equal(budget.provider, candidate.provider);
+      assert.equal(budget.model, candidate.model);
+      assert.ok(budget.preflightSerializedBytes > 0);
+      assert.ok(budget.estimatedInputTokens > 0);
+      assert.equal(budget.fitsContext, true);
+      if (result.planningMode === "two-stage") {
+        assert.equal(result.requiresSchemaRepair, true);
+      } else {
+        assert.equal(result.requiresSchemaRepair, false);
+      }
+      if (scenario.starterType === "real_estate") {
+        assert.match(selectedRequest.systemPrompt, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
+        assert.match(selectedRequest.systemPrompt, /timestamped recorded consent/);
+        assert.match(selectedRequest.systemPrompt, /selected CRM provider is pipedrive/);
+      }
+    });
+  }
+}
+
+test("planner preserves AI_CONTEXT_TOO_LARGE when no real model budget fits any compaction pass", async () => {
+  const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const error = await generateWorkflow({
+    prompt: "Create a safe workflow.",
+    nodeCatalog: getExecutableNodeCatalog(),
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: () => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: 100_000,
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: false,
+    }],
+    gatewayGenerateStructured: async () => assert.fail("No provider request should be sent when all candidate budgets fail"),
+  }).then(() => null).catch((caught: unknown) => caught);
+
+  assert.ok(error instanceof Error);
+  assert.equal(error.message, "AI_CONTEXT_TOO_LARGE");
+  assert.equal((error as Error & { code?: string }).code, "AI_CONTEXT_TOO_LARGE");
+  assert.equal((error as Error & { promptContextBudget?: { pass?: string } }).promptContextBudget?.pass, "two-stage");
+});
