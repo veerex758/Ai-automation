@@ -23,6 +23,7 @@ export type QualificationSchedule = {
   observedTokensLastMinute: number;
   observedRequestsLastMinute: number;
   projectedTokensNextRequest: number;
+  requestExceedsSoftTokenLimit: boolean;
   quotaWaitMs: number;
   retryAfterMs: number;
   rateLimitStreak: number;
@@ -81,7 +82,8 @@ export function getQualificationSchedule(
   // clears an earlier 429 streak; otherwise use persisted failure diagnostics
   // for legacy run rows created before attempt events were stored.
   const orderedAttemptEvents = usage
-    .filter((entry) => entry.status !== undefined || entry.errorCode !== undefined)
+    .filter((entry) => Number.isFinite(Date.parse(entry.observedAt)) &&
+      (entry.status !== undefined || entry.errorCode !== undefined))
     .slice()
     .sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt));
   let rateLimitStreak = 0;
@@ -109,29 +111,40 @@ export function getQualificationSchedule(
     ? Math.max(retryAfterMs, exponentialBackoffMs)
     : 0;
 
-  const recentUsage = usage.flatMap((entry) => {
+  const validUsage = usage.flatMap((entry) => {
     const observedAt = Date.parse(entry.observedAt);
-    if (!Number.isFinite(observedAt) || observedAt > nowMs || nowMs - observedAt >= 60_000) return [];
+    if (!Number.isFinite(observedAt) || observedAt > nowMs) return [];
     const inputTokens = Number.isSafeInteger(entry.inputTokens) ? Math.max(0, entry.inputTokens) : 0;
     const outputTokens = Number.isSafeInteger(entry.outputTokens) ? Math.max(0, entry.outputTokens) : 0;
     const requests = Number.isSafeInteger(entry.requests) ? Math.max(0, entry.requests) : 0;
     return [{ observedAt, tokens: inputTokens + outputTokens, requests }];
   }).sort((a, b) => a.observedAt - b.observedAt);
+  const recentUsage = validUsage.filter((entry) => nowMs - entry.observedAt < 60_000);
 
-  let observedTokensLastMinute = recentUsage.reduce((sum, entry) => sum + entry.tokens, 0);
-  let observedRequestsLastMinute = recentUsage.reduce((sum, entry) => sum + entry.requests, 0);
-  const projectedTokensNextRequest = observedRequestsLastMinute > 0
-    ? Math.ceil(observedTokensLastMinute / observedRequestsLastMinute)
+  const observedTokensLastMinute = recentUsage.reduce((sum, entry) => sum + entry.tokens, 0);
+  const observedRequestsLastMinute = recentUsage.reduce((sum, entry) => sum + entry.requests, 0);
+
+  // Forecast the next request using the latest five attempts even after those
+  // events age out of the rolling window. Waiting clears prior TPM/RPM use; it
+  // cannot make a single request larger than the configured soft TPM fit.
+  const forecastUsage = validUsage.slice(-5);
+  const forecastTokens = forecastUsage.reduce((sum, entry) => sum + entry.tokens, 0);
+  const forecastRequests = forecastUsage.reduce((sum, entry) => sum + entry.requests, 0);
+  const projectedTokensNextRequest = forecastRequests > 0
+    ? Math.ceil(forecastTokens / forecastRequests)
     : 0;
+  const requestExceedsSoftTokenLimit = projectedTokensNextRequest > softTokensPerMinute;
 
   let projectedTokens = observedTokensLastMinute + projectedTokensNextRequest;
   let projectedRequests = observedRequestsLastMinute + 1;
   let quotaWaitMs = 0;
-  for (const entry of recentUsage) {
-    if (projectedTokens <= softTokensPerMinute && projectedRequests <= softRequestsPerMinute) break;
-    projectedTokens = Math.max(0, projectedTokens - entry.tokens);
-    projectedRequests = Math.max(0, projectedRequests - entry.requests);
-    quotaWaitMs = Math.max(quotaWaitMs, Math.max(0, entry.observedAt + 60_000 - nowMs));
+  if (!requestExceedsSoftTokenLimit) {
+    for (const entry of recentUsage) {
+      if (projectedTokens <= softTokensPerMinute && projectedRequests <= softRequestsPerMinute) break;
+      projectedTokens = Math.max(0, projectedTokens - entry.tokens);
+      projectedRequests = Math.max(0, projectedRequests - entry.requests);
+      quotaWaitMs = Math.max(quotaWaitMs, Math.max(0, entry.observedAt + 60_000 - nowMs));
+    }
   }
 
   return {
@@ -141,6 +154,7 @@ export function getQualificationSchedule(
     observedTokensLastMinute,
     observedRequestsLastMinute,
     projectedTokensNextRequest,
+    requestExceedsSoftTokenLimit,
     quotaWaitMs,
     retryAfterMs,
     rateLimitStreak,
