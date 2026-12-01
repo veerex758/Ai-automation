@@ -262,6 +262,7 @@ test("Groq GPT-OSS structured output disables reasoning with the supported flag 
 test("full model qualification runs the 20 real Business outcome samples plus three recovery probes", () => {
   const route = read("app/api/operations/providers/qualify/route.ts");
   const page = read("app/dashboard/operations/providers/page.tsx");
+  const scheduler = read("lib/ai/quality/provider-scheduler.ts");
   assert.match(route, /const providers = new Set<AIProviderId>\(\["gemini", "groq", "cloudflare"\]\)/);
   assert.match(route, /getWorkspaceAIProviderCredentials/);
   assert.match(route, /credentials\.status\[providerId\]\.verified/);
@@ -293,8 +294,8 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /runSample\(cases\[nextSampleIndex\]!\)/);
   assert.match(route, /runRecoveryProbe\(cases\[nextRecoveryCount\]!\)/);
   assert.match(route, /retryAfterMs/);
-  assert.match(route, /AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS/);
-  assert.match(route, /AI_QUALIFICATION_GROQ_429_BACKOFF_MS/);
+  assert.match(scheduler, /AI_QUALIFICATION_.*_MIN_INTERVAL_MS/);
+  assert.match(scheduler, /AI_QUALIFICATION_.*_429_BACKOFF_MS/);
   assert.doesNotMatch(route, /mapLimit|firstWaveJobs|secondWaveJobs/);
   assert.match(route, /providerFailures: combinedFailures/);
   assert.match(route, /validationIssues/);
