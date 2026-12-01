@@ -268,7 +268,7 @@ test("provider preflight serializers exactly match dispatched structured request
       candidate.providerId,
       candidate.model,
       preflightBody,
-      request.maxOutputTokens,
+      request.maxOutputTokens ?? 2200,
     );
     assert.ok(budget.requestBytes > 0, candidate.name + " should report serialized bytes");
     assert.ok(budget.estimatedInputTokens > 0, candidate.name + " should report estimated input tokens");
