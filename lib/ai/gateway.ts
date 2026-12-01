@@ -135,10 +135,12 @@ function providerContext(
 ): AIRequestContext {
   return {
     ...context,
-    // Cloudflare's prior 16s x 3 retry policy could consume almost the whole
-    // 54s workflow deadline before another qualified provider was attempted.
+    // User-facing generation keeps Cloudflare to one 9s attempt. Only the
+    // server-side, operator-triggered qualification route may opt into a
+    // longer single attempt; it has its own 60s route budget and no fallback.
     timeoutMs: provider === "cloudflare"
-      ? Math.min(context.timeoutMs ?? 9_000, 9_000)
+      ? Math.min(context.timeoutMs ?? (context.qualificationProbe ? 25_000 : 9_000),
+          context.qualificationProbe ? 25_000 : 9_000)
       : context.timeoutMs,
     fallbackUsed,
     onProviderAttempt: (attempt) => {
