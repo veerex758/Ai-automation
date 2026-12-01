@@ -483,6 +483,38 @@ export async function POST(request: NextRequest) {
     requestCount: number;
   };
 
+  const recordSafeFailure = (caught: unknown, model: string, stage: string) => {
+    const value = caught && typeof caught === "object"
+      ? caught as {
+        code?: unknown; message?: unknown; status?: unknown; providerStatus?: unknown;
+        providerParam?: unknown; providerMessageCategory?: unknown; providerMessageCode?: unknown;
+        providerReason?: unknown; providerRequestId?: unknown; providerModel?: unknown;
+        requestBytes?: unknown; estimatedInputTokens?: unknown;
+      }
+      : {};
+    const rawCode = value.code;
+    const errorCode = caught instanceof AIProviderError ? caught.code
+      : typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode) ? rawCode
+        : caught instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(caught.message)
+          ? caught.message : "AI_BENCHMARK_SAMPLE_FAILED";
+    const status = Number(value.providerStatus ?? value.status);
+    const failure: SafeProviderFailure = {
+      model: typeof value.providerModel === "string" ? value.providerModel : model,
+      errorCode,
+      ...(Number.isSafeInteger(status) ? { status } : {}),
+      ...(typeof value.providerParam === "string" ? { providerParam: value.providerParam } : {}),
+      ...(typeof value.providerMessageCategory === "string" ? { providerMessageCategory: value.providerMessageCategory } : {}),
+      ...(typeof value.providerMessageCode === "string" ? { providerMessageCode: value.providerMessageCode } : {}),
+      ...(typeof value.providerReason === "string" ? { providerReason: value.providerReason } : {}),
+      ...(typeof value.providerRequestId === "string" ? { providerRequestId: value.providerRequestId } : {}),
+      ...(Number.isSafeInteger(value.requestBytes) ? { requestBytes: Number(value.requestBytes) } : {}),
+      ...(Number.isSafeInteger(value.estimatedInputTokens) ? { estimatedInputTokens: Number(value.estimatedInputTokens) } : {}),
+      stage,
+    };
+    providerFailures.push(failure);
+    if (providerFailures.length > 100) providerFailures.shift();
+  };
+
   const runSample = async (benchmarkCase: AIQualityCase): Promise<SampleResult> => {
     const sampleStartedAt = Date.now();
     try {
@@ -494,21 +526,7 @@ export async function POST(request: NextRequest) {
         promptBudgetMeasurements, false, qualificationDeadlineAt,
       );
     } catch (caught) {
-      const rawCode = caught && typeof caught === "object" && "code" in caught
-        ? (caught as { code?: unknown }).code : undefined;
-      const errorCode = caught instanceof AIProviderError ? caught.code
-        : typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode) ? rawCode
-          : caught instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(caught.message) ? caught.message
-            : "AI_BENCHMARK_SAMPLE_FAILED";
-      providerFailures.push({
-        model: selectedModel,
-        errorCode,
-        ...(caught && typeof caught === "object" && "providerStatus" in caught &&
-          Number.isSafeInteger((caught as { providerStatus?: unknown }).providerStatus)
-          ? { status: Number((caught as { providerStatus: number }).providerStatus) } : {}),
-        stage: "business_outcome",
-      });
-      if (providerFailures.length > 100) providerFailures.shift();
+      recordSafeFailure(caught, selectedModel, "business_outcome");
       return {
         observation: {
           schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false,
@@ -527,14 +545,16 @@ export async function POST(request: NextRequest) {
         providerFailures, promptBudgetMeasurements, true, qualificationDeadlineAt,
       );
       return true;
-    } catch {
+    } catch (firstFailure) {
+      recordSafeFailure(firstFailure, selectedModel, "recovery_probe");
       try {
         await runBusinessOutcome(
           provider, env, benchmarkCase, workspaceId, recoveryCircuit,
           providerFailures, promptBudgetMeasurements, false, qualificationDeadlineAt,
         );
         return true;
-      } catch {
+      } catch (recoveryFailure) {
+        recordSafeFailure(recoveryFailure, selectedModel, "recovery_probe");
         return false;
       }
     }
