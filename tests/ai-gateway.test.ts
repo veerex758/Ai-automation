@@ -1745,3 +1745,46 @@ test("Cloudflare rejects an oversized business-outcome prompt before network I/O
   assert.equal(calls, 0);
   assert.deepEqual(diagnostics, [{ status: 413, errorCode: "AI_REQUEST_TOO_LARGE" }]);
 });
+
+test("Cloudflare HTTP 413 is not retried against the same oversized request", async () => {
+  let calls = 0;
+  const cloudflareEnv = {
+    NODE_ENV: "test",
+    CLOUDFLARE_ACCOUNT_ID: "c".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+    CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  };
+  const registry = new AIProviderRegistry();
+  registry.register(createCloudflareProvider({
+    env: cloudflareEnv,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "request body too large" } }), {
+        status: 413, headers: { "Content-Type": "application/json" },
+      });
+    },
+  }));
+  const gateway = createAIGateway(registry, {
+    ...cloudflareEnv,
+    AI_PRIMARY_PROVIDER: "cloudflare",
+    AI_FAILOVER_ORDER: "",
+    AI_AUTO_FALLBACK_ENABLED: "false",
+  }, new InMemoryCircuitBreakerStore());
+  const deadlineAt = Date.now() + 5_000;
+  await assert.rejects(
+    gateway.generateStructured(
+      { systemPrompt: "Compact business outcome planner.", prompt: "Create a safe two-step plan.", maxOutputTokens: 100 },
+      {
+        ...context,
+        stage: "business_outcome",
+        attemptBudget: {
+          remainingProviderAttempts: 3, totalProviderAttempts: 0,
+          maxProviderAttempts: 3, maxAttemptsPerProvider: 3, deadlineAt,
+        },
+        deadlineAt,
+      },
+    ),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE",
+  );
+  assert.equal(calls, 1);
+});
