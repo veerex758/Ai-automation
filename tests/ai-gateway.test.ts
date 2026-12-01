@@ -1364,8 +1364,9 @@ test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict loc
     },
   }, context);
   assert.equal(sent?.temperature, 0.6);
-  assert.equal(sent?.response_format, undefined);
-  assert.equal(sent?.reasoning_format, "hidden");
+  assert.deepEqual(sent?.response_format, { type: "json_object" });
+  assert.equal(sent?.include_reasoning, false);
+  assert.equal(sent?.reasoning_format, undefined);
   const messages = sent?.messages as Array<{ role: string; content: string }>;
   assert.match(messages[0].content, /exactly one valid JSON object/i);
   assert.equal(result.output && typeof result.output, "object");
@@ -1602,7 +1603,8 @@ test("provider measures the exact serialized body and blocks over-budget request
     model,
     temperature: 0.6,
     max_completion_tokens: 2_200,
-    reasoning_format: "hidden",
+    response_format: { type: "json_object" },
+    include_reasoning: false,
     messages: [{
       role: "system",
       content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
@@ -1640,7 +1642,7 @@ test("provider success telemetry includes exact request size, token estimate and
   assert.ok((attempt?.maxSafeInputTokens ?? 0) < 131_072);
 });
 
-test("Groq GPT-OSS uses JSON-only instructions without the unsupported response_format parameter", async () => {
+test("Groq GPT-OSS keeps JSON Object Mode and omits unsupported reasoning_format", async () => {
   let requestBody: Record<string, unknown> | undefined;
   const provider = createGroqProvider({
     env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
@@ -1654,8 +1656,9 @@ test("Groq GPT-OSS uses JSON-only instructions without the unsupported response_
   });
   const result = await provider.generateStructured({ prompt: "Return JSON.", maxOutputTokens: 100 }, context);
   assert.deepEqual(result.output, { registrySteps: [], edges: [] });
-  assert.equal(requestBody?.response_format, undefined);
-  assert.equal(requestBody?.reasoning_format, "hidden");
+  assert.deepEqual(requestBody?.response_format, { type: "json_object" });
+  assert.equal(requestBody?.include_reasoning, false);
+  assert.equal(requestBody?.reasoning_format, undefined);
   assert.equal(requestBody?.temperature, 0.6);
   const messages = requestBody?.messages as Array<{ role: string; content: string }>;
   assert.match(messages[0].content, /Return exactly one valid JSON object/);
