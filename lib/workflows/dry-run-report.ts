@@ -32,12 +32,12 @@ function stepTitle(step: RegisteredWorkflowStep): string {
 /** Convert internal registry runner output into a concise, user-readable dry-run report. */
 export function buildDryRunExecutionReport(
   definitionSteps: RegisteredWorkflowStep[],
-  execution: { status: "succeeded" | "failed"; steps: RegisteredStepResult[] },
+  execution: { status: "succeeded" | "failed" | "waiting"; steps: RegisteredStepResult[] },
 ): DryRunExecutionReport {
   const stepsById = new Map(definitionSteps.map((step) => [step.id, step]));
   return {
     mode: "dry_run",
-    status: execution.status,
+    status: execution.status === "succeeded" ? "succeeded" : "failed",
     sideEffectsPerformed: false,
     steps: execution.steps.map((step, index) => {
       const definitionStep = stepsById.get(step.stepId);
