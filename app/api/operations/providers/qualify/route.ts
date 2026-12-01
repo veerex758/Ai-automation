@@ -304,7 +304,15 @@ async function runBusinessOutcome(
     },
   });
   if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
-    const invalidSteps = result.registrySteps.map((step) => ({
+    type QualificationRegistryStep = {
+      id: string;
+      nodeId: string;
+      operationId: string;
+      kind: "trigger" | "action";
+      input: Record<string, unknown>;
+    };
+    const plannedSteps = result.registrySteps as QualificationRegistryStep[];
+    const invalidSteps = plannedSteps.map((step: QualificationRegistryStep) => ({
       ...step,
       validationIssues: [{ path: "", code: "schema_completion_required" }],
     }));
@@ -332,13 +340,14 @@ async function runBusinessOutcome(
         }
       },
     });
-    const repairsById = new Map(repairs.map((repair) => [repair.id, repair.input]));
-    if (repairsById.size !== result.registrySteps.length ||
-        result.registrySteps.some((step) => !repairsById.has(step.id))) {
+    const normalizedRepairs = repairs as Array<{ id: string; input: Record<string, unknown> }>;
+    const repairsById = new Map(normalizedRepairs.map((repair) => [repair.id, repair.input] as const));
+    if (repairsById.size !== plannedSteps.length ||
+        plannedSteps.some((step: QualificationRegistryStep) => !repairsById.has(step.id))) {
       throw new Error("AI_SCHEMA_REPAIR_INVALID_RESPONSE");
     }
-    for (const step of result.registrySteps) {
-      step.input = repairsById.get(step.id);
+    for (const step of plannedSteps) {
+      step.input = repairsById.get(step.id)!;
     }
   }
   if (!("registrySteps" in result) || !Array.isArray(result.registrySteps) || !Array.isArray(result.edges)) {
