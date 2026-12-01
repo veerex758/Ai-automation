@@ -1364,7 +1364,7 @@ test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict loc
     },
   }, context);
   assert.equal(sent?.temperature, 0.6);
-  assert.deepEqual(sent?.response_format, { type: "json_object" });
+  assert.equal(sent?.response_format, undefined);
   assert.equal(sent?.reasoning_format, "hidden");
   const messages = sent?.messages as Array<{ role: string; content: string }>;
   assert.match(messages[0].content, /exactly one valid JSON object/i);
@@ -1602,7 +1602,6 @@ test("provider measures the exact serialized body and blocks over-budget request
     model,
     temperature: 0.6,
     max_completion_tokens: 2_200,
-    response_format: { type: "json_object" },
     reasoning_format: "hidden",
     messages: [{
       role: "system",
