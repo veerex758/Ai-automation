@@ -359,8 +359,13 @@ export function createAIGateway(
       const invokeWithCircuit = async (
         model: string,
         attemptContext: AIRequestContext,
+        allowSameRequestFallback = false,
       ): Promise<AIResult<T>> => {
-        if (circuitOpenedDuringOperation) {
+        // The admission was granted before this logical request started. If
+        // its primary model itself opens the circuit, permit one explicitly
+        // configured alternate model within that same request. The circuit
+        // stays open for every subsequent operation.
+        if (circuitOpenedDuringOperation && !allowSameRequestFallback) {
           throw cooldownError(provider.id, admission.retryAfterMs || policy.baseCooldownMs);
         }
 
@@ -442,7 +447,7 @@ export function createAIGateway(
                 ...context,
                 providerAttempt: fallbackAttempt,
               }, provider.id, true);
-              result = await invokeWithCircuit(sameProviderFallback, fallbackContext);
+              result = await invokeWithCircuit(sameProviderFallback, fallbackContext, true);
               return {
                 ...result,
                 usage: result.usage ?? EMPTY_AI_USAGE,
