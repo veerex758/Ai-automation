@@ -854,3 +854,64 @@ test("Groq adapter blocks a byte-over-budget request before network dispatch whe
   assert.ok(Number(attempts[0].estimatedInputTokens) < 82_484);
   assert.equal(attempts[0].errorCode, "AI_REQUEST_TOO_LARGE");
 });
+
+
+test("planner compacts for the primary provider before accepting a larger fallback context", async () => {
+  const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  let budgetCall = 0;
+  let chosenSystemPrompt = "";
+  const result = await generateWorkflow({
+    prompt: "Create a safe property enquiry workflow.",
+    nodeCatalog,
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: () => {
+      budgetCall += 1;
+      const primaryFits = budgetCall > 1;
+      return [
+        {
+          provider: "groq", model: "openai/gpt-oss-120b",
+          requestBytes: primaryFits ? 50_000 : 100_000,
+          estimatedInputTokens: 20_000, outputTokenBudget: 2200,
+          contextWindowTokens: 131_072, contextUtilizationLimit: 0.65,
+          maxSafeInputTokens: 82_484, maxRequestBytes: 64_000,
+          fitsContext: primaryFits,
+        },
+        {
+          provider: "gemini", model: "gemini-3.8-flash",
+          requestBytes: 100_000, estimatedInputTokens: 20_000,
+          outputTokenBudget: 2200, contextWindowTokens: 1_048_576,
+          contextUtilizationLimit: 0.82, maxSafeInputTokens: 858_000,
+          fitsContext: true,
+        },
+      ];
+    },
+    gatewayGenerateStructured: async ({ systemPrompt }: { systemPrompt: string }) => {
+      chosenSystemPrompt = systemPrompt;
+      return {
+        parsed: {
+          registrySteps: [{
+            id: "start", nodeId: "manual", operationId: "start",
+            kind: "trigger", input: {},
+          }],
+          edges: [],
+        },
+        modelUsed: "openai/gpt-oss-120b",
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+
+  assert.equal(budgetCall, 4, "all compaction candidates should be measured before choosing");
+  assert.equal(result.planningMode, "shape-only");
+  assert.match(chosenSystemPrompt, /Registered catalog/);
+  const selectedBudget = result.promptContextBudget as {
+    preferredProvider?: string;
+    fitsPreferredProvider?: boolean;
+    requestBudgets: Array<{ provider: string; fitsContext: boolean }>;
+  };
+  assert.equal(selectedBudget.preferredProvider, "groq");
+  assert.equal(selectedBudget.fitsPreferredProvider, true);
+  assert.equal(selectedBudget.requestBudgets.find((budget) => budget.provider === "groq")?.fitsContext, true);
+});
