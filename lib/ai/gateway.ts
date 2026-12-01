@@ -449,7 +449,7 @@ export function createAIGateway(
       return execute<AIToolOutput>(context, request, (provider, model, attemptContext) => provider.generateWithTools({ ...request, model }, attemptContext));
     },
     async getRequestBudgets(
-      request: AITextRequest & { schema?: unknown; tools?: unknown },
+      request: AIStructuredRequest<unknown>,
       context: Pick<AIRequestContext, "task" | "excludedProviders">,
     ) {
       const routes = await resolveRoutes(context.task, context.excludedProviders ?? []);
@@ -458,21 +458,23 @@ export function createAIGateway(
       for (const route of routes) {
         const models = [route.primaryModel, ...route.fallbackModels];
         for (const model of models) {
-          // This canonical request envelope makes preflight comparable across
-          // models. Each adapter separately reports the exact serialized body
-          // that is actually sent to its provider.
-          const serializedRequest = JSON.stringify({
-            model,
-            messages: [
-              { role: "system", content: request.systemPrompt ?? "" },
-              { role: "user", content: request.prompt ?? "" },
-            ],
-            schema: request.schema,
-            tools: request.tools,
-          });
+          const modelRequest = { ...request, model, maxOutputTokens: outputTokenBudget };
+          // Each bundled provider exposes the same pure request serializer that
+          // its network adapter uses. This keeps preflight byte/token estimates
+          // aligned with the exact JSON body that will be dispatched.
+          const serializedRequest = route.provider.serializeStructuredRequest
+            ? route.provider.serializeStructuredRequest(modelRequest, model)
+            : JSON.stringify({
+              model,
+              messages: [
+                ...(request.systemPrompt ? [{ role: "system", content: request.systemPrompt }] : []),
+                { role: "user", content: request.prompt },
+              ],
+            });
           budgets.push({
             provider: route.provider.id,
             model,
+            serializationExact: typeof route.provider.serializeStructuredRequest === "function",
             ...measureSerializedAIRequest(route.provider.id, model, serializedRequest, outputTokenBudget),
           });
         }
