@@ -396,7 +396,7 @@ export default function AIProviderHealthPage(){
      <h2 id="model-qualification-heading">Full Business outcome model qualification</h2>
      <p>Runs the complete 20-sample workflow-generation benchmark and 3 recovery probes against the real planner, full registered-node catalogue and registered-step validator. Only passing results are made eligible for automatic fallback.</p>
     </div>
-    <span className="ops-state">BYOK · 23 calls per model</span>
+    <span className="ops-state">BYOK · 23 workflow probes per model</span>
    </div>
    <p className="ai-provider-help">Requires a verified saved workspace key. Provider API usage is billed directly by the selected Gemini, Groq or Cloudflare provider. Rexnora AI credits are never reserved or charged. The result is persisted only after the benchmark finishes; a failed or incomplete benchmark cannot qualify a model. No workflow is saved, activated or executed.</p>
    <div className="ai-provider-cards">
@@ -408,7 +408,7 @@ export default function AIProviderHealthPage(){
      return <article className="ai-provider-card" key="gemini-model-qualification">
       <div className="ai-provider-card-top">
        <div><h3>Gemini</h3><small>Qualify the configured primary and backup models independently</small></div>
-       <span className="ai-status is-configured">{gemini?.keyVerified?"Verified key": "Workspace key required"}</span>
+       <span className={"ai-status "+(gemini?.keyVerified?"is-configured":"is-unavailable")}>{gemini?.keyVerified?"Verified key": "Workspace key required"}</span>
       </div>
       <p className="ai-provider-help">Each model is tested separately with the full workflow-generation benchmark. A passing Gemini Lite result is required before it can be used as the same-provider backup.</p>
       <div className="ai-provider-facts">
@@ -417,11 +417,11 @@ export default function AIProviderHealthPage(){
         const result=qualificationResults[key];
         return <div key={key} className="ai-provider-qualification-model">
          <div><span>{model}</span><strong>{qualifying===key?"Running":result?.eligible?"Qualified":result?.success?"Not qualified":"Not tested"}</strong></div>
-         {result?.metrics&&<small>Accuracy {percent(result.metrics.taskAccuracy)} · Schema {percent(result.metrics.schemaValidRate)} · Graph {percent(result.metrics.workflowGraphCorrectness)} · Recovery {percent(result.metrics.recoveryRate)}</small>}
+         {result?.metrics&&<small>Accuracy {percent(result.metrics.taskAccuracy)} · Schema {percent(result.metrics.schemaValidRate)} · Graph {percent(result.metrics.workflowGraphCorrectness)} · Recovery {percent(result.metrics.recoveryRate)} · p95 {fmt(Math.round(result.metrics.p95LatencyMs))} ms · Cost {result.metrics.costPerSuccessfulOperationUsd===null?"unknown":"$"+result.metrics.costPerSuccessfulOperationUsd.toFixed(4)}</small>}
          {qualificationErrors[key]&&<p className="operations-error" role="alert">{qualificationErrors[key]}</p>}
          {result?.providerFailures?.slice(0,3).map((failure,index)=><small key={index}>{failure.model??model}{failure.status?" · HTTP "+failure.status:""}{failure.errorCode?" · "+failure.errorCode:""}</small>)}
-         {result?.reasons?.length>0&&<small>Not eligible: {result.reasons.join(", ")}</small>}
-         <button onClick={()=>void runQualification("gemini",model)} disabled={qualifying!==null||smokeTesting||testing!==null||saving||savingCredential!==null}>
+         {(result?.reasons?.length??0)>0&&<small>Not eligible: {result!.reasons!.join(", ")}</small>}
+         <button onClick={()=>void runQualification("gemini",model)} disabled={gemini?.keyVerified!==true||qualifying!==null||smokeTesting||testing!==null||saving||savingCredential!==null}>
           {qualifying===key?"Running 23 tests…":"Qualify "+model}
          </button>
         </div>;
