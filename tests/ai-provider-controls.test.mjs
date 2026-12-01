@@ -232,7 +232,8 @@ test("Cloudflare receives one bounded attempt and cannot consume the workflow ge
   assert.match(gateway, /provider === "cloudflare"/);
   assert.match(gateway, /maxAttempts: 1/);
   assert.match(gateway, /maxRateLimitRetries: 0/);
-  assert.match(gateway, /Math\.min\(context\.timeoutMs \?\? 9_000, 9_000\)/);
+  assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
+  assert.match(gateway, /qualificationProbe \? 25_000 : 9_000/);
   assert.match(gateway, /retryPolicyForProvider\(provider\.id\)/);
 });
 
@@ -259,8 +260,15 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /buildWorkspaceAIProviderEnvironment\(process\.env, "byok", credentials\)/);
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
-  assert.match(route, /mapLimit\(cases, 10/);
+  assert.match(route, /mapLimit\(cases\.slice\(0, 10\), 10/);
+  assert.match(route, /secondWaveJobs/);
+  assert.match(route, /mapLimit\(secondWaveJobs, 10/);
   assert.match(route, /cases\.slice\(0, 3\)/);
+  assert.match(route, /new InMemoryCircuitBreakerStore\(\), providerFailures/);
+  assert.doesNotMatch(route, /SupabaseCircuitBreakerStore/);
+  assert.match(route, /timeoutMs: 25_000/);
+  assert.match(route, /qualificationProbe: true/);
+  assert.match(route, /started \+ 52_000/);
   assert.match(route, /generateWorkflow\(/);
   assert.match(route, /getExecutableNodeCatalog\(\)/);
   assert.match(route, /validateWorkflowPlannerEnvelope/);
@@ -286,4 +294,14 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(page, /providerMessageCode/);
   assert.match(page, /\/api\/operations\/providers\/qualify/);
   assert.match(page, /directly by Groq or Cloudflare/);
+});
+
+
+test("only qualification requests can extend Cloudflare beyond the 9-second user-generation cap", () => {
+  const gateway = read("lib/ai/gateway.ts");
+  const types = read("lib/ai/types.ts");
+  assert.match(types, /qualificationProbe\?: boolean/);
+  assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
+  assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
+  assert.match(gateway, /maxAttempts: 1, maxRateLimitRetries: 0/);
 });
