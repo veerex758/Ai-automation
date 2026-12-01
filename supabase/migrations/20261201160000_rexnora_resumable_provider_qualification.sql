@@ -44,7 +44,7 @@ create or replace function public.claim_ai_provider_qualification_run(
   p_lease_seconds integer default 65
 ) returns jsonb
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
@@ -83,7 +83,7 @@ create or replace function public.append_ai_provider_qualification_batch(
   p_next_allowed_at timestamptz
 ) returns jsonb
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
