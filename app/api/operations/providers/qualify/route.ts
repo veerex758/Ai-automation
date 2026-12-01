@@ -254,6 +254,7 @@ async function runBusinessOutcome(
         ...contextFor(operationId, deadlineAt),
         task: requestArgs.task,
         stage: requestArgs.stage,
+        onProviderAttempt,
       });
       model = response.model;
       inputTokens += response.usage.inputTokens;
