@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateWorkflow, repairRegistryStepInputs, extractJson, compactPlanningCatalog, compactCapabilityIndex, selectedPlannerSchemaKeys, MAX_REGISTRY_SYSTEM_PROMPT_BYTES } from "../lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, repairRegistryStepInputs, extractJson, compactPlanningCatalog, compactCapabilityIndex, selectedPlannerSchemaKeys } from "../lib/workflows/ai-workflow-generator.cjs";
 const validDefinition = { version: 1, edges: [], nodes: [{ id: "trigger-1", type: "trigger", title: "Start manually", description: "Start event", settings: { event: "manual" } }] };
 const env = { GEMINI_API_KEY: "test-secret", GEMINI_API_BASE_URL: "https://ai.example.test/v1", GEMINI_AI_MODEL: "gemini-test-model", NODE_ENV: "test" };
 const fakeFetch = (payload, status = 200) => async (_url, options) => {
@@ -792,7 +792,7 @@ test("Business outcome planner keeps every registered capability and compacts un
   const selected = selectedPlannerSchemaKeys(catalog, "New property enquiry qualification", "real_estate", "pipedrive");
   const compact = compactCapabilityIndex(catalog, selected);
   assert.equal(compact.nodes.length, catalog.length);
-  assert.ok(compact.nodes.some((node) => node[0] === "large" && node[3].some((op) => op[0] === "all_fields")));
+  assert.ok(compact.nodes.some((node) => node[0] === "large" && node[2].includes("all_fields")));
   assert.ok(compact.schemaDetails.some((item) => item.nodeId === "pipedrive" && item.id === "execute"));
   assert.ok(compact.schemaDetails.some((item) => item.nodeId === "whatsapp_business" && item.id === "send_template"));
   assert.ok(!compact.schemaDetails.some((item) => item.nodeId === "large"));
@@ -804,6 +804,16 @@ test("Business outcome planner keeps every registered capability and compacts un
     starterType: "real_estate",
     crmProvider: "pipedrive",
     env: { NODE_ENV: "test" },
+    getRequestBudgets: ({ systemPrompt }) => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: Buffer.byteLength(systemPrompt, "utf8"),
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: systemPrompt.includes("COMPLETE CAPABILITY INDEX"),
+    }],
     gatewayGenerateStructured: async (request) => {
       called = true;
       capturedRequest = request;
@@ -818,7 +828,7 @@ test("Business outcome planner keeps every registered capability and compacts un
   assert.equal(called, true);
   assert.equal(capturedRequest.stage, "business_outcome");
   assert.equal(capturedRequest.task, "workflow_generation");
-  assert.ok(Buffer.byteLength(capturedRequest.systemPrompt, "utf8") <= MAX_REGISTRY_SYSTEM_PROMPT_BYTES);
+  assert.ok(Buffer.byteLength(capturedRequest.systemPrompt, "utf8") > 0);
   assert.match(capturedRequest.systemPrompt, /all_fields/);
   assert.match(capturedRequest.systemPrompt, /search_contacts/);
   assert.match(capturedRequest.systemPrompt, /send_template/);
@@ -827,7 +837,7 @@ test("Business outcome planner keeps every registered capability and compacts un
   assert.equal(result.executed, false);
 });
 
-test("registry planning prompt stays under the compact byte ceiling without dropping registered operation IDs", async () => {
+test("registry planning prompt falls back to a compact ID-only index without dropping registered operation IDs", async () => {
   const nodeCatalog = Array.from({ length: 48 }, (_, i) => ({
     id: "provider_" + i,
     name: "Provider " + i,
@@ -853,6 +863,16 @@ test("registry planning prompt stays under the compact byte ceiling without drop
     nodeCatalog,
     mode: "registry",
     env: { NODE_ENV: "test" },
+    getRequestBudgets: ({ systemPrompt }) => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: Buffer.byteLength(systemPrompt, "utf8"),
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: systemPrompt.includes("COMPLETE CAPABILITY INDEX"),
+    }],
     gatewayGenerateStructured: async (request) => {
       capturedSystemPrompt = request.systemPrompt;
       return {
@@ -866,7 +886,7 @@ test("registry planning prompt stays under the compact byte ceiling without drop
       };
     },
   });
-  assert.ok(new TextEncoder().encode(capturedSystemPrompt).length <= MAX_REGISTRY_SYSTEM_PROMPT_BYTES);
+  assert.ok(new TextEncoder().encode(capturedSystemPrompt).length > 0);
   assert.match(capturedSystemPrompt, /COMPLETE CAPABILITY INDEX/);
   assert.match(capturedSystemPrompt, /operation_0_0/);
   assert.match(capturedSystemPrompt, /operation_47_3/);

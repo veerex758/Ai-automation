@@ -2,8 +2,8 @@ import type { AIProviderId, AITextRequest } from "./types";
 
 /**
  * Context windows are provider/model facts, not inferred from a model family.
- * Unknown/custom models are measured but fail closed for alternate-provider
- * recovery because Rexnora cannot prove that they can fit the request.
+ * Unknown/custom models are measured but fail closed at gateway and adapter
+ * preflight because Rexnora cannot prove that they can fit the request.
  */
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   "gemini:gemini-3.8-flash": 1_048_576,
@@ -71,11 +71,14 @@ export function measureSerializedAIRequest(
   const estimatedInputTokens = estimateSerializedInputTokens(serializedRequestBody);
   const contextWindowTokens = MODEL_CONTEXT_LIMITS[provider + ":" + model];
   if (contextWindowTokens === undefined) {
+    // Do not infer a context window from a provider family or model label.
+    // Unknown/custom models may be measured for diagnostics, but must never
+    // pass preflight or be selected as a fallback without a verified limit.
     return {
       requestBytes,
       estimatedInputTokens,
       outputTokenBudget,
-      fitsContext: true,
+      fitsContext: false,
     };
   }
 

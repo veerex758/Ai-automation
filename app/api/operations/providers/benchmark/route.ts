@@ -5,7 +5,7 @@ import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials 
 import { createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { SupabaseCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
-import { generateWorkflow } from "@/lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, repairRegistryStepInputs } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
@@ -103,6 +103,8 @@ export async function POST(request: NextRequest) {
   let latestAttempt: AIProviderAttempt | undefined;
   let resultModel = "";
   let resultUsage: AIUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  let providerFallbackUsed = false;
+  const promptBudgetMeasurements: Array<Record<string, unknown>> = [];
   const startedAt = Date.now();
 
   try {
@@ -139,47 +141,114 @@ export async function POST(request: NextRequest) {
       noQualificationStore,
       circuitScopeKey,
     );
-    const generated = await generateWorkflow({
-      prompt: sample.prompt,
-      nodeCatalog: getExecutableNodeCatalog(),
-      mode: "registry",
-      onProviderAttempt: (attempt: AIProviderAttempt) => { latestAttempt = attempt; },
-      gatewayGenerateStructured: async (requestArgs: {
-        task: "workflow_generation" | "workflow_schema_repair";
-        stage: "business_outcome" | "schema_repair";
-        systemPrompt: string;
-        prompt: string;
-      }) => {
-        const response = await gateway.generateStructured({
-          systemPrompt: requestArgs.systemPrompt,
-          prompt: requestArgs.prompt,
-          maxOutputTokens: 2_200,
+    const nodeCatalog = getExecutableNodeCatalog();
+    const deadlineAt = startedAt + 50_000;
+    const attemptBudget = {
+      remainingProviderAttempts: 4,
+      totalProviderAttempts: 0,
+      deadlineAt,
+    };
+    const sharedContext = {
+      task: "workflow_generation" as const,
+      stage: "business_outcome" as const,
+      operationId,
+      timeoutMs: 16_000,
+      deadlineAt,
+      attemptBudget,
+    };
+    const gatewayGenerateStructured = async (requestArgs: {
+      task: "workflow_generation" | "workflow_schema_repair";
+      stage: "business_outcome" | "schema_repair";
+      systemPrompt: string;
+      prompt: string;
+    }) => {
+      const response = await gateway.generateStructured({
+        systemPrompt: requestArgs.systemPrompt,
+        prompt: requestArgs.prompt,
+        maxOutputTokens: 2_200,
+        ...(requestArgs.task === "workflow_generation" ? {
           validate: (value, selectedProvider) => validateWorkflowPlannerEnvelope(
             value, "registry", selectedProvider || (provider as AIProviderId),
           ),
-        }, {
-          task: "workflow_generation",
-          stage: "business_outcome",
-          operationId,
-          timeoutMs: 16_000,
-          deadlineAt: startedAt + 50_000,
-          attemptBudget: {
-            remainingProviderAttempts: 4,
-            totalProviderAttempts: 0,
-            deadlineAt: startedAt + 50_000,
-          },
-          onProviderAttempt: (attempt) => { latestAttempt = attempt; },
-        });
-        resultModel = response.model;
-        resultUsage = response.usage;
-        return {
-          parsed: response.output,
-          modelUsed: response.model,
-          fallbackUsed: response.fallbackUsed,
-          usage: response.usage,
-        };
-      },
+        } : {}),
+      }, {
+        ...sharedContext,
+        task: requestArgs.task,
+        stage: requestArgs.stage,
+        onProviderAttempt: (attempt) => { latestAttempt = attempt; },
+      });
+      resultModel = response.model;
+      providerFallbackUsed = providerFallbackUsed || response.fallbackUsed;
+      resultUsage = {
+        inputTokens: resultUsage.inputTokens + response.usage.inputTokens,
+        outputTokens: resultUsage.outputTokens + response.usage.outputTokens,
+        totalTokens: resultUsage.totalTokens + response.usage.totalTokens,
+      };
+      return {
+        parsed: response.output,
+        modelUsed: response.model,
+        fallbackUsed: response.fallbackUsed,
+        usage: response.usage,
+      };
+    };
+    const getRequestBudgets = (args: {
+      task?: "workflow_generation" | "workflow_schema_repair";
+      systemPrompt: string;
+      prompt: string;
+      maxOutputTokens: number;
+    }) => gateway.getRequestBudgets(
+      args,
+      { task: args.task ?? "workflow_generation" },
+    );
+    const onPromptMeasure = (measurement: {
+      pass: string;
+      systemPromptBytes: number;
+      requestBudgets: Array<Record<string, unknown>>;
+      fitsAtLeastOneModel: boolean;
+    }) => {
+      if (promptBudgetMeasurements.length < 40) promptBudgetMeasurements.push(measurement);
+    };
+
+    const generated = await generateWorkflow({
+      prompt: sample.prompt,
+      nodeCatalog,
+      mode: "registry",
+      onProviderAttempt: (attempt: AIProviderAttempt) => { latestAttempt = attempt; },
+      gatewayGenerateStructured,
+      getRequestBudgets,
+      onPromptMeasure,
     });
+    if ((generated as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
+      type SmokeRegistryStep = {
+        id: string;
+        nodeId: string;
+        operationId: string;
+        kind: "trigger" | "action";
+        input: Record<string, unknown>;
+      };
+      const plannedSteps = generated.registrySteps as SmokeRegistryStep[];
+      const repairs = await repairRegistryStepInputs({
+        prompt: sample.prompt,
+        invalidSteps: plannedSteps.map((step: SmokeRegistryStep) => ({
+          ...step,
+          validationIssues: [{ path: "", code: "schema_completion_required" }],
+        })),
+        nodeCatalog,
+        onProviderAttempt: (attempt: AIProviderAttempt) => { latestAttempt = attempt; },
+        gatewayGenerateStructured,
+        getRequestBudgets,
+        onPromptMeasure,
+      });
+      const repairsById = new Map((repairs as Array<{ id: string; input: Record<string, unknown> }>)
+        .map((repair) => [repair.id, repair.input] as const));
+      if (repairsById.size !== plannedSteps.length ||
+          plannedSteps.some((step: SmokeRegistryStep) => !repairsById.has(step.id))) {
+        throw new Error("AI_SCHEMA_REPAIR_INVALID_RESPONSE");
+      }
+      for (const step of plannedSteps) {
+        step.input = repairsById.get(step.id)!;
+      }
+    }
 
     if (!("registrySteps" in generated) || !Array.isArray(generated.registrySteps)) {
       throw new Error("AI_UNSAFE_WORKFLOW");
@@ -212,7 +281,8 @@ export async function POST(request: NextRequest) {
       stepsValidated: validated.steps.length,
       edgeCount: generated.edges.length,
       graphValidated: true,
-      fallbackUsed: generated.providerFallbackUsed === true,
+      promptBudgetMeasurements,
+      fallbackUsed: providerFallbackUsed,
       usage: {
         inputTokens: resultUsage.inputTokens,
         outputTokens: resultUsage.outputTokens,
@@ -231,6 +301,7 @@ export async function POST(request: NextRequest) {
       success: false,
       provider,
       model: resultModel || (typeof error.providerModel === "string" ? error.providerModel : undefined),
+      promptBudgetMeasurements,
       billingMode,
       credentialSource: billingMode === "byok" ? "workspace" : "rexnora",
       sampleId: sample.id,

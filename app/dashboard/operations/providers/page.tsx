@@ -9,6 +9,7 @@ type ProviderStatus = {
   id: ProviderId;
   name: string;
   model: string;
+  qualificationModels?: string[];
   configured: boolean;
   configurationStatus: "configured" | "unconfigured" | "unavailable";
   credentialSource?: "workspace" | "rexnora";
@@ -56,7 +57,7 @@ type TestResult = {
 type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
 type QualificationResult = {
   success?: boolean;
-  provider?: "groq" | "cloudflare";
+  provider?: ProviderId;
   model?: string;
   sampleCount?: number;
   recoverySampleCount?: number;
@@ -137,7 +138,7 @@ export default function AIProviderHealthPage(){
  const [credentialInputs,setCredentialInputs]=useState<Record<ProviderId,CredentialInput>>({gemini:{apiKey:"",accountId:"",apiToken:""},groq:{apiKey:"",accountId:"",apiToken:""},cloudflare:{apiKey:"",accountId:"",apiToken:""}});
  const [savingCredential,setSavingCredential]=useState<ProviderId|null>(null),[credentialMessages,setCredentialMessages]=useState<Partial<Record<ProviderId,string>>>({});
  const [smokeTesting,setSmokeTesting]=useState(false),[smokeResults,setSmokeResults]=useState<SmokeCheck[]>([]),[smokeError,setSmokeError]=useState("");
- const [qualifying,setQualifying]=useState<ProviderId|null>(null),[qualificationResults,setQualificationResults]=useState<Partial<Record<ProviderId,QualificationResult>>>({}),[qualificationErrors,setQualificationErrors]=useState<Partial<Record<ProviderId,string>>>({});
+ const [qualifying,setQualifying]=useState<string|null>(null),[qualificationResults,setQualificationResults]=useState<Partial<Record<string,QualificationResult>>>({}),[qualificationErrors,setQualificationErrors]=useState<Partial<Record<string,string>>>({});
  const loadHealth=useCallback(async()=>{
   setLoading(true);setError("");
   try{const r=await fetch("/api/operations/providers?hours="+hours,{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load provider health.");setData(d as HealthData);}
@@ -200,20 +201,21 @@ export default function AIProviderHealthPage(){
    setSmokeTesting(false);
   }
  };
- const runQualification=async(id:"groq"|"cloudflare")=>{
+ const runQualification=async(id:ProviderId,model?:string)=>{
   if(qualifying)return;
-  setQualifying(id);setQualificationErrors(previous=>({...previous,[id]:""}));
+  const key=model?id+":"+model:id;
+  setQualifying(key);setQualificationErrors(previous=>({...previous,[key]:""}));
   try{
    const r=await fetch("/api/operations/providers/qualify",{
     method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({provider:id}),
+    body:JSON.stringify({provider:id,...(model?{model}:{})}),
    });
    const d=await r.json() as QualificationResult;
-   setQualificationResults(previous=>({...previous,[id]:{...d,success:r.ok&&d.success===true}}));
-   if(!r.ok)setQualificationErrors(previous=>({...previous,[id]:d.error||d.errorCode||"Model qualification failed."}));
+   setQualificationResults(previous=>({...previous,[key]:{...d,success:r.ok&&d.success===true}}));
+   if(!r.ok)setQualificationErrors(previous=>({...previous,[key]:d.error||d.errorCode||"Model qualification failed."}));
    await loadHealth();await loadConfig();
   }catch(e){
-   setQualificationErrors(previous=>({...previous,[id]:e instanceof Error?e.message:"Could not complete model qualification."}));
+   setQualificationErrors(previous=>({...previous,[key]:e instanceof Error?e.message:"Could not complete model qualification."}));
   }finally{
    setQualifying(null);
   }
@@ -394,10 +396,39 @@ export default function AIProviderHealthPage(){
      <h2 id="model-qualification-heading">Full Business outcome model qualification</h2>
      <p>Runs the complete 20-sample workflow-generation benchmark and 3 recovery probes against the real planner, full registered-node catalogue and registered-step validator. Only passing results are made eligible for automatic fallback.</p>
     </div>
-    <span className="ops-state">BYOK · 23 calls per model</span>
+    <span className="ops-state">BYOK · 23 workflow probes per model</span>
    </div>
-   <p className="ai-provider-help">Requires a verified saved workspace key. Provider API usage is billed directly by Groq or Cloudflare. Rexnora AI credits are never reserved or charged. The result is persisted only after the benchmark finishes; a failed or incomplete benchmark cannot qualify a model. No workflow is saved, activated or executed.</p>
+   <p className="ai-provider-help">Requires a verified saved workspace key. Provider API usage is billed directly by the selected Gemini, Groq or Cloudflare provider. Rexnora AI credits are never reserved or charged. The result is persisted only after the benchmark finishes; a failed or incomplete benchmark cannot qualify a model. No workflow is saved, activated or executed.</p>
    <div className="ai-provider-cards">
+    {(() => {
+     const gemini = config?.providers.find(provider=>provider.id==="gemini");
+     const models = gemini?.qualificationModels?.length
+      ? gemini.qualificationModels
+      : ["gemini-3.8-flash","gemini-3.5-flash-lite"];
+     return <article className="ai-provider-card" key="gemini-model-qualification">
+      <div className="ai-provider-card-top">
+       <div><h3>Gemini</h3><small>Qualify the configured primary and backup models independently</small></div>
+       <span className={"ai-status "+(gemini?.keyVerified?"is-configured":"is-unavailable")}>{gemini?.keyVerified?"Verified key": "Workspace key required"}</span>
+      </div>
+      <p className="ai-provider-help">Each model is tested separately with the full workflow-generation benchmark. A passing Gemini Lite result is required before it can be used as the same-provider backup.</p>
+      <div className="ai-provider-facts">
+       {models.map(model=>{
+        const key="gemini:"+model;
+        const result=qualificationResults[key];
+        return <div key={key} className="ai-provider-qualification-model">
+         <div><span>{model}</span><strong>{qualifying===key?"Running":result?.eligible?"Qualified":result?.success?"Not qualified":"Not tested"}</strong></div>
+         {result?.metrics&&<small>Accuracy {percent(result.metrics.taskAccuracy)} · Schema {percent(result.metrics.schemaValidRate)} · Graph {percent(result.metrics.workflowGraphCorrectness)} · Recovery {percent(result.metrics.recoveryRate)} · p95 {fmt(Math.round(result.metrics.p95LatencyMs))} ms · Cost {result.metrics.costPerSuccessfulOperationUsd===null?"unknown":"$"+result.metrics.costPerSuccessfulOperationUsd.toFixed(4)}</small>}
+         {qualificationErrors[key]&&<p className="operations-error" role="alert">{qualificationErrors[key]}</p>}
+         {result?.providerFailures?.slice(0,3).map((failure,index)=><small key={index}>{failure.model??model}{failure.status?" · HTTP "+failure.status:""}{failure.errorCode?" · "+failure.errorCode:""}</small>)}
+         {(result?.reasons?.length??0)>0&&<small>Not eligible: {result!.reasons!.join(", ")}</small>}
+         <button onClick={()=>void runQualification("gemini",model)} disabled={gemini?.keyVerified!==true||qualifying!==null||smokeTesting||testing!==null||saving||savingCredential!==null}>
+          {qualifying===key?"Running 23 tests…":"Qualify "+model}
+         </button>
+        </div>;
+       })}
+      </div>
+     </article>;
+    })()}
     {(["groq","cloudflare"] as const).map(id=>{
      const result=qualificationResults[id];
      return <article className="ai-provider-card" key={id}>

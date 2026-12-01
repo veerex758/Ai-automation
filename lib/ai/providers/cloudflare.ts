@@ -77,7 +77,7 @@ export function createCloudflareProvider(options: { env?: CloudflareEnv; fetchIm
     context.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      if (requestBudget.contextWindowTokens !== undefined && !requestBudget.fitsContext) {
+      if (!requestBudget.fitsContext) {
         const error = new AIProviderError({
           provider: "cloudflare",
           code: "AI_REQUEST_TOO_LARGE",
@@ -177,6 +177,16 @@ export function createCloudflareProvider(options: { env?: CloudflareEnv; fetchIm
     ];
   }
 
+  function structuredRequestBody(input: AIStructuredRequest<unknown>): Record<string, unknown> {
+    const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
+    return {
+      temperature: input.temperature ?? 0.2,
+      max_tokens: input.maxOutputTokens ?? 2200,
+      response_format: { type: "json_object" },
+      messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
+    };
+  }
+
   function contentFrom(payload: Record<string, unknown>): { text: string; finishReason?: string; toolCalls: AIToolCall[] } {
     const choices = Array.isArray(payload.choices) ? payload.choices : [];
     const first = choices[0] && typeof choices[0] === "object" ? choices[0] as Record<string, unknown> : {};
@@ -250,14 +260,17 @@ export function createCloudflareProvider(options: { env?: CloudflareEnv; fetchIm
       }
     },
 
+    serializeStructuredRequest(input: AIStructuredRequest<unknown>, model: string) {
+      return JSON.stringify({ model, ...structuredRequestBody({ ...input, model }) });
+    },
+
     async generateStructured<T = unknown>(input: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>> {
-      const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
-      const result = await request({
-        temperature: input.temperature ?? 0.2,
-        max_tokens: input.maxOutputTokens ?? 2200,
-        response_format: { type: "json_object" },
-        messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
-      }, context, input.model);
+      const model = input.model || env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+      const result = await request(
+        structuredRequestBody({ ...input, model }),
+        context,
+        model,
+      );
       try {
         const content = contentFrom(result.payload);
         const output = parseStructuredJson<T>(content.text, "cloudflare", input.validate);

@@ -6,9 +6,10 @@ import type { AIProviderRegistry } from "./registry";
 import { SupabaseAIModelQualityStore } from "./quality/store";
 import { applyQualityAwareRouting } from "./quality/routing";
 import { routeAIRequests } from "./router";
+import type { AIRoute } from "./router";
 import { claimProviderAttempt, DEFAULT_AI_RETRY_POLICY, withProviderRetries } from "./retry";
 import { EMPTY_AI_USAGE } from "./usage";
-import { estimateInputTokenUpperBound, modelCanFitRequest } from "./context-budget";
+import { measureSerializedAIRequest } from "./context-budget";
 import type {
   AIRequestContext, AIResult, AITextRequest, AIStructuredRequest, AIToolRequest,
   AIToolOutput, AIProvider, AIProviderId,
@@ -134,10 +135,12 @@ function providerContext(
 ): AIRequestContext {
   return {
     ...context,
-    // Cloudflare's prior 16s x 3 retry policy could consume almost the whole
-    // 54s workflow deadline before another qualified provider was attempted.
+    // User-facing generation keeps Cloudflare to one 9s attempt. Only the
+    // server-side, operator-triggered qualification route may opt into a
+    // longer single attempt; it has its own 60s route budget and no fallback.
     timeoutMs: provider === "cloudflare"
-      ? Math.min(context.timeoutMs ?? 9_000, 9_000)
+      ? Math.min(context.timeoutMs ?? (context.qualificationProbe ? 25_000 : 9_000),
+          context.qualificationProbe ? 25_000 : 9_000)
       : context.timeoutMs,
     fallbackUsed,
     onProviderAttempt: (attempt) => {
@@ -154,11 +157,18 @@ function providerContext(
   };
 }
 
-function retryPolicyForProvider(provider: AIProviderId) {
+function retryPolicyForProvider(provider: AIProviderId, qualificationProbe = false) {
   if (provider === "cloudflare") {
-    // One bounded attempt (max 9s), then immediately hand control to the
-    // next qualified provider. Never spend the operation deadline retrying it.
-    return { ...DEFAULT_AI_RETRY_POLICY, maxAttempts: 1, maxRateLimitRetries: 0, baseDelayMs: 0, maxInlineWaitMs: 0 };
+    // Normal generation makes one bounded attempt, then immediately hands
+    // control to the next qualified provider. Qualification gets one retry
+    // only to test recovery from its deliberately injected transient failure.
+    return {
+      ...DEFAULT_AI_RETRY_POLICY,
+      maxAttempts: qualificationProbe ? 2 : 1,
+      maxRateLimitRetries: 0,
+      baseDelayMs: 0,
+      maxInlineWaitMs: 0,
+    };
   }
   if (provider === "groq") {
     // One short 429 retry at most. Respect Retry-After only when it fits inside
@@ -204,11 +214,44 @@ export function createAIGateway(
       : new SupabaseCircuitBreakerStore(circuitScopeKey)
   );
   const policy = circuitPolicy(env);
+  const qualityStore = suppliedQualityStore ?? (
+    env.NODE_ENV === "test" ? undefined : new SupabaseAIModelQualityStore()
+  );
+
+  const routePlanCache = new Map<string, Promise<AIRoute[]>>();
+  async function resolveRoutes(task: AIRequestContext["task"], excludedProviders: AIProviderId[] = []) {
+    const excluded = [...new Set(excludedProviders)].sort();
+    const cacheKey = task + ":" + excluded.join(",");
+    let routePlan = routePlanCache.get(cacheKey);
+    if (!routePlan) {
+      routePlan = (async () => {
+        const baseRoutes = routeAIRequests(task, registry, env, excluded);
+        // Production applies persistent qualification before choosing any fallback.
+        return qualityStore
+          ? applyQualityAwareRouting(
+            baseRoutes,
+            task,
+            qualityStore,
+            env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true",
+            (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase() as AIProviderId,
+          )
+          : baseRoutes;
+      })();
+      routePlanCache.set(cacheKey, routePlan);
+    }
+    try {
+      return await routePlan;
+    } catch (error) {
+      routePlanCache.delete(cacheKey);
+      throw error;
+    }
+  }
 
   async function execute<T>(
     inputContext: AIRequestContext,
     requestForSizing: AITextRequest & { schema?: unknown; tools?: unknown },
     invoke: (provider: AIProvider, model: string, attemptContext: AIRequestContext) => Promise<AIResult<T>>,
+    structuredRequest = false,
   ): Promise<AIResult<T> & { fallbackUsed: boolean }> {
     const deadlineAt = inputContext.deadlineAt ?? inputContext.attemptBudget?.deadlineAt ?? Date.now() + 30_000;
     const context = inputContext.attemptBudget
@@ -223,7 +266,6 @@ export function createAIGateway(
         },
       };
     const operationBudget = context.attemptBudget!;
-    const inputTokenUpperBound = estimateInputTokenUpperBound(requestForSizing);
     const outputTokenBudget = requestForSizing.maxOutputTokens ?? 2200;
     operationBudget.maxProviderAttempts = Math.min(
       operationBudget.maxProviderAttempts ?? MAX_TOTAL_PROVIDER_ATTEMPTS,
@@ -251,35 +293,48 @@ export function createAIGateway(
         )
         .map((provider) => provider.id),
     ];
-    const baseRoutes = routeAIRequests(context.task, registry, env, [...new Set(excludedProviders)]);
-    const qualityStore = suppliedQualityStore ?? (
-      env.NODE_ENV === "test" ? undefined : new SupabaseAIModelQualityStore()
-    );
-    // Existing gateway tests exercise provider/circuit failover independently.
-    // Production always applies persistent qualification before choosing alternatives.
-    const routes = qualityStore
-      ? await applyQualityAwareRouting(
-        baseRoutes,
-        context.task,
-        qualityStore,
-        env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true",
-        (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase() as AIProviderId,
-      )
-      : baseRoutes;
+    const routes = await resolveRoutes(context.task, [...new Set(excludedProviders)]);
     let lastError: AIProviderError | undefined;
     const configuredPrimaryProvider = (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase();
 
     for (let routeIndex = 0; routeIndex < routes.length; routeIndex += 1) {
       const route = routes[routeIndex];
       const provider = route.provider;
-      const providerFallback = route.selectedFallbackModel === true || provider.id !== configuredPrimaryProvider;
-
-      // A 413 is not retried against another provider unless its exact configured
-      // model has a known context ceiling and the full request fits conservatively.
-      if (lastError?.code === "AI_REQUEST_TOO_LARGE" &&
-          !modelCanFitRequest(provider.id, route.primaryModel, inputTokenUpperBound, outputTokenBudget)) {
+      const configuredModels = [route.primaryModel, ...route.fallbackModels];
+      let eligibleModels = configuredModels;
+      if (structuredRequest && provider.serializeStructuredRequest) {
+        const structuredInput = {
+          ...requestForSizing,
+          maxOutputTokens: outputTokenBudget,
+        } as AIStructuredRequest<unknown>;
+        eligibleModels = configuredModels.filter((model) => {
+          const serializedBody = provider.serializeStructuredRequest!(structuredInput, model);
+          return measureSerializedAIRequest(
+            provider.id,
+            model,
+            serializedBody,
+            outputTokenBudget,
+          ).fitsContext;
+        });
+      }
+      if (eligibleModels.length === 0) {
+        lastError = new AIProviderError({
+          provider: provider.id,
+          code: "AI_REQUEST_TOO_LARGE",
+          status: 413,
+          providerModel: route.primaryModel,
+          message: "No configured model for this provider can fit the serialized AI request within its safe context budget.",
+        });
         continue;
       }
+      const selectedModel = eligibleModels[0];
+      const providerFallback = route.selectedFallbackModel === true ||
+        provider.id !== configuredPrimaryProvider ||
+        selectedModel !== route.primaryModel;
+
+      // A 413 is not routed into a different provider unless that exact target
+      // model is known to fit. The request-specific filter above selects only
+      // fitting same-provider models before any dispatch.
 
       if (context.signal?.aborted) {
         throw new AIProviderError({ provider: provider.id, code: "AI_CANCELLED", message: "AI request was cancelled." });
@@ -311,8 +366,13 @@ export function createAIGateway(
       const invokeWithCircuit = async (
         model: string,
         attemptContext: AIRequestContext,
+        allowSameRequestFallback = false,
       ): Promise<AIResult<T>> => {
-        if (circuitOpenedDuringOperation) {
+        // The admission was granted before this logical request started. If
+        // its primary model itself opens the circuit, permit one explicitly
+        // configured alternate model within that same request. The circuit
+        // stays open for every subsequent operation.
+        if (circuitOpenedDuringOperation && !allowSameRequestFallback) {
           throw cooldownError(provider.id, admission.retryAfterMs || policy.baseCooldownMs);
         }
 
@@ -344,11 +404,11 @@ export function createAIGateway(
             throw caught;
           }
           if (snapshot.state === "open") {
+            // Keep the original provider failure visible to the one-time
+            // same-provider fallback and cross-provider failover handlers.
+            // The open circuit still blocks every later request and any
+            // additional primary-model retry in this logical operation.
             circuitOpenedDuringOperation = true;
-            const remaining = snapshot.openUntil === undefined
-              ? admission.retryAfterMs || policy.baseCooldownMs
-              : Math.max(1, snapshot.openUntil - Date.now());
-            throw cooldownError(provider.id, remaining);
           }
           throw caught;
         }
@@ -373,27 +433,31 @@ export function createAIGateway(
             // and no alternate model on the same provider.
             const probeAttempt = claimProviderAttempt(provider.id, context);
             result = await invokeWithCircuit(
-              route.primaryModel,
+              selectedModel,
               providerContext({ ...context, providerAttempt: probeAttempt }, provider.id, providerFallback),
             );
           } else {
             result = await withProviderRetries(
               provider.id,
               providerContext(context, provider.id, providerFallback),
-              (attemptContext) => invokeWithCircuit(route.primaryModel, attemptContext),
-              retryPolicyForProvider(provider.id),
+              (attemptContext) => invokeWithCircuit(selectedModel, attemptContext),
+              retryPolicyForProvider(provider.id, context.qualificationProbe === true),
             );
           }
         } catch (caught) {
           let error = normalizeProviderError(caught, provider.id, context.signal);
-          if (!admission.probe && route.fallbackModels.length > 0 && canUseSameProviderModelFallback(error)) {
+          const sameProviderFallback = eligibleModels.find((model) => model !== selectedModel);
+          const fallbackAfterCurrentOperationOpenedCircuit =
+            circuitOpenedDuringOperation && error.code === "AI_PROVIDER_COOLDOWN";
+          if (!admission.probe && sameProviderFallback &&
+              (canUseSameProviderModelFallback(error) || fallbackAfterCurrentOperationOpenedCircuit)) {
             try {
               const fallbackAttempt = claimProviderAttempt(provider.id, context);
               const fallbackContext = providerContext({
                 ...context,
                 providerAttempt: fallbackAttempt,
               }, provider.id, true);
-              result = await invokeWithCircuit(route.fallbackModels[0], fallbackContext);
+              result = await invokeWithCircuit(sameProviderFallback, fallbackContext, true);
               return {
                 ...result,
                 usage: result.usage ?? EMPTY_AI_USAGE,
@@ -440,10 +504,43 @@ export function createAIGateway(
       return execute(context, request, (provider, model, attemptContext) => provider.generateText({ ...request, model }, attemptContext));
     },
     generateStructured<T>(request: AIStructuredRequest<T>, context: AIRequestContext) {
-      return execute(context, request, (provider, model, attemptContext) => provider.generateStructured({ ...request, model }, attemptContext));
+      return execute(context, request, (provider, model, attemptContext) => provider.generateStructured({ ...request, model }, attemptContext), true);
     },
     generateWithTools(request: AIToolRequest, context: AIRequestContext) {
       return execute<AIToolOutput>(context, request, (provider, model, attemptContext) => provider.generateWithTools({ ...request, model }, attemptContext));
+    },
+    async getRequestBudgets(
+      request: AIStructuredRequest<unknown>,
+      context: Pick<AIRequestContext, "task" | "excludedProviders">,
+    ) {
+      const routes = await resolveRoutes(context.task, context.excludedProviders ?? []);
+      const outputTokenBudget = request.maxOutputTokens ?? 2200;
+      const budgets = [];
+      for (const route of routes) {
+        const models = [route.primaryModel, ...route.fallbackModels];
+        for (const model of models) {
+          const modelRequest = { ...request, model, maxOutputTokens: outputTokenBudget };
+          // Each bundled provider exposes the same pure request serializer that
+          // its network adapter uses. This keeps preflight byte/token estimates
+          // aligned with the exact JSON body that will be dispatched.
+          const serializedRequest = route.provider.serializeStructuredRequest
+            ? route.provider.serializeStructuredRequest(modelRequest, model)
+            : JSON.stringify({
+              model,
+              messages: [
+                ...(request.systemPrompt ? [{ role: "system", content: request.systemPrompt }] : []),
+                { role: "user", content: request.prompt },
+              ],
+            });
+          budgets.push({
+            provider: route.provider.id,
+            model,
+            serializationExact: typeof route.provider.serializeStructuredRequest === "function",
+            ...measureSerializedAIRequest(route.provider.id, model, serializedRequest, outputTokenBudget),
+          });
+        }
+      }
+      return budgets;
     },
     listProviders() {
       return registry.list().map((provider) => ({

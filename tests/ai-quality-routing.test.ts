@@ -141,3 +141,34 @@ test("an unqualified fallback cannot become the compatibility primary when confi
   const out = await applyQualityAwareRouting(routes, "summarization", store, false, "gemini");
   assert.deepEqual(out, []);
 });
+
+
+test("schema repair reuses the end-to-end workflow-generation qualification pool", async () => {
+  const row = q("groq", "workflow_generation", "openai/gpt-oss-120b");
+  let requestedTask: string | undefined;
+  const store: AIModelQualityStore = {
+    listEligibleModels: async (task) => {
+      requestedTask = task;
+      return [row];
+    },
+    recordEvaluation: async () => ({ eligible: true, reasons: [] }),
+  };
+  const routes = [
+    { provider: { id: "gemini" }, primaryModel: "gemini-3.8-flash", fallbackModels: ["gemini-3.5-flash-lite"] },
+    { provider: { id: "groq" }, primaryModel: "openai/gpt-oss-120b", fallbackModels: ["openai/gpt-oss-20b"] },
+  ] as never;
+
+  const out = await applyQualityAwareRouting(
+    routes,
+    "workflow_schema_repair",
+    store,
+    false,
+    "gemini",
+  );
+
+  assert.equal(requestedTask, "workflow_generation");
+  assert.equal(out.length, 1);
+  assert.equal(out[0].provider.id, "groq");
+  assert.equal(out[0].primaryModel, "openai/gpt-oss-120b");
+  assert.deepEqual(out[0].fallbackModels, []);
+});

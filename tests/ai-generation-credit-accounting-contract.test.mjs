@@ -73,7 +73,7 @@ test("provider and invalid-graph failures occur before customer credit metering"
   assert.ok(metering > generation && catchBlock > metering);
   assert.match(route, /AI_PROVIDER_OVERLOADED/);
   assert.match(route, /AI_PROVIDER_COOLDOWN/);
-  assert.ok(route.includes('errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR"'));
+  assert.ok(route.includes('errorCode: code'));
 });
 
 test("shared per-provider circuits gate generation and repair before the single credit charge site", () => {

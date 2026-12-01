@@ -56,19 +56,28 @@ export async function applyQualityAwareRouting(
   configuredPrimaryProvider?: AIProviderId,
 ): Promise<AIRoute[]> {
   if (!routes.length) return [];
+  // Schema repair is a mandatory sub-stage of workflow generation, not an
+  // independently qualified product capability. The workflow-generation
+  // benchmark executes the planner, schema completion when needed, and final
+  // registered-step validation, so the exact same qualification governs both
+  // stages. This prevents a successful Groq/Cloudflare fallback from sending
+  // its required repair request back to an unqualified configured primary.
+  const qualificationTask: AITask = task === "workflow_schema_repair"
+    ? "workflow_generation"
+    : task;
   const primaryId = configuredPrimaryProvider ?? routes[0].provider.id;
   const configuredPrimary = routes.find((route) => route.provider.id === primaryId);
   const compatibilityRoute = configuredPrimary ? [{ ...configuredPrimary, fallbackModels: [] }] : [];
   let rows: AIModelQualification[];
   try {
-    rows = await store.listEligibleModels(task, AI_QUALITY_BENCHMARK_VERSION);
+    rows = await store.listEligibleModels(qualificationTask, AI_QUALITY_BENCHMARK_VERSION);
   } catch {
     return requirePrimary ? [] : compatibilityRoute;
   }
 
-  const datasetSha256 = fingerprintAIQualityCases(getAIQualityCases(task));
+  const datasetSha256 = fingerprintAIQualityCases(getAIQualityCases(qualificationTask));
   const primaryQualification = configuredPrimary
-    ? qualified(rows, configuredPrimary.provider.id, configuredPrimary.primaryModel, task, datasetSha256)
+    ? qualified(rows, configuredPrimary.provider.id, configuredPrimary.primaryModel, qualificationTask, datasetSha256)
     : null;
   if (requirePrimary && !primaryQualification) return [];
 
@@ -76,17 +85,17 @@ export async function applyQualityAwareRouting(
     const qualifiedModels = [route.primaryModel, ...route.fallbackModels]
       .map((model) => ({
         model,
-        qualification: qualified(rows, route.provider.id, model, task, datasetSha256),
+        qualification: qualified(rows, route.provider.id, model, qualificationTask, datasetSha256),
       }))
       .filter((item): item is { model: string; qualification: AIModelQualification } =>
         item.qualification !== null);
     qualifiedModels.sort((a, b) =>
-      qualityScore(b.qualification, task) - qualityScore(a.qualification, task));
+      qualityScore(b.qualification, qualificationTask) - qualityScore(a.qualification, qualificationTask));
     if (!qualifiedModels.length) return [];
     return [{
       route,
       models: qualifiedModels,
-      score: qualityScore(qualifiedModels[0].qualification, task),
+      score: qualityScore(qualifiedModels[0].qualification, qualificationTask),
     }];
   });
 

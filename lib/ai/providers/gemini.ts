@@ -80,7 +80,7 @@ export function createGeminiProvider(options: {
     context.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      if (requestBudget.contextWindowTokens !== undefined && !requestBudget.fitsContext) {
+      if (!requestBudget.fitsContext) {
         const error = new AIProviderError({
           provider: "gemini",
           code: "AI_REQUEST_TOO_LARGE",
@@ -200,6 +200,16 @@ export function createGeminiProvider(options: {
     });
   }
 
+  function structuredRequestBody(input: AIStructuredRequest<unknown>): Record<string, unknown> {
+    const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
+    return {
+      temperature: input.temperature ?? 0.2,
+      max_tokens: input.maxOutputTokens ?? 2200,
+      response_format: { type: "json_object" },
+      messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
+    };
+  }
+
   function contentFrom(payload: Record<string, unknown>): { text: string; finishReason?: string; toolCalls: AIToolCall[] } {
     const choices = Array.isArray(payload.choices) ? payload.choices : [];
     const first = choices[0] && typeof choices[0] === "object" ? choices[0] as Record<string, unknown> : {};
@@ -266,14 +276,17 @@ export function createGeminiProvider(options: {
       }
     },
 
+    serializeStructuredRequest(input: AIStructuredRequest<unknown>, model: string) {
+      return JSON.stringify({ model, ...structuredRequestBody({ ...input, model }) });
+    },
+
     async generateStructured<T = unknown>(input: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>> {
-      const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
-      const result = await request({
-        temperature: input.temperature ?? 0.2,
-        max_tokens: input.maxOutputTokens ?? 2200,
-        response_format: { type: "json_object" },
-        messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
-      }, context, input.model);
+      const model = input.model || env.GEMINI_AI_MODEL || "gemini-3.8-flash";
+      const result = await request(
+        structuredRequestBody({ ...input, model }),
+        context,
+        model,
+      );
       try {
         const content = contentFrom(result.payload);
         const output = parseStructuredJson<T>(content.text, "gemini", input.validate);

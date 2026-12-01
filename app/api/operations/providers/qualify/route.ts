@@ -4,9 +4,9 @@ import { getAIProviderManagerAccess } from "@/lib/ai/provider-admin";
 import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import { AIProviderRegistry, createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { createAIGateway } from "@/lib/ai/gateway";
-import { InMemoryCircuitBreakerStore, SupabaseCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
+import { InMemoryCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
 import { AIProviderError } from "@/lib/ai/errors";
-import { generateWorkflow } from "@/lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, repairRegistryStepInputs } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
@@ -28,8 +28,18 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const headers = { "Cache-Control": "private, no-store" };
 
-const providers = new Set<AIProviderId>(["groq", "cloudflare"]);
+const providers = new Set<AIProviderId>(["gemini", "groq", "cloudflare"]);
 const MODEL_PRICING: Record<string, { inputUsdPer1MTokens: number; outputUsdPer1MTokens: number; source: string }> = {
+  "gemini/gemini-3.8-flash": {
+    inputUsdPer1MTokens: 0.75,
+    outputUsdPer1MTokens: 3.75,
+    source: "Workspace AI_QUALITY_PRICING_JSON; verify against the selected Gemini billing tier before qualification",
+  },
+  "gemini/gemini-3.5-flash-lite": {
+    inputUsdPer1MTokens: 0.30,
+    outputUsdPer1MTokens: 2.50,
+    source: "Google Gemini API pricing, Standard tier, checked 2026-12-01",
+  },
   "groq/openai/gpt-oss-120b": {
     inputUsdPer1MTokens: 0.15,
     outputUsdPer1MTokens: 0.60,
@@ -137,13 +147,16 @@ function contextFor(operationId: string, deadlineAt: number): AIRequestContext {
     task: "workflow_generation",
     stage: "business_outcome",
     operationId,
-    timeoutMs: 8_000,
+    // Qualification is operator-triggered and isolated from normal user
+    // generation. Its longer timeout is still bounded by each sample deadline.
+    timeoutMs: 25_000,
+    qualificationProbe: true,
     deadlineAt,
     attemptBudget: {
-      remainingProviderAttempts: 4,
+      remainingProviderAttempts: 8,
       totalProviderAttempts: 0,
-      maxProviderAttempts: 4,
-      maxAttemptsPerProvider: 3,
+      maxProviderAttempts: 8,
+      maxAttemptsPerProvider: 8,
       deadlineAt,
     },
   };
@@ -156,7 +169,9 @@ async function runBusinessOutcome(
   workspaceId: string,
   circuitStore: ProviderCircuitBreakerStore,
   providerFailures: SafeProviderFailure[],
+  promptBudgetMeasurements: Array<Record<string, unknown>>,
   faultOnce = false,
+  qualificationDeadlineAt = Number.POSITIVE_INFINITY,
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
   const registry = new AIProviderRegistry();
   let shouldInject = faultOnce;
@@ -172,6 +187,10 @@ async function runBusinessOutcome(
       if (shouldInject) { shouldInject = false; throw new AIProviderError({ provider: provider.id, code: "AI_PROVIDER_OVERLOADED", status: 503, retryable: true }); }
       return provider.generateStructured(request, context);
     },
+    ...(provider.serializeStructuredRequest ? {
+      serializeStructuredRequest: (request: AIStructuredRequest<unknown>, model: string) =>
+        provider.serializeStructuredRequest!(request, model),
+    } : {}),
     generateWithTools: (request: AIToolRequest, context: AIRequestContext) => {
       if (shouldInject) { shouldInject = false; throw new AIProviderError({ provider: provider.id, code: "AI_PROVIDER_OVERLOADED", status: 503, retryable: true }); }
       return provider.generateWithTools(request, context);
@@ -187,7 +206,7 @@ async function runBusinessOutcome(
   );
   const operationId = randomUUID();
   const startedAt = Date.now();
-  const deadlineAt = startedAt + 8_500;
+  const deadlineAt = Math.min(startedAt + 25_000, qualificationDeadlineAt);
   let model = "";
   let inputTokens = 0;
   let outputTokens = 0;
@@ -233,42 +252,130 @@ async function runBusinessOutcome(
         if (providerFailures.length > 100) providerFailures.shift();
       }
   };
+  const nodeCatalog = getExecutableNodeCatalog();
+  const sharedContext = contextFor(operationId, deadlineAt);
+  const gatewayGenerateStructured = async (requestArgs: {
+    task: "workflow_generation" | "workflow_schema_repair";
+    stage: "business_outcome" | "schema_repair";
+    systemPrompt: string;
+    prompt: string;
+  }) => {
+    const response = await gateway.generateStructured({
+      systemPrompt: requestArgs.systemPrompt,
+      prompt: requestArgs.prompt,
+      maxOutputTokens: 2_200,
+      ...(requestArgs.task === "workflow_generation"
+        ? { validate: (value: unknown, selectedProvider) => validateWorkflowPlannerEnvelope(value, "registry", selectedProvider || provider.id) }
+        : {}),
+    }, {
+      ...sharedContext,
+      task: requestArgs.task,
+      stage: requestArgs.stage,
+      onProviderAttempt,
+    });
+    model = response.model;
+    inputTokens += response.usage.inputTokens;
+    outputTokens += response.usage.outputTokens;
+    return {
+      parsed: response.output,
+      modelUsed: response.model,
+      fallbackUsed: response.fallbackUsed,
+      usage: response.usage,
+    };
+  };
+  const getRequestBudgets = (args: {
+    task?: "workflow_generation" | "workflow_schema_repair";
+    systemPrompt: string;
+    prompt: string;
+    maxOutputTokens: number;
+  }) => gateway.getRequestBudgets(
+    args,
+    { task: args.task ?? "workflow_generation" },
+  );
+
   const result = await generateWorkflow({
     prompt: benchmarkCase.prompt,
-    nodeCatalog: getExecutableNodeCatalog(),
+    nodeCatalog,
     mode: "registry",
     onProviderAttempt,
-    gatewayGenerateStructured: async (requestArgs: {
-      task: "workflow_generation" | "workflow_schema_repair";
-      stage: "business_outcome" | "schema_repair";
-      systemPrompt: string;
-      prompt: string;
+    gatewayGenerateStructured,
+    getRequestBudgets,
+    onPromptMeasure: (measurement: {
+      pass: string;
+      systemPromptBytes: number;
+      requestBudgets: Array<Record<string, unknown>>;
+      fitsAtLeastOneModel: boolean;
     }) => {
-      const response = await gateway.generateStructured({
-        systemPrompt: requestArgs.systemPrompt,
-        prompt: requestArgs.prompt,
-        maxOutputTokens: 2_200,
-        ...(requestArgs.task === "workflow_generation"
-          ? { validate: (value: unknown, selectedProvider) => validateWorkflowPlannerEnvelope(value, "registry", selectedProvider || provider.id) }
-          : {}),
-      }, {
-        ...contextFor(operationId, deadlineAt),
-        task: requestArgs.task,
-        stage: requestArgs.stage,
-        onProviderAttempt,
-      });
-      model = response.model;
-      inputTokens += response.usage.inputTokens;
-      outputTokens += response.usage.outputTokens;
-      return {
-        parsed: response.output,
-        modelUsed: response.model,
-        fallbackUsed: response.fallbackUsed,
-        usage: response.usage,
-      };
+      if (promptBudgetMeasurements.length < 200) {
+        promptBudgetMeasurements.push({
+          provider: provider.id,
+          pass: measurement.pass,
+          systemPromptBytes: measurement.systemPromptBytes,
+          requestBudgets: measurement.requestBudgets,
+          fitsAtLeastOneModel: measurement.fitsAtLeastOneModel,
+        });
+      }
     },
   });
-
+  const expectedModel = provider.id === "gemini"
+    ? env.GEMINI_AI_MODEL
+    : provider.id === "groq"
+      ? env.GROQ_AI_MODEL
+      : env.CLOUDFLARE_AI_MODEL;
+  if (!expectedModel || !model || model !== expectedModel) {
+    throw new AIProviderError({
+      provider: provider.id,
+      code: "AI_QUALIFICATION_MODEL_MISMATCH",
+      message: "The benchmark did not execute the exact model selected for qualification.",
+    });
+  }
+  if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
+    type QualificationRegistryStep = {
+      id: string;
+      nodeId: string;
+      operationId: string;
+      kind: "trigger" | "action";
+      input: Record<string, unknown>;
+    };
+    const plannedSteps = result.registrySteps as QualificationRegistryStep[];
+    const invalidSteps = plannedSteps.map((step: QualificationRegistryStep) => ({
+      ...step,
+      validationIssues: [{ path: "", code: "schema_completion_required" }],
+    }));
+    const repairs = await repairRegistryStepInputs({
+      prompt: benchmarkCase.prompt,
+      invalidSteps,
+      nodeCatalog,
+      onProviderAttempt,
+      gatewayGenerateStructured,
+      getRequestBudgets,
+      onPromptMeasure: (measurement: {
+        pass: string;
+        systemPromptBytes: number;
+        requestBudgets: Array<Record<string, unknown>>;
+        fitsAtLeastOneModel: boolean;
+      }) => {
+        if (promptBudgetMeasurements.length < 200) {
+          promptBudgetMeasurements.push({
+            provider: provider.id,
+            pass: measurement.pass,
+            systemPromptBytes: measurement.systemPromptBytes,
+            requestBudgets: measurement.requestBudgets,
+            fitsAtLeastOneModel: measurement.fitsAtLeastOneModel,
+          });
+        }
+      },
+    });
+    const normalizedRepairs = repairs as Array<{ id: string; input: Record<string, unknown> }>;
+    const repairsById = new Map(normalizedRepairs.map((repair) => [repair.id, repair.input] as const));
+    if (repairsById.size !== plannedSteps.length ||
+        plannedSteps.some((step: QualificationRegistryStep) => !repairsById.has(step.id))) {
+      throw new Error("AI_SCHEMA_REPAIR_INVALID_RESPONSE");
+    }
+    for (const step of plannedSteps) {
+      step.input = repairsById.get(step.id)!;
+    }
+  }
   if (!("registrySteps" in result) || !Array.isArray(result.registrySteps) || !Array.isArray(result.edges)) {
     throw new Error("AI_BENCHMARK_PLANNER_DID_NOT_RETURN_A_GRAPH");
   }
@@ -280,15 +387,11 @@ async function runBusinessOutcome(
           : validation.error.includes("exactly one trigger") ? "invalid_trigger_topology"
             : validation.error.includes("unique IDs") ? "invalid_step_shape"
               : "registered_step_validation_failed";
-    providerFailures.push({
-      model: model || undefined,
-      errorCode: "AI_UNSAFE_WORKFLOW",
-      providerReason: reason,
-      stage: "registered_step_validation",
-    });
     throw new AIProviderError({
       provider: provider.id,
       code: "AI_UNSAFE_WORKFLOW",
+      providerModel: model || undefined,
+      providerReason: reason,
       message: "Generated registered steps failed server-side operation validation.",
     });
   }
@@ -341,7 +444,10 @@ export async function POST(request: NextRequest) {
   let body: unknown;
   try { body = await request.json(); } catch { return json({ error: "Request body must be valid JSON." }, 400); }
   const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
-  if (typeof input.provider !== "string" || !providers.has(input.provider as AIProviderId)) return json({ error: "Choose Groq or Cloudflare." }, 400);
+  if (typeof input.provider !== "string" || !providers.has(input.provider as AIProviderId)) return json({ error: "Choose Gemini, Groq or Cloudflare." }, 400);
+  if (input.model !== undefined && (typeof input.model !== "string" || !input.model.trim())) {
+    return json({ errorCode: "AI_QUALIFICATION_MODEL_INVALID", error: "The requested qualification model is invalid." }, 400);
+  }
   const providerId = input.provider as AIProviderId;
   const workspaceId = access.workspace.id;
   const credentials = await getWorkspaceAIProviderCredentials(workspaceId);
@@ -355,9 +461,32 @@ export async function POST(request: NextRequest) {
   }
 
   const baseEnv = buildWorkspaceAIProviderEnvironment(process.env, "byok", credentials);
-  const selectedModel = providerId === "groq"
-    ? (baseEnv.GROQ_AI_MODEL || "openai/gpt-oss-120b")
-    : (baseEnv.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  const configuredModels = providerId === "gemini"
+    ? [
+      baseEnv.GEMINI_AI_MODEL || "gemini-3.8-flash",
+      baseEnv.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite",
+    ].filter((model, index, values) => values.indexOf(model) === index)
+    : providerId === "groq"
+      ? [baseEnv.GROQ_AI_MODEL || "openai/gpt-oss-120b"]
+      : [baseEnv.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
+  if (!configuredModels.length || configuredModels.some((model) => !/^[a-zA-Z0-9._:/-]{1,100}$/.test(model))) {
+    return json({
+      errorCode: "AI_QUALIFICATION_MODEL_CONFIGURATION_INVALID",
+      error: "The configured provider model IDs are invalid. No benchmark was run.",
+      provider: providerId,
+      customerCreditsCharged: 0,
+    }, 409);
+  }
+  const requestedModel = typeof input.model === "string" ? input.model.trim() : "";
+  if (requestedModel && !configuredModels.includes(requestedModel)) {
+    return json({
+      errorCode: "AI_QUALIFICATION_MODEL_NOT_CONFIGURED",
+      error: "Only a model already configured for this workspace provider can be qualified.",
+      provider: providerId,
+      customerCreditsCharged: 0,
+    }, 400);
+  }
+  const selectedModel = requestedModel || configuredModels[0]!;
   const pricing = MODEL_PRICING[providerId + "/" + selectedModel];
   if (!pricing) {
     return json({
@@ -366,8 +495,14 @@ export async function POST(request: NextRequest) {
       provider: providerId, model: selectedModel, customerCreditsCharged: 0,
     }, 409);
   }
+  const modelSelectionEnv = providerId === "gemini"
+    ? { GEMINI_AI_MODEL: selectedModel }
+    : providerId === "groq"
+      ? { GROQ_AI_MODEL: selectedModel }
+      : { CLOUDFLARE_AI_MODEL: selectedModel };
   const env = {
     ...baseEnv,
+    ...modelSelectionEnv,
     NODE_ENV: "production",
     AI_PRIMARY_PROVIDER: providerId,
     AI_AUTO_FALLBACK_ENABLED: "false",
@@ -382,46 +517,125 @@ export async function POST(request: NextRequest) {
   if (cases.length !== 20) return json({ errorCode: "AI_QUALIFICATION_DATASET_INVALID", error: "The workflow-generation benchmark must contain exactly 20 cases." }, 500);
 
   const started = Date.now();
+  // Two phases of ten tasks keep the 20 samples and three recovery probes
+  // inside the 60s route budget. Reserve the final ~8s for durable persistence
+  // and response serialization.
+  const qualificationDeadlineAt = started + 52_000;
   const observations: Observation[] = [];
   const providerFailures: SafeProviderFailure[] = [];
-  const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
-  const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
+  const promptBudgetMeasurements: Array<Record<string, unknown>> = [];
+
+  type SampleResult = {
+    observation: Observation;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    requestCount: number;
+  };
+
+  const recordSafeFailure = (caught: unknown, model: string, stage: string) => {
+    const value = caught && typeof caught === "object"
+      ? caught as {
+        code?: unknown; message?: unknown; status?: unknown; providerStatus?: unknown;
+        providerParam?: unknown; providerMessageCategory?: unknown; providerMessageCode?: unknown;
+        providerReason?: unknown; providerRequestId?: unknown; providerModel?: unknown;
+        requestBytes?: unknown; estimatedInputTokens?: unknown;
+      }
+      : {};
+    const rawCode = value.code;
+    const errorCode = caught instanceof AIProviderError ? caught.code
+      : typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode) ? rawCode
+        : caught instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(caught.message)
+          ? caught.message : "AI_BENCHMARK_SAMPLE_FAILED";
+    const status = Number(value.providerStatus ?? value.status);
+    const failure: SafeProviderFailure = {
+      model: typeof value.providerModel === "string" ? value.providerModel : model,
+      errorCode,
+      ...(Number.isSafeInteger(status) ? { status } : {}),
+      ...(typeof value.providerParam === "string" ? { providerParam: value.providerParam } : {}),
+      ...(typeof value.providerMessageCategory === "string" ? { providerMessageCategory: value.providerMessageCategory } : {}),
+      ...(typeof value.providerMessageCode === "string" ? { providerMessageCode: value.providerMessageCode } : {}),
+      ...(typeof value.providerReason === "string" ? { providerReason: value.providerReason } : {}),
+      ...(typeof value.providerRequestId === "string" ? { providerRequestId: value.providerRequestId } : {}),
+      ...(Number.isSafeInteger(value.requestBytes) ? { requestBytes: Number(value.requestBytes) } : {}),
+      ...(Number.isSafeInteger(value.estimatedInputTokens) ? { estimatedInputTokens: Number(value.estimatedInputTokens) } : {}),
+      stage,
+    };
+    providerFailures.push(failure);
+    if (providerFailures.length > 100) providerFailures.shift();
+  };
+
+  const runSample = async (benchmarkCase: AIQualityCase): Promise<SampleResult> => {
     const sampleStartedAt = Date.now();
     try {
-      return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures);
+      // Each sample gets a private circuit state. One failed sample must not
+      // open a shared workspace circuit and invalidate the remaining dataset.
+      return await runBusinessOutcome(
+        provider, env, benchmarkCase, workspaceId,
+        new InMemoryCircuitBreakerStore(), providerFailures,
+        promptBudgetMeasurements, false, qualificationDeadlineAt,
+      );
     } catch (caught) {
-      const errorCode = caught instanceof AIProviderError ? caught.code : "AI_BENCHMARK_SAMPLE_FAILED";
-      providerFailures.push({
-        model: selectedModel,
-        errorCode,
-        stage: "business_outcome",
-      });
-      if (providerFailures.length > 100) providerFailures.shift();
+      recordSafeFailure(caught, selectedModel, "business_outcome");
       return {
         observation: {
           schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false,
           latencyMs: Math.max(0, Date.now() - sampleStartedAt), costUsd: null,
-        } as Observation,
+        },
         model: selectedModel, inputTokens: 0, outputTokens: 0, requestCount: 0,
       };
     }
-  });
-  observations.push(...outcomes.map((x) => x.observation));
+  };
 
-  const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
+  const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<boolean> => {
     const recoveryCircuit = new InMemoryCircuitBreakerStore();
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, true);
+      // The gateway performs the bounded retry inside this one generation
+      // operation. Do not launch a second full graph generation here: that
+      // could consume another complete 25s window and break the route budget.
+      await runBusinessOutcome(
+        provider, env, benchmarkCase, workspaceId, recoveryCircuit,
+        providerFailures, promptBudgetMeasurements, true, qualificationDeadlineAt,
+      );
       return true;
-    } catch {
-      try {
-        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, false);
-        return true;
-      } catch {
-        return false;
-      }
+    } catch (recoveryFailure) {
+      recordSafeFailure(recoveryFailure, selectedModel, "recovery_probe");
+      return false;
     }
-  }));
+  };
+
+  type QualificationJob =
+    | { kind: "sample"; benchmarkCase: AIQualityCase }
+    | { kind: "recovery"; benchmarkCase: AIQualityCase };
+
+  // The three recovery probes share phase one with the first ten benchmark
+  // cases. Phase two contains only the remaining ten cases. This guarantees
+  // exactly two waves (13 and 10 tasks), not a hidden third wave of retries.
+  const firstWaveJobs: QualificationJob[] = [
+    ...cases.slice(0, 10).map((benchmarkCase) => ({ kind: "sample" as const, benchmarkCase })),
+    ...cases.slice(0, 3).map((benchmarkCase) => ({ kind: "recovery" as const, benchmarkCase })),
+  ];
+  const runQualificationJob = async (job: QualificationJob) => {
+    if (job.kind === "sample") {
+      return { kind: "sample" as const, result: await runSample(job.benchmarkCase) };
+    }
+    return { kind: "recovery" as const, result: await runRecoveryProbe(job.benchmarkCase) };
+  };
+  const firstWave = await mapLimit(firstWaveJobs, 13, runQualificationJob);
+  const secondWave = await mapLimit(
+    cases.slice(10),
+    10,
+    async (benchmarkCase) => ({ kind: "sample" as const, result: await runSample(benchmarkCase) }),
+  );
+
+  const outcomes = [
+    ...firstWave.filter((item) => item.kind === "sample").map((item) => item.result as SampleResult),
+    ...secondWave.map((item) => item.result),
+  ];
+  observations.push(...outcomes.map((item) => item.observation));
+  const recoveryResults = firstWave
+    .filter((item) => item.kind === "recovery")
+    .map((item) => item.result as boolean);
   for (const succeeded of recoveryResults) {
     observations.push({
       schemaValid: null,
@@ -459,6 +673,7 @@ export async function POST(request: NextRequest) {
       errorCode: "AI_QUALIFICATION_PERSIST_FAILED",
       error: "The 20-sample benchmark finished, but Rexnora could not persist its qualification result. No model was made eligible.",
       provider: providerId, model: selectedModel, metrics, reasons, providerFailures: providerFailures.slice(0, 20),
+      promptBudgetMeasurements: promptBudgetMeasurements.slice(0, 200),
       sampleCount: cases.length, recoverySampleCount: recoveryResults.length,
       durationMs: Date.now() - started,
       customerCreditsCharged: 0,
@@ -476,6 +691,7 @@ export async function POST(request: NextRequest) {
     recoverySampleCount: recoveryResults.length,
     metrics,
     providerFailures: providerFailures.slice(0, 20),
+    promptBudgetMeasurements: promptBudgetMeasurements.slice(0, 200),
     thresholds,
     eligible: persistedEligibility === true,
     reasons,
@@ -486,6 +702,6 @@ export async function POST(request: NextRequest) {
     durationMs: Date.now() - started,
     customerCreditsCharged: 0,
     providerBilledBYOK: true,
-    note: "These 23 provider requests exercised the actual Business outcome planner, full node catalogue and registered-step validation. No Rexnora AI credits were reserved or charged; the provider may bill the saved BYOK account directly. Drafts were not saved, activated or executed.",
+    note: "These 20 benchmark samples plus 3 recovery probes exercised the actual Business outcome planner, full node catalogue and registered-step validation. Bounded retries and the ID-only schema-completion pass may create additional provider requests. No Rexnora AI credits were reserved or charged; the provider may bill the saved BYOK account directly. Drafts were not saved, activated or executed.",
   });
 }

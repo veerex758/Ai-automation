@@ -230,10 +230,12 @@ test("four-mode Business outcome smoke test uses the real planner and always rel
 test("Cloudflare receives one bounded attempt and cannot consume the workflow generation retry deadline", () => {
   const gateway = read("lib/ai/gateway.ts");
   assert.match(gateway, /provider === "cloudflare"/);
-  assert.match(gateway, /maxAttempts: 1/);
+  assert.match(gateway, /maxAttempts: qualificationProbe \? 2 : 1/);
   assert.match(gateway, /maxRateLimitRetries: 0/);
-  assert.match(gateway, /Math\.min\(context\.timeoutMs \?\? 9_000, 9_000\)/);
-  assert.match(gateway, /retryPolicyForProvider\(provider\.id\)/);
+  assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
+  assert.match(gateway, /qualificationProbe \? 25_000 : 9_000/);
+  assert.match(gateway, /retryPolicyForProvider\(provider\.id, context\.qualificationProbe === true\)/);
+  assert.match(gateway, /qualificationProbe = false/);
 });
 
 test("Groq GPT-OSS structured output disables reasoning with the supported flag and keeps strict JSON validation", () => {
@@ -254,13 +256,34 @@ test("Groq GPT-OSS structured output disables reasoning with the supported flag 
 test("full model qualification runs the 20 real Business outcome samples plus three recovery probes", () => {
   const route = read("app/api/operations/providers/qualify/route.ts");
   const page = read("app/dashboard/operations/providers/page.tsx");
+  assert.match(route, /const providers = new Set<AIProviderId>\(\["gemini", "groq", "cloudflare"\]\)/);
   assert.match(route, /getWorkspaceAIProviderCredentials/);
   assert.match(route, /credentials\.status\[providerId\]\.verified/);
   assert.match(route, /buildWorkspaceAIProviderEnvironment\(process\.env, "byok", credentials\)/);
+  assert.match(route, /baseEnv\.GEMINI_AI_MODEL \|\| "gemini-3\.8-flash"/);
+  assert.match(route, /baseEnv\.GEMINI_FALLBACK_MODEL \|\| "gemini-3\.5-flash-lite"/);
+  assert.match(route, /AI_QUALIFICATION_MODEL_NOT_CONFIGURED/);
+  assert.match(route, /gemini\/gemini-3\.5-flash-lite/);
+  assert.match(route, /inputUsdPer1MTokens: 0\.30/);
+  assert.match(route, /outputUsdPer1MTokens: 2\.50/);
+  assert.match(route, /GEMINI_AI_MODEL: selectedModel/);
+  assert.match(route, /AI_QUALIFICATION_MODEL_MISMATCH/);
+  assert.match(route, /requestedModel \|\| configuredModels\[0\]/);
+  assert.match(route, /input\.model !== undefined/);
+  assert.match(read("app/api/operations/providers/config/route.ts"), /qualificationModelsFor/);
+
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
-  assert.match(route, /mapLimit\(cases, 4/);
+  assert.match(route, /firstWaveJobs/);
+  assert.match(route, /mapLimit\(firstWaveJobs, 13/);
+  assert.match(route, /mapLimit\([\s\S]*cases\.slice\(10\)[\s\S]*10/);
   assert.match(route, /cases\.slice\(0, 3\)/);
+  assert.doesNotMatch(route, /secondWaveJobs/);
+  assert.match(route, /new InMemoryCircuitBreakerStore\(\), providerFailures/);
+  assert.doesNotMatch(route, /SupabaseCircuitBreakerStore/);
+  assert.match(route, /timeoutMs: 25_000/);
+  assert.match(route, /qualificationProbe: true/);
+  assert.match(route, /started \+ 52_000/);
   assert.match(route, /generateWorkflow\(/);
   assert.match(route, /getExecutableNodeCatalog\(\)/);
   assert.match(route, /validateWorkflowPlannerEnvelope/);
@@ -282,8 +305,30 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /customerCreditsCharged: 0/);
   assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
   assert.match(page, /Run 20-sample qualification/);
+  assert.match(page, /gemini-model-qualification/);
+  assert.match(page, /gemini-3\.5-flash-lite/);
+  assert.match(page, /runQualification\("gemini",model\)/);
+  assert.match(page, /qualificationModels/);
   assert.match(page, /result\.providerFailures/);
   assert.match(page, /providerMessageCode/);
   assert.match(page, /\/api\/operations\/providers\/qualify/);
-  assert.match(page, /directly by Groq or Cloudflare/);
+  assert.match(page, /directly by the selected Gemini, Groq or Cloudflare provider/);
+});
+
+
+test("only qualification requests can extend Cloudflare beyond the 9-second user-generation cap", () => {
+  const gateway = read("lib/ai/gateway.ts");
+  const types = read("lib/ai/types.ts");
+  assert.match(types, /qualificationProbe\?: boolean/);
+  assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
+  assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
+  assert.match(gateway, /maxAttempts: qualificationProbe \? 2 : 1/);
+  assert.match(gateway, /context\.qualificationProbe === true/);
+  const qualify = read("app/api/operations/providers/qualify/route.ts");
+  const recoveryBlock = qualify.slice(
+    qualify.indexOf("const runRecoveryProbe"),
+    qualify.indexOf("type QualificationJob"),
+  );
+  assert.equal((recoveryBlock.match(/runBusinessOutcome\(/g) ?? []).length, 1,
+    "each recovery probe must be one bounded workflow-generation operation");
 });

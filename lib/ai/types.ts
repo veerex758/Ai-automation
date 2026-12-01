@@ -24,12 +24,14 @@ export type AIErrorCode =
   | "AI_NETWORK_ERROR"
   | "AI_INVALID_REQUEST"
   | "AI_REQUEST_TOO_LARGE"
+  | "AI_CONTEXT_TOO_LARGE"
   | "AI_SAFETY_REJECTED"
   | "AI_INVALID_RESPONSE"
   | "AI_EMPTY_RESPONSE"
   | "AI_INVALID_JSON"
   | "AI_INVALID_OUTPUT"
   | "AI_UNSAFE_WORKFLOW"
+  | "AI_QUALIFICATION_MODEL_MISMATCH"
   | "AI_ATTEMPT_LIMIT_REACHED"
   | "AI_PROVIDER_ERROR";
 
@@ -104,6 +106,8 @@ export type AIRequestContext = {
   /** Gateway-managed attempt metadata; provider adapters must not change the operation ID. */
   providerAttempt?: number;
   fallbackUsed?: boolean;
+  /** Internal provider qualification probes may use a longer timeout; user generation remains tightly bounded. */
+  qualificationProbe?: boolean;
   /** Providers blocked by a shared circuit breaker for this request. */
   excludedProviders?: AIProviderId[];
   /** Receives provider/model/status and normalized usage counters only; never include prompts or response bodies. */
@@ -160,5 +164,7 @@ export interface AIProvider {
   isConfigured(): boolean;
   generateText(request: AITextRequest, context: AIRequestContext): Promise<AIResult<string>>;
   generateStructured<T = unknown>(request: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>>;
+  /** Exact JSON body used by generateStructured, shared with model-context preflight. */
+  serializeStructuredRequest?(request: AIStructuredRequest<unknown>, model: string): string;
   generateWithTools(request: AIToolRequest, context: AIRequestContext): Promise<AIResult<AIToolOutput>>;
 }

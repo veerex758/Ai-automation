@@ -1,0 +1,642 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getExecutableNodeCatalog } from "../nodes/registry";
+import { measureSerializedAIRequest } from "../lib/ai/context-budget";
+import { createGeminiProvider } from "../lib/ai/providers/gemini";
+import { createGroqProvider } from "../lib/ai/providers/groq";
+import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
+import type { AIRequestContext, AIStructuredRequest } from "../lib/ai/types";
+
+const nodeCatalog = getExecutableNodeCatalog();
+
+const providers = [
+  { provider: "gemini" as const, model: "gemini-3.8-flash" },
+  { provider: "groq" as const, model: "openai/gpt-oss-120b" },
+  { provider: "cloudflare" as const, model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+] as const;
+
+function serializeProviderRequest(
+  provider: typeof providers[number]["provider"],
+  model: string,
+  request: AIStructuredRequest<unknown>,
+): string {
+  const adapter = provider === "gemini"
+    ? createGeminiProvider({ env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" } })
+    : provider === "groq"
+      ? createGroqProvider({ env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" } })
+      : createCloudflareProvider({
+        env: {
+          NODE_ENV: "test",
+          CLOUDFLARE_API_TOKEN: "test-token",
+          CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+        },
+      });
+  assert.equal(typeof adapter.serializeStructuredRequest, "function");
+  return adapter.serializeStructuredRequest!(request, model);
+}
+
+const planner = {
+  registrySteps: [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
+  ],
+  edges: [],
+};
+
+for (const candidate of providers) {
+  for (const scenario of [
+    {
+      name: "normal",
+      starterType: "",
+      crmProvider: "pipedrive",
+      prompt: "When a new customer enquiry arrives, qualify it, route it for approval and notify the assigned team.",
+    },
+    ...([
+      { crmProvider: "pipedrive", label: "Pipedrive" },
+      { crmProvider: "zoho_crm", label: "Zoho CRM" },
+      { crmProvider: "freshsales", label: "Freshsales" },
+    ] as const).map((crm) => ({
+      name: "real-estate starter (" + crm.label + ")",
+      starterType: "real_estate",
+      crmProvider: crm.crmProvider,
+      prompt: "Qualify new buyer enquiries, check WhatsApp consent, notify the agency and sync the verified contact to " + crm.label + ".",
+    })),
+  ]) {
+    test("real executable catalog fits " + candidate.provider + " for " + scenario.name, async () => {
+      const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+      assert.ok(nodeCatalog.length > 0, "the real executable registry must not be empty");
+      const measurements: Array<{
+        pass: string;
+        systemPromptBytes: number;
+        requestBudgets: Array<Record<string, unknown>>;
+        fitsAtLeastOneModel: boolean;
+      }> = [];
+      const selectedRequest: { value?: { systemPrompt: string; prompt: string } } = {};
+
+      const result = await generateWorkflow({
+        prompt: scenario.prompt,
+        nodeCatalog,
+        mode: "registry",
+        starterType: scenario.starterType,
+        crmProvider: scenario.crmProvider,
+        env: { NODE_ENV: "test" },
+        getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+          systemPrompt: string;
+          prompt: string;
+          maxOutputTokens: number;
+        }) => {
+          const serialized = serializeProviderRequest(candidate.provider, candidate.model, {
+            systemPrompt,
+            prompt,
+            maxOutputTokens,
+          });
+          return [{
+            provider: candidate.provider,
+            model: candidate.model,
+            ...measureSerializedAIRequest(candidate.provider, candidate.model, serialized, maxOutputTokens),
+          }];
+        },
+        onPromptMeasure: (measurement: typeof measurements[number]) => {
+          measurements.push(measurement);
+        },
+        gatewayGenerateStructured: async ({ systemPrompt, prompt }: {
+          systemPrompt: string;
+          prompt: string;
+        }) => {
+          selectedRequest.value = { systemPrompt, prompt };
+          return {
+            parsed: planner,
+            modelUsed: candidate.model,
+            fallbackUsed: false,
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          };
+        },
+      });
+
+      const capturedRequest = selectedRequest.value;
+      assert.ok(capturedRequest, "the selected prompt must reach the provider gateway");
+      assert.equal(measurements.length, 4, "all planner compaction passes must be measured");
+      assert.ok(measurements.every((measurement) => measurement.requestBudgets.length === 1));
+      const selectedBudget = result.promptContextBudget as unknown as {
+        pass: string;
+        systemPromptBytes: number;
+        requestBudgets: Array<Record<string, unknown>>;
+      };
+      assert.equal(selectedBudget.pass, measurements.find((measurement) => measurement.fitsAtLeastOneModel)?.pass);
+      assert.equal(result.saved, false);
+      assert.equal(result.executed, false);
+      assert.ok(selectedBudget.systemPromptBytes > 0);
+      const budget = selectedBudget.requestBudgets[0] as unknown as Record<string, unknown>;
+      assert.equal(budget.provider, candidate.provider);
+      assert.equal(budget.model, candidate.model);
+      assert.ok(Number(budget.preflightSerializedBytes) > 0);
+      assert.ok(Number(budget.estimatedInputTokens) > 0);
+      assert.equal(budget.fitsContext, true);
+      if (result.planningMode === "two-stage") {
+        assert.equal(result.requiresSchemaRepair, true);
+      } else {
+        assert.equal(result.requiresSchemaRepair, false);
+      }
+      if (scenario.starterType === "real_estate") {
+        assert.match(capturedRequest.systemPrompt, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
+        assert.match(capturedRequest.systemPrompt, /timestamped recorded consent/);
+        assert.match(
+          capturedRequest.systemPrompt,
+          new RegExp("selected CRM provider is " + scenario.crmProvider),
+        );
+        const crmNode = nodeCatalog.find((node) => node.id === scenario.crmProvider);
+        assert.ok(crmNode, "the selected CRM must exist in the executable catalog");
+        for (const operationId of ["search_contacts", "execute"]) {
+          const operation = crmNode.actions.find((item) => item.id === operationId);
+          assert.ok(operation?.inputSchema, scenario.crmProvider + "." + operationId + " must have a schema");
+          assert.ok(
+            capturedRequest.systemPrompt.includes('"id":"' + operationId + '"'),
+            "the selected CRM operation ID must remain visible to the planner",
+          );
+          if (result.planningMode !== "two-stage") {
+            const propertyNames = Object.keys(
+              (operation.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
+            );
+            assert.ok(
+              propertyNames.some((name) => capturedRequest.systemPrompt.includes('"'+name+'"')),
+              "the selected CRM input shape must be included in the measured request",
+            );
+          }
+        }
+        if (result.planningMode === "two-stage") {
+          assert.equal(result.requiresSchemaRepair, true);
+          assert.match(capturedRequest.systemPrompt, /TWO-STAGE PLANNING/);
+        } else {
+          assert.equal(result.requiresSchemaRepair, false);
+        }
+      }
+    });
+  }
+}
+
+test("planner preserves AI_CONTEXT_TOO_LARGE when no real model budget fits any compaction pass", async () => {
+  const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const error = await generateWorkflow({
+    prompt: "Create a safe workflow.",
+    nodeCatalog,
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: () => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: 100_000,
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: false,
+    }],
+    gatewayGenerateStructured: async () => assert.fail("No provider request should be sent when all candidate budgets fail"),
+  }).then(() => null).catch((caught: unknown) => caught);
+
+  assert.ok(error instanceof Error);
+  assert.equal(error.message, "AI_CONTEXT_TOO_LARGE");
+  assert.equal((error as Error & { code?: string }).code, "AI_CONTEXT_TOO_LARGE");
+  assert.equal((error as Error & { promptContextBudget?: { pass?: string } }).promptContextBudget?.pass, "two-stage");
+});
+
+test("schema repair compacts its selected registered schemas against the same model budgets", async () => {
+  const { repairRegistryStepInputs } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  let budgetCalls = 0;
+  const measurements: Array<{ pass: string; systemPromptBytes: number; requestBudgets: Array<Record<string, unknown>>; fitsAtLeastOneModel: boolean }> = [];
+  const repairs = await repairRegistryStepInputs({
+    prompt: "Start a manual workflow safely.",
+    invalidSteps: [{
+      id: "start",
+      nodeId: "manual",
+      operationId: "start",
+      kind: "trigger",
+      input: {},
+      validationIssues: [{ path: "", code: "schema_completion_required" }],
+    }],
+    nodeCatalog,
+    getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+      systemPrompt: string; prompt: string; maxOutputTokens: number;
+    }) => {
+      budgetCalls += 1;
+      const serialized = JSON.stringify({ systemPrompt, prompt });
+      return [{
+        provider: "cloudflare",
+        model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        ...measureSerializedAIRequest(
+          "cloudflare",
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          serialized,
+          maxOutputTokens,
+        ),
+        fitsContext: budgetCalls > 1,
+      }];
+    },
+    onPromptMeasure: (measurement: typeof measurements[number]) => {
+      measurements.push(measurement);
+    },
+    gatewayGenerateStructured: async ({ task, stage, prompt }: {
+      task: string; stage: string; prompt: string;
+    }) => {
+      assert.equal(task, "workflow_schema_repair");
+      assert.equal(stage, "schema_repair");
+      const parsed = JSON.parse(prompt);
+      assert.equal(parsed.invalidOperationInputs[0].nodeId, "manual");
+      return {
+        parsed: { repairs: [{ id: "start", input: {} }] },
+        modelUsed: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+
+  assert.equal(budgetCalls, 2);
+  assert.deepEqual(measurements.map((measurement) => measurement.pass), [
+    "schema-repair-full",
+    "schema-repair-shape-only",
+  ]);
+  assert.equal(measurements[0].fitsAtLeastOneModel, false);
+  assert.equal(measurements[1].fitsAtLeastOneModel, true);
+  assert.ok(Number(measurements[0].requestBudgets[0].preflightSerializedBytes) > 0);
+  assert.ok(Number(measurements[0].requestBudgets[0].estimatedInputTokens) > 0);
+  assert.deepEqual(repairs, [{ id: "start", input: {} }]);
+});
+
+test("provider preflight serializers exactly match dispatched structured request bodies", async () => {
+  const request: AIStructuredRequest<{ ok: boolean }> = {
+    systemPrompt: "You are a safe Rexnora workflow planner.",
+    prompt: "Return a minimal valid graph.",
+    schema: {
+      type: "object",
+      properties: { ok: { type: "boolean" } },
+      required: ["ok"],
+      additionalProperties: false,
+    },
+    maxOutputTokens: 1800,
+  };
+  const context: AIRequestContext = {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "context-budget-serializer-test",
+    timeoutMs: 2_000,
+  };
+  const responseBody = JSON.stringify({
+    choices: [{
+      message: { content: JSON.stringify({ ok: true }) },
+      finish_reason: "stop",
+    }],
+    usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },
+  });
+
+  const candidates = [
+    {
+      name: "Gemini",
+      providerId: "gemini" as const,
+      model: "gemini-3.8-flash",
+      create: (fetchImpl: typeof fetch) => createGeminiProvider({
+        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" }, fetchImpl,
+      }),
+    },
+    {
+      name: "Groq GPT-OSS",
+      providerId: "groq" as const,
+      model: "openai/gpt-oss-120b",
+      create: (fetchImpl: typeof fetch) => createGroqProvider({
+        env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" }, fetchImpl,
+      }),
+    },
+    {
+      name: "Cloudflare Workers AI",
+      providerId: "cloudflare" as const,
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      create: (fetchImpl: typeof fetch) => createCloudflareProvider({
+        env: {
+          NODE_ENV: "test",
+          CLOUDFLARE_API_TOKEN: "test-token",
+          CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+        },
+        fetchImpl,
+      }),
+    },
+  ];
+
+  for (const candidate of candidates) {
+    let dispatchedBody = "";
+    const provider = candidate.create((async (_input, init) => {
+      dispatchedBody = String(init?.body ?? "");
+      return new Response(responseBody, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch);
+    const modelRequest = { ...request, model: candidate.model };
+    assert.equal(typeof provider.serializeStructuredRequest, "function");
+    const preflightBody = provider.serializeStructuredRequest!(modelRequest, candidate.model);
+    const budget = measureSerializedAIRequest(
+      candidate.providerId,
+      candidate.model,
+      preflightBody,
+      request.maxOutputTokens ?? 2200,
+    );
+    assert.ok(budget.requestBytes > 0, candidate.name + " should report serialized bytes");
+    assert.ok(budget.estimatedInputTokens > 0, candidate.name + " should report estimated input tokens");
+    await provider.generateStructured(modelRequest, context);
+    assert.equal(dispatchedBody, preflightBody, candidate.name + " preflight must equal the actual HTTP body");
+  }
+});
+
+test("ID-only planning is marked for mandatory schema completion", async () => {
+  const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const measurements: Array<{ pass: string; fitsAtLeastOneModel: boolean }> = [];
+  const result = await generateWorkflow({
+    prompt: "Create a simple lead intake workflow with safe approval.",
+    nodeCatalog,
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: ({ systemPrompt }: { systemPrompt: string }) => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: Buffer.byteLength(systemPrompt, "utf8"),
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: systemPrompt.includes("TWO-STAGE PLANNING"),
+    }],
+    onPromptMeasure: (measurement: typeof measurements[number]) => { measurements.push(measurement); },
+    gatewayGenerateStructured: async () => ({
+      parsed: {
+        registrySteps: [{
+          id: "start", nodeId: "manual", operationId: "start",
+          kind: "trigger", input: {},
+        }],
+        edges: [],
+      },
+      modelUsed: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      fallbackUsed: false,
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    }),
+  });
+  assert.equal(measurements.length, 4);
+  assert.equal(measurements[3].pass, "two-stage");
+  assert.equal(measurements[3].fitsAtLeastOneModel, true);
+  assert.equal(result.planningMode, "two-stage");
+  assert.equal(result.requiresSchemaRepair, true);
+});
+
+
+test("unknown and custom model IDs fail closed during context preflight", () => {
+  const serialized = JSON.stringify({
+    model: "custom-model-with-unverified-context",
+    messages: [{ role: "user", content: "Create a safe workflow." }],
+  });
+  const budget = measureSerializedAIRequest(
+    "groq",
+    "custom-model-with-unverified-context",
+    serialized,
+    2200,
+  );
+  assert.ok(budget.requestBytes > 0);
+  assert.ok(budget.estimatedInputTokens > 0);
+  assert.equal(budget.contextWindowTokens, undefined);
+  assert.equal(budget.maxSafeInputTokens, undefined);
+  assert.equal(budget.fitsContext, false);
+});
+
+
+
+test("large schema repair is split into measured batches without dropping or duplicating step IDs", async () => {
+  const { repairRegistryStepInputs } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const model = providers[2].model;
+  const invalidSteps = Array.from({ length: 30 }, (_, index) => ({
+    id: "crm-repair-" + index,
+    nodeId: "pipedrive",
+    operationId: "execute",
+    kind: "action" as const,
+    input: {},
+    validationIssues: [{ path: "", code: "schema_completion_required" }],
+  }));
+  const measurements: Array<{ pass: string; fitsAtLeastOneModel: boolean }> = [];
+  const observedBatches: string[][] = [];
+  const repairs = await repairRegistryStepInputs({
+    prompt: "Create a safe real-estate lead qualification workflow.",
+    invalidSteps,
+    nodeCatalog,
+    getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+      systemPrompt: string;
+      prompt: string;
+      maxOutputTokens: number;
+    }) => {
+      const serialized = serializeProviderRequest("cloudflare", model, {
+        systemPrompt,
+        prompt,
+        maxOutputTokens,
+      });
+      const measured = measureSerializedAIRequest("cloudflare", model, serialized, maxOutputTokens);
+      const targetCount = (JSON.parse(prompt) as { invalidOperationInputs: unknown[] }).invalidOperationInputs.length;
+      // A deliberately stricter test-only ceiling forces the batching branch
+      // while still requiring every singleton to pass the real Cloudflare
+      // serializer and its actual context estimator.
+      return [{
+        provider: "cloudflare",
+        model,
+        ...measured,
+        fitsContext: measured.fitsContext && targetCount <= 3,
+      }];
+    },
+    onPromptMeasure: (measurement: { pass: string; fitsAtLeastOneModel: boolean }) => {
+      measurements.push(measurement);
+    },
+    gatewayGenerateStructured: async ({ task, stage, prompt }: {
+      task: string;
+      stage: string;
+      prompt: string;
+    }) => {
+      assert.equal(task, "workflow_schema_repair");
+      assert.equal(stage, "schema_repair");
+      const payload = JSON.parse(prompt) as {
+        invalidOperationInputs: Array<{ id: string; nodeId: string; operationId: string; inputSchema: unknown }>;
+      };
+      assert.ok(payload.invalidOperationInputs.length <= 3);
+      assert.ok(payload.invalidOperationInputs.length > 0);
+      assert.ok(payload.invalidOperationInputs.every((target) =>
+        target.nodeId === "pipedrive" && target.operationId === "execute" && target.inputSchema,
+      ));
+      observedBatches.push(payload.invalidOperationInputs.map((target) => target.id));
+      return {
+        parsed: {
+          repairs: payload.invalidOperationInputs.map((target) => ({ id: target.id, input: {} })),
+        },
+        modelUsed: model,
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+
+  const observedIds = observedBatches.flat();
+  assert.ok(observedBatches.length > 1);
+  assert.equal(observedIds.length, 30);
+  assert.equal(new Set(observedIds).size, 30);
+  assert.deepEqual(observedIds, invalidSteps.map((step) => step.id));
+  assert.equal(repairs.length, 30);
+  assert.deepEqual(repairs.map((repair) => repair.id), invalidSteps.map((step) => step.id));
+  assert.ok(measurements.length > observedBatches.length);
+  assert.ok(measurements.some((measurement) => !measurement.fitsAtLeastOneModel),
+    "oversized initial/combined batches must be measured as non-fitting");
+  assert.ok(measurements.some((measurement) => measurement.fitsAtLeastOneModel),
+    "each accepted repair batch must pass the exact serialized Cloudflare context budget");
+});
+
+for (const crmProvider of ["pipedrive", "zoho_crm", "freshsales"] as const) {
+  test("Cloudflare schema completion fits exact " + crmProvider + " real-estate CRM contracts", async () => {
+    const { repairRegistryStepInputs } = await import("../lib/workflows/ai-workflow-generator.cjs");
+    const crmNode = nodeCatalog.find((node) => node.id === crmProvider);
+    assert.ok(crmNode, crmProvider + " must exist in the executable catalog");
+    const operationIds = ["search_contacts", "execute"] as const;
+    const invalidSteps = operationIds.map((operationId, index) => {
+      const operation = crmNode.actions.find((item) => item.id === operationId);
+      assert.ok(operation?.inputSchema, crmProvider + "." + operationId + " must have an input schema");
+      return {
+        id: "crm-step-" + index,
+        nodeId: crmProvider,
+        operationId,
+        kind: "action" as const,
+        input: {},
+        validationIssues: [{ path: "", code: "schema_completion_required" }],
+      };
+    });
+    const measurements: Array<{ pass: string; fitsAtLeastOneModel: boolean }> = [];
+    const repairs = await repairRegistryStepInputs({
+      prompt: "Qualify a property lead and safely synchronize the verified contact to " + crmProvider + ".",
+      invalidSteps,
+      nodeCatalog,
+      getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+        systemPrompt: string;
+        prompt: string;
+        maxOutputTokens: number;
+      }) => {
+        const serialized = serializeProviderRequest("cloudflare", providers[2].model, {
+          systemPrompt,
+          prompt,
+          maxOutputTokens,
+        });
+        return [{
+          provider: "cloudflare",
+          model: providers[2].model,
+          ...measureSerializedAIRequest("cloudflare", providers[2].model, serialized, maxOutputTokens),
+        }];
+      },
+      onPromptMeasure: (measurement: { pass: string; fitsAtLeastOneModel: boolean }) => {
+        measurements.push(measurement);
+      },
+      gatewayGenerateStructured: async ({ task, stage, prompt }: {
+        task: string;
+        stage: string;
+        prompt: string;
+      }) => {
+        assert.equal(task, "workflow_schema_repair");
+        assert.equal(stage, "schema_repair");
+        const payload = JSON.parse(prompt) as {
+          invalidOperationInputs: Array<{ nodeId: string; operationId: string; inputSchema: { additionalProperties?: boolean } }>;
+        };
+        assert.equal(payload.invalidOperationInputs.length, 2);
+        for (const operationId of operationIds) {
+          const target = payload.invalidOperationInputs.find((item) => item.operationId === operationId);
+          assert.equal(target?.nodeId, crmProvider);
+          assert.equal(target?.inputSchema.additionalProperties, false);
+        }
+        return {
+          parsed: {
+            repairs: [
+              { id: "crm-step-0", input: { email: "{{qualify.email}}" } },
+              {
+                id: "crm-step-1",
+                input: {
+                  email: "{{qualify.email}}",
+                  firstName: "{{qualify.firstName}}",
+                  lastName: "{{qualify.lastName}}",
+                },
+              },
+            ],
+          },
+          modelUsed: providers[2].model,
+          fallbackUsed: false,
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        };
+      },
+    });
+
+    assert.ok(measurements.length >= 1);
+    assert.ok(measurements.every((measurement) => measurement.fitsAtLeastOneModel));
+    assert.deepEqual(repairs, [
+      { id: "crm-step-0", input: { email: "{{qualify.email}}" } },
+      {
+        id: "crm-step-1",
+        input: {
+          email: "{{qualify.email}}",
+          firstName: "{{qualify.firstName}}",
+          lastName: "{{qualify.lastName}}",
+        },
+      },
+    ]);
+  });
+}
+
+
+test("provider adapters reject unverified model IDs before network dispatch", async () => {
+  const unknownModel = "custom-unverified-context-model";
+  const context: AIRequestContext = {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "123e4567-e89b-42d3-a456-426614174000",
+  };
+  const adapters = [
+    {
+      provider: createGeminiProvider({
+        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" },
+        fetchImpl: async () => assert.fail("Gemini must not receive an unverified model request"),
+      }),
+      id: "gemini",
+    },
+    {
+      provider: createGroqProvider({
+        env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" },
+        fetchImpl: async () => assert.fail("Groq must not receive an unverified model request"),
+      }),
+      id: "groq",
+    },
+    {
+      provider: createCloudflareProvider({
+        env: {
+          NODE_ENV: "test",
+          CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+          CLOUDFLARE_API_TOKEN: "test-token",
+        },
+        fetchImpl: async () => assert.fail("Cloudflare must not receive an unverified model request"),
+      }),
+      id: "cloudflare",
+    },
+  ] as const;
+
+  for (const candidate of adapters) {
+    const attempts: Array<{ errorCode?: string; status?: number }> = [];
+    await assert.rejects(
+      candidate.provider.generateStructured({
+        model: unknownModel,
+        systemPrompt: "Safe planner.",
+        prompt: "Build a workflow.",
+        maxOutputTokens: 100,
+      }, {
+        ...context,
+        onProviderAttempt: (attempt) => attempts.push({
+          errorCode: attempt.errorCode,
+          status: attempt.status,
+        }),
+      }),
+      (error: unknown) => error instanceof Error &&
+        (error as Error & { code?: string }).code === "AI_REQUEST_TOO_LARGE",
+    );
+    assert.deepEqual(attempts, [{ errorCode: "AI_REQUEST_TOO_LARGE", status: 413 }]);
+  }
+});
