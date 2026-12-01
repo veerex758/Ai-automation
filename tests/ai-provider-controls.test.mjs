@@ -368,6 +368,8 @@ test("provider qualification runs are isolated, resumable and serialized per wor
   assert.match(migration, /unique index if not exists ai_provider_qualification_runs_one_active_provider_idx/i);
   assert.match(migration, /claim_ai_provider_qualification_run/);
   assert.match(migration, /append_ai_provider_qualification_batch/);
+  assert.match(migration, /security invoker/gi);
+  assert.doesNotMatch(migration, /security definer/i);
   assert.match(migration, /lease_token/);
   assert.match(migration, /p_expected_sample_index/);
   assert.match(store, /async findActive\(/);
