@@ -5,6 +5,7 @@ import { GROQ_GPT_OSS_MAX_REQUEST_BYTES, measureSerializedAIRequest } from "../l
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "../lib/ai/validation/workflow-schema";
 import type { AIRequestContext, AIStructuredRequest } from "../lib/ai/types";
 
 const nodeCatalog = getExecutableNodeCatalog();
@@ -732,4 +733,33 @@ test("Cloudflare request eligibility remains governed by its configured context 
   assert.equal(budget.requestBytes, 20_000);
   assert.equal(budget.maxRequestBytes, undefined);
   assert.equal(budget.fitsContext, true);
+});
+
+
+test("workflow planner schema and validator agree on the strict registry envelope", () => {
+  assert.deepEqual(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.required, ["registrySteps", "edges"]);
+  assert.equal(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.additionalProperties, false);
+
+  const valid = validateWorkflowPlannerEnvelope({
+    registrySteps: [{
+      id: "start",
+      nodeId: "manual",
+      operationId: "start",
+      kind: "trigger",
+      input: {},
+    }],
+    edges: [],
+  }, "registry", "cloudflare");
+  assert.ok(valid && typeof valid === "object");
+
+  let caught: unknown;
+  try {
+    validateWorkflowPlannerEnvelope({ registrySteps: [], edges: [] }, "registry", "cloudflare");
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof Error);
+  assert.equal((caught as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+  const issues = (caught as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+  assert.ok(issues.some((issue) => issue.path === "registrySteps" && issue.code === "too_small"));
 });
