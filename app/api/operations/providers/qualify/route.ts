@@ -18,6 +18,7 @@ import {
 } from "@/lib/ai/quality/policy";
 import { SupabaseAIModelQualityStore } from "@/lib/ai/quality/store";
 import { AIProviderQualificationRunStore } from "@/lib/ai/quality/qualification-runs";
+import type { QualificationRunRow } from "@/lib/ai/quality/qualification-runs";
 import type { AIQualityMetrics } from "@/lib/ai/quality/types";
 import type {
   AIProvider, AIProviderId, AIRequestContext, AIProviderAttempt,
@@ -586,7 +587,7 @@ export async function POST(request: NextRequest) {
     return json({ errorCode: "AI_QUALIFICATION_RUN_INVALID", error: "The qualification run ID is invalid." }, 400);
   }
 
-  let run;
+  let run: QualificationRunRow | null;
   try {
     run = await runStore.claim(requestedRunId, workspaceId);
   } catch {
@@ -603,6 +604,16 @@ export async function POST(request: NextRequest) {
   if (run.provider !== providerId || run.model !== selectedModel ||
       run.benchmark_version !== AI_QUALITY_BENCHMARK_VERSION || run.dataset_sha256 !== datasetSha256 ||
       !run.lease_token) {
+    try {
+      if (run.lease_token) {
+        await runStore.append({
+          runId: run.id, workspaceId, leaseToken: run.lease_token,
+          expectedSampleIndex: run.next_sample_index, nextSampleIndex: run.next_sample_index,
+          recoveryCount: run.recovery_count, observations: [], recoveryResults: [],
+          providerFailures: [], promptBudgetMeasurements: [], nextAllowedAt: run.next_allowed_at,
+        });
+      }
+    } catch { /* a stale/invalid lease will expire and be reclaimable */ }
     return json({
       errorCode: "AI_QUALIFICATION_RUN_MISMATCH",
       error: "The qualification run does not match this provider, model or benchmark dataset.",
