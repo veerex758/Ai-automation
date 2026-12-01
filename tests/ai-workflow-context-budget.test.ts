@@ -817,3 +817,40 @@ test("real-estate planner only retrieves WhatsApp schema when requested", async 
   );
   assert.equal(withWhatsApp.has("whatsapp_business:action:send_template"), true);
 });
+
+
+test("Groq adapter blocks a byte-over-budget request before network dispatch when tokens still fit", async () => {
+  let dispatched = false;
+  const attempts: Array<{ requestBytes?: number; maxRequestBytes?: number; estimatedInputTokens?: number; errorCode?: string }> = [];
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-key", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      dispatched = true;
+      throw new Error("A byte-over-budget request must not reach Groq.");
+    },
+  });
+  const result = await provider.generateStructured({
+    systemPrompt: "Safe planner.",
+    prompt: "x".repeat(63_000),
+    maxOutputTokens: 100,
+  }, {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "groq-byte-preflight-test",
+    onProviderAttempt: (attempt) => attempts.push({
+      requestBytes: attempt.requestBytes,
+      maxRequestBytes: attempt.maxRequestBytes,
+      estimatedInputTokens: attempt.estimatedInputTokens,
+      errorCode: attempt.errorCode,
+    }),
+  }).then(() => null).catch((error: unknown) => error);
+
+  assert.ok(result instanceof Error);
+  assert.equal((result as Error & { code?: string }).code, "AI_REQUEST_TOO_LARGE");
+  assert.equal(dispatched, false);
+  assert.equal(attempts.length, 1);
+  assert.ok(Number(attempts[0].requestBytes) > GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.equal(attempts[0].maxRequestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.ok(Number(attempts[0].estimatedInputTokens) < 82_484);
+  assert.equal(attempts[0].errorCode, "AI_REQUEST_TOO_LARGE");
+});
