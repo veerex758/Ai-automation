@@ -236,7 +236,6 @@ export async function POST(request: NextRequest) {
       sampleId: sample.id,
       durationMs: Date.now() - startedAt,
       errorCode: typeof error.code === "string" ? error.code : caught instanceof Error ? caught.message : "AI_PROVIDER_ERROR",
-      providerReason: typeof error.providerReason === "string" ? error.providerReason : latestAttempt?.providerReason,
       providerStatus: Number.isSafeInteger(error.providerStatus) ? error.providerStatus : undefined,
       providerParam: typeof error.providerParam === "string" ? error.providerParam : latestAttempt?.providerParam,
       providerMessageCode: typeof error.providerMessageCode === "string" ? error.providerMessageCode : latestAttempt?.providerMessageCode,
