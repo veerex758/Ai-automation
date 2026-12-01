@@ -3,7 +3,7 @@ import { AIProviderError } from "../lib/ai/errors";
 import { generateWorkflow, repairRegistryStepInputs } from "../lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "../nodes/registry";
 import { validateRegisteredSteps } from "../nodes/validate-steps";
-import { validateWorkflowPlannerEnvelope } from "../lib/ai/validation/workflow-schema";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "../lib/ai/validation/workflow-schema";
 import { createAIGateway } from "../lib/ai/gateway";
 import { InMemoryCircuitBreakerStore } from "../lib/ai/circuit-breaker";
 import { createDefaultAIProviderRegistry, AIProviderRegistry } from "../lib/ai/registry";
@@ -140,6 +140,7 @@ async function invokeActualBusinessOutcome(
       prompt: request.prompt,
       maxOutputTokens: 2_200,
       ...(request.task === "workflow_generation" ? {
+        schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA,
         validate: (value, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini"),
       } : {}),
     }, {
@@ -164,10 +165,16 @@ async function invokeActualBusinessOutcome(
     systemPrompt: string;
     prompt: string;
     maxOutputTokens: number;
-  }) => gateway.getRequestBudgets(
-    args,
-    { task: args.task ?? "workflow_generation" },
-  );
+  }) => {
+    const task = args.task ?? "workflow_generation";
+    return gateway.getRequestBudgets(
+      {
+        ...args,
+        ...(task === "workflow_generation" ? { schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } : {}),
+      },
+      { task },
+    );
+  };
 
   const result = await generateWorkflow({
     prompt: benchmarkCase.prompt,
