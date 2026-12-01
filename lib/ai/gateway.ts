@@ -397,11 +397,11 @@ export function createAIGateway(
             throw caught;
           }
           if (snapshot.state === "open") {
+            // Keep the original provider failure visible to the one-time
+            // same-provider fallback and cross-provider failover handlers.
+            // The open circuit still blocks every later request and any
+            // additional primary-model retry in this logical operation.
             circuitOpenedDuringOperation = true;
-            const remaining = snapshot.openUntil === undefined
-              ? admission.retryAfterMs || policy.baseCooldownMs
-              : Math.max(1, snapshot.openUntil - Date.now());
-            throw cooldownError(provider.id, remaining);
           }
           throw caught;
         }
