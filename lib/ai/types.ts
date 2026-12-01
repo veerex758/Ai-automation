@@ -161,5 +161,7 @@ export interface AIProvider {
   isConfigured(): boolean;
   generateText(request: AITextRequest, context: AIRequestContext): Promise<AIResult<string>>;
   generateStructured<T = unknown>(request: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>>;
+  /** Exact JSON body used by generateStructured, shared with model-context preflight. */
+  serializeStructuredRequest?(request: AIStructuredRequest<unknown>, model: string): string;
   generateWithTools(request: AIToolRequest, context: AIRequestContext): Promise<AIResult<AIToolOutput>>;
 }
