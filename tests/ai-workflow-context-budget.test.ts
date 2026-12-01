@@ -276,3 +276,42 @@ test("provider preflight serializers exactly match dispatched structured request
     assert.equal(dispatchedBody, preflightBody, candidate.name + " preflight must equal the actual HTTP body");
   }
 });
+
+test("ID-only planning is marked for mandatory schema completion", async () => {
+  const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const measurements: Array<{ pass: string; fitsAtLeastOneModel: boolean }> = [];
+  const result = await generateWorkflow({
+    prompt: "Create a simple lead intake workflow with safe approval.",
+    nodeCatalog,
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: ({ systemPrompt }: { systemPrompt: string }) => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: Buffer.byteLength(systemPrompt, "utf8"),
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: systemPrompt.includes("TWO-STAGE PLANNING"),
+    }],
+    onPromptMeasure: (measurement: typeof measurements[number]) => measurements.push(measurement),
+    gatewayGenerateStructured: async ({ systemPrompt }: { systemPrompt: string }) => ({
+      parsed: {
+        registrySteps: [{
+          id: "start", nodeId: "manual", operationId: "start",
+          kind: "trigger", input: {},
+        }],
+        edges: [],
+      },
+      modelUsed: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      fallbackUsed: false,
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    }),
+  });
+  assert.equal(measurements.length, 4);
+  assert.equal(measurements[3].pass, "two-stage");
+  assert.equal(measurements[3].fitsAtLeastOneModel, true);
+  assert.equal(result.planningMode, "two-stage");
+  assert.equal(result.requiresSchemaRepair, true);
+});
