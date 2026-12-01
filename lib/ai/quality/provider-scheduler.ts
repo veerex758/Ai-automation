@@ -56,13 +56,12 @@ export function getQualificationSchedule(
     1_000,
     120_000,
   );
-  const rateLimitFailures = failures.filter((failure) =>
-    failure.status === 429 || failure.errorCode === "AI_RATE_LIMITED",
-  );
-  const latestRateLimit = rateLimitFailures.at(-1);
-  const rateLimitStreak = latestRateLimit
-    ? rateLimitFailures.slice(-5).length
-    : 0;
+  let rateLimitStreak = 0;
+  for (const failure of failures.slice(-5).reverse()) {
+    if (failure.status !== 429 && failure.errorCode !== "AI_RATE_LIMITED") break;
+    rateLimitStreak += 1;
+  }
+  const latestRateLimit = rateLimitStreak > 0 ? failures.at(-1) : undefined;
   const exponentialBackoffMs = rateLimitStreak
     ? Math.min(120_000, fallbackBackoffMs * (2 ** Math.max(0, rateLimitStreak - 1)))
     : 0;
