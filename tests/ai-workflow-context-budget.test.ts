@@ -680,3 +680,27 @@ test("Groq gpt-oss preflight respects the published 8k TPM ceiling and supports 
   );
   assert.equal(higherTier.providerRequestTokenLimit, 64_000);
 });
+
+test("Groq adapter blocks a request that exceeds the configured TPM budget before dispatch", async () => {
+  let dispatched = false;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-key", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      dispatched = true;
+      throw new Error("Groq must not receive an over-budget request");
+    },
+  });
+  const error = await provider.generateStructured({
+    systemPrompt: "Safe workflow planner.",
+    prompt: "x".repeat(20_000),
+    maxOutputTokens: 2200,
+  }, {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "groq-tpm-preflight-test",
+  }).then(() => null).catch((caught: unknown) => caught);
+
+  assert.ok(error instanceof Error);
+  assert.equal((error as Error & { code?: string }).code, "AI_REQUEST_TOO_LARGE");
+  assert.equal(dispatched, false);
+});
