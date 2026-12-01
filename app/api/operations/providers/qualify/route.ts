@@ -18,6 +18,7 @@ import {
 } from "@/lib/ai/quality/policy";
 import { SupabaseAIModelQualityStore } from "@/lib/ai/quality/store";
 import { AIProviderQualificationRunStore } from "@/lib/ai/quality/qualification-runs";
+import { getQualificationSchedule } from "@/lib/ai/quality/provider-scheduler";
 import type { QualificationRunRow } from "@/lib/ai/quality/qualification-runs";
 import type { AIQualityMetrics } from "@/lib/ai/quality/types";
 import type {
@@ -806,33 +807,9 @@ export async function POST(request: NextRequest) {
   }
 
   const allFailures = [...storedFailures, ...newProviderFailures];
-  const latestFailure = [...newProviderFailures].reverse().find((failure) => failure.status === 429 || failure.errorCode === "AI_RATE_LIMITED");
-  const providerBackoffEnvKey = providerId === "groq"
-    ? "AI_QUALIFICATION_GROQ_429_BACKOFF_MS"
-    : providerId === "cloudflare" ? "AI_QUALIFICATION_CLOUDFLARE_429_BACKOFF_MS" : "AI_QUALIFICATION_GEMINI_429_BACKOFF_MS";
-  const providerIntervalEnvKey = providerId === "groq"
-    ? "AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS"
-    : providerId === "cloudflare" ? "AI_QUALIFICATION_CLOUDFLARE_MIN_INTERVAL_MS" : "AI_QUALIFICATION_GEMINI_MIN_INTERVAL_MS";
-  const configuredBackoff = Number(env[providerBackoffEnvKey]);
-  const defaultBackoff = providerId === "groq" ? 30_000 : providerId === "cloudflare" ? 15_000 : 5_000;
-  const fallbackBackoff = Number.isSafeInteger(configuredBackoff) ? Math.max(1_000, Math.min(120_000, configuredBackoff)) : defaultBackoff;
-  const recentRateLimitStreak = allFailures.slice(-5).reverse().reduce((count, failure, index, rows) => {
-    if (index !== count || (failure.status !== 429 && failure.errorCode !== "AI_RATE_LIMITED")) return count;
-    return count + 1;
-  }, 0);
-  const rateLimitWaitMs = latestFailure
-    ? Math.max(
-        latestFailure.retryAfterMs ?? 0,
-        Math.min(120_000, fallbackBackoff * (2 ** Math.max(0, recentRateLimitStreak - 1))),
-      )
-    : 0;
-  const configuredInterval = Number(env[providerIntervalEnvKey]);
-  const defaultInterval = providerId === "groq" ? 2_500 : providerId === "cloudflare" ? 1_000 : 500;
-  const minimumIntervalMs = Number.isSafeInteger(configuredInterval)
-    ? Math.max(0, Math.min(30_000, configuredInterval))
-    : defaultInterval;
+  const schedule = getQualificationSchedule(providerId, allFailures, env);
   const complete = nextSampleIndex === cases.length && nextRecoveryCount === 3;
-  const nextAllowedAt = complete ? null : new Date(Date.now() + Math.max(minimumIntervalMs, rateLimitWaitMs)).toISOString();
+  const nextAllowedAt = complete ? null : new Date(Date.now() + schedule.delayMs).toISOString();
 
   let savedRun;
   try {
@@ -887,6 +864,7 @@ export async function POST(request: NextRequest) {
         workflowGraphCorrectness: addedObservations[0].workflowGraphCorrectness,
       } : undefined,
       latestFailures: newProviderFailures.slice(0, 8),
+      scheduler: schedule,
       customerCreditsCharged: 0,
       providerBilledBYOK: true,
     });
