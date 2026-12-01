@@ -1,7 +1,7 @@
 import { AIProviderError, classifyProviderError, normalizeProviderError } from "../errors";
 import { parseStructuredJson } from "../validation/workflow-schema";
 import { normalizeAIUsage, EMPTY_AI_USAGE } from "../usage";
-import { measureSerializedAIRequest } from "../context-budget";
+import { getProviderRateLimitTokens, measureSerializedAIRequest } from "../context-budget";
 import type {
   AIProvider, AIRequestContext, AIResult, AIUsage, AITextRequest,
   AIStructuredRequest, AIToolRequest, AIToolOutput, AIToolCall,
@@ -68,7 +68,13 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     const fallbackUsed = context.fallbackUsed === true;
     const serializedBody = JSON.stringify({ model, ...body });
     const outputTokenBudget = typeof body.max_completion_tokens === "number" ? body.max_completion_tokens as number : 2200;
-    const requestBudget = measureSerializedAIRequest("groq", model, serializedBody, outputTokenBudget);
+    const requestBudget = measureSerializedAIRequest(
+      "groq",
+      model,
+      serializedBody,
+      outputTokenBudget,
+      getProviderRateLimitTokens("groq", model, env),
+    );
     const sizingFields = requestBudgetFields(requestBudget);
     let timedOut = false;
     let attemptReported = false;
