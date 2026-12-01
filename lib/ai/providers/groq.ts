@@ -178,7 +178,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     if (mergeSystemIntoUser) {
       return [{
         role: "user",
-        content: [systemPrompt, request.prompt].filter((part) => part?.trim().length > 0).join("\n\n"),
+        content: [systemPrompt, request.prompt].filter((part) => Boolean(part?.trim())).join("\n\n"),
       }];
     }
     return [
