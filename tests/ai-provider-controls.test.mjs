@@ -266,7 +266,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /baseEnv\.GEMINI_AI_MODEL \|\| "gemini-3\.8-flash"/);
   assert.match(route, /baseEnv\.GEMINI_FALLBACK_MODEL \|\| "gemini-3\.5-flash-lite"/);
   assert.match(route, /AI_QUALIFICATION_MODEL_NOT_CONFIGURED/);
-  assert.match(route, /a-zA-Z0-9@/); // Cloudflare @cf model IDs must pass preflight.
+  assert.ok(route.includes("/^[a-zA-Z0-9@._:/-]{1,100}$/")); // Cloudflare @cf model IDs must pass preflight.
   assert.match(route, /gemini\/gemini-3\.5-flash-lite/);
   assert.match(route, /inputUsdPer1MTokens: 0\.30/);
   assert.match(route, /outputUsdPer1MTokens: 2\.50/);
