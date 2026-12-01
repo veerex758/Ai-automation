@@ -220,86 +220,59 @@ test("provider preflight serializers exactly match dispatched structured request
     usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },
   });
 
-  const candidates: Array<{
-    name: string;
-    provider: AIProvider;
-    model: string;
-  }> = [
+  const candidates = [
     {
       name: "Gemini",
-      provider: createGeminiProvider({
-        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" },
-        fetchImpl: (async () => new Response(responseBody, {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })) as typeof fetch,
-      }),
+      providerId: "gemini" as const,
       model: "gemini-3.8-flash",
+      create: (fetchImpl: typeof fetch) => createGeminiProvider({
+        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" }, fetchImpl,
+      }),
     },
     {
       name: "Groq GPT-OSS",
-      provider: createGroqProvider({
-        env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" },
-        fetchImpl: (async () => new Response(responseBody, {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })) as typeof fetch,
-      }),
+      providerId: "groq" as const,
       model: "openai/gpt-oss-120b",
+      create: (fetchImpl: typeof fetch) => createGroqProvider({
+        env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" }, fetchImpl,
+      }),
     },
     {
       name: "Cloudflare Workers AI",
-      provider: createCloudflareProvider({
+      providerId: "cloudflare" as const,
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      create: (fetchImpl: typeof fetch) => createCloudflareProvider({
         env: {
           NODE_ENV: "test",
           CLOUDFLARE_API_TOKEN: "test-token",
           CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
         },
-        fetchImpl: (async () => new Response(responseBody, {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })) as typeof fetch,
+        fetchImpl,
       }),
-      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     },
   ];
 
   for (const candidate of candidates) {
     let dispatchedBody = "";
-    const provider = candidate.provider;
-    const capturedProvider = candidate.name === "Gemini"
-      ? createGeminiProvider({
-        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" },
-        fetchImpl: (async (_input, init) => {
-          dispatchedBody = String(init?.body ?? "");
-          return new Response(responseBody, { status: 200, headers: { "content-type": "application/json" } });
-        }) as typeof fetch,
-      })
-      : candidate.name === "Groq GPT-OSS"
-        ? createGroqProvider({
-          env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" },
-          fetchImpl: (async (_input, init) => {
-            dispatchedBody = String(init?.body ?? "");
-            return new Response(responseBody, { status: 200, headers: { "content-type": "application/json" } });
-          }) as typeof fetch,
-        })
-        : createCloudflareProvider({
-          env: {
-            NODE_ENV: "test",
-            CLOUDFLARE_API_TOKEN: "test-token",
-            CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
-          },
-          fetchImpl: (async (_input, init) => {
-            dispatchedBody = String(init?.body ?? "");
-            return new Response(responseBody, { status: 200, headers: { "content-type": "application/json" } });
-          }) as typeof fetch,
-        });
+    const provider = candidate.create((async (_input, init) => {
+      dispatchedBody = String(init?.body ?? "");
+      return new Response(responseBody, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch);
     const modelRequest = { ...request, model: candidate.model };
+    assert.equal(typeof provider.serializeStructuredRequest, "function");
     const preflightBody = provider.serializeStructuredRequest!(modelRequest, candidate.model);
-    const budget = measureSerializedAIRequest("cloudflare" as never, candidate.model, preflightBody, request.maxOutputTokens);
+    const budget = measureSerializedAIRequest(
+      candidate.providerId,
+      candidate.model,
+      preflightBody,
+      request.maxOutputTokens,
+    );
     assert.ok(budget.requestBytes > 0, candidate.name + " should report serialized bytes");
     assert.ok(budget.estimatedInputTokens > 0, candidate.name + " should report estimated input tokens");
-    await capturedProvider.generateStructured(modelRequest, context);
+    await provider.generateStructured(modelRequest, context);
     assert.equal(dispatchedBody, preflightBody, candidate.name + " preflight must equal the actual HTTP body");
   }
 });
