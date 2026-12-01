@@ -259,7 +259,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /buildWorkspaceAIProviderEnvironment\(process\.env, "byok", credentials\)/);
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
-  assert.match(route, /mapLimit\(cases, 4/);
+  assert.match(route, /mapLimit\(cases, 10/);
   assert.match(route, /cases\.slice\(0, 3\)/);
   assert.match(route, /generateWorkflow\(/);
   assert.match(route, /getExecutableNodeCatalog\(\)/);
