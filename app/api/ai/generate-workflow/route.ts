@@ -91,6 +91,35 @@ export async function POST(request: NextRequest) {
       usage: providerUsage,
     };
   };
+  const getRequestBudgets = async (args: {
+    systemPrompt: string;
+    prompt: string;
+    maxOutputTokens: number;
+  }) => {
+    if (!gatewayForRequest) throw new Error("AI_PROVIDER_SETTINGS_UNAVAILABLE");
+    return gatewayForRequest.getRequestBudgets(
+      args,
+      { task: "workflow_generation" },
+    );
+  };
+  const onPromptMeasure = (measurement: {
+    pass: string;
+    systemPromptBytes: number;
+    requestBudgets: Array<Record<string, unknown>>;
+    fitsAtLeastOneModel: boolean;
+  }) => {
+    logOperationalEvent({
+      event: "workflow_generation_prompt_budget",
+      requestId,
+      operationId,
+      route: "/api/ai/generate-workflow",
+      outcome: measurement.fitsAtLeastOneModel ? "success" : "failure",
+      stage: "planner_compaction",
+      promptPass: measurement.pass,
+      systemPromptBytes: measurement.systemPromptBytes,
+      modelBudgets: measurement.requestBudgets,
+    }, console.info);
+  };
   const jsonResponse = (body: unknown, init?: ResponseInit) => {
     const response = NextResponse.json(body, init);
     response.headers.set("x-request-id", requestId);
@@ -315,6 +344,8 @@ export async function POST(request: NextRequest) {
       crmProvider: starterType === "real_estate" ? requestedCrmProvider as string : undefined,
       onProviderAttempt,
       gatewayGenerateStructured,
+      getRequestBudgets,
+      onPromptMeasure,
     });
     if (!("registrySteps" in result)) return jsonResponse({ error: "The AI provider did not return a registry-backed workflow plan." }, { status: 422 });
     const registrySteps = result.registrySteps as Array<{
@@ -362,6 +393,24 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // In the ID-only two-stage planner, the first pass deliberately omits
+    // schemas. Always run the existing bounded schema-constrained completion
+    // pass for those selected operations before accepting the graph.
+    if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
+      for (const step of registrySteps) {
+        if (!invalidInputs.some((entry) => entry.id === step.id)) {
+          invalidInputs.push({
+            id: step.id,
+            nodeId: step.nodeId,
+            operationId: step.operationId,
+            kind: step.kind,
+            input: step.input as Record<string, unknown>,
+            validationIssues: [{ path: "", code: "schema_completion_required" }],
+          });
+        }
+      }
+    }
+
     // One bounded repair attempt is allowed only for schema-invalid inputs of
     // operations that are already present in the executable registry. Node IDs,
     // operation IDs, step count and graph edges remain immutable.
@@ -378,10 +427,14 @@ export async function POST(request: NextRequest) {
       } catch (repairError) {
         const status = repairError && typeof repairError === "object" && "providerStatus" in repairError
           ? Number((repairError as { providerStatus?: unknown }).providerStatus) : null;
-        const code = repairError instanceof Error ? repairError.message : "";
+        const rawCode = repairError && typeof repairError === "object" && "code" in repairError
+          ? (repairError as { code?: unknown }).code : undefined;
+        const code = typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode)
+          ? rawCode : repairError instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(repairError.message)
+            ? repairError.message : "";
         const transient = (status !== null && [408, 429, 500, 502, 503, 504].includes(status)) ||
-          ["AI_TIMEOUT", "AI_PROVIDER_UNAVAILABLE"].includes(code);
-        if (transient) throw repairError;
+          ["AI_TIMEOUT", "AI_PROVIDER_UNAVAILABLE", "AI_REQUEST_TOO_LARGE", "AI_CONTEXT_TOO_LARGE", "AI_DEADLINE_EXCEEDED"].includes(code);
+        if (transient || code) throw repairError;
         return jsonResponse({
           error: "Gemini supplied invalid inputs for registered operations and the single schema-repair attempt did not produce a valid repair. No draft was saved and no AI credit was charged.",
           errorCode: "AI_NODE_INPUT_REPAIR_FAILED",
@@ -594,7 +647,11 @@ export async function POST(request: NextRequest) {
     });
     return jsonResponse({ ...publicResult, definition, registrySteps: executableSteps, missingConnections: [], connectionStatusAvailable: false, readyToTest: false }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    const code = error instanceof Error ? error.message : "AI_PROVIDER_ERROR";
+    const rawCode = error && typeof error === "object" && "code" in error
+      ? (error as { code?: unknown }).code : undefined;
+    const code = typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode)
+      ? rawCode : error instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(error.message)
+        ? error.message : "AI_PROVIDER_ERROR";
     const responses: Record<string, { status: number; message: string }> = {
       AI_PROVIDER_CREDENTIAL_QUERY_FAILED: { status: 503, message: "Workspace provider credentials are unavailable. No Rexnora AI credit was charged. Check the encrypted integration store and retry." },
       AI_PROVIDER_SETTINGS_UNAVAILABLE: { status: 503, message: "Workspace AI provider settings are unavailable. No Rexnora AI credit was charged. Retry after the settings store is restored." },
@@ -623,13 +680,18 @@ export async function POST(request: NextRequest) {
       AI_ATTEMPT_LIMIT_REACHED: { status: 503, message: "The AI provider attempt budget was exhausted. No Rexnora AI credit was charged. Please retry shortly." },
       AI_UNSAFE_WORKFLOW: { status: 422, message: "The generated workflow did not pass Rexnora's safety and validation rules. No Rexnora AI credit was charged. Try describing a simpler workflow." },
     };
-    const mapped = responses[code] || { status: 502, message: "Workflow generation failed safely. Please try again." };
+    const mapped = responses[code] || {
+      status: code === "AI_CONTEXT_TOO_LARGE" || code === "AI_REQUEST_TOO_LARGE" ? 413
+        : code === "AI_PROMPT_TOO_LONG" ? 400
+          : code.includes("UNSAFE") || code.includes("INVALID_OUTPUT") ? 422 : 502,
+      message: "Workflow generation failed safely (" + code + "). No Rexnora AI credit was charged. Please try again or share the request ID with support.",
+    };
     if (mapped.status >= 500 || (error && typeof error === "object" && "providerStatus" in error)) {
       logOperationalEvent({
         event: "workflow_generation", requestId, operationId, route: "/api/ai/generate-workflow",
         outcome: "failure", statusCode: mapped.status,
         durationMs: Math.max(0, Date.now() - startedAt),
-        errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR",
+        errorCode: code,
         provider: latestAttemptProvider,
         model: latestAttemptModel || (error && typeof error === "object" && "providerModel" in error && typeof (error as { providerModel?: unknown }).providerModel === "string"
           ? (error as { providerModel: string }).providerModel
@@ -645,7 +707,9 @@ export async function POST(request: NextRequest) {
     }
     const response = jsonResponse({
       error: mapped.message,
-      errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR",
+      errorCode: code,
+      ...(error && typeof error === "object" && "promptContextBudget" in error
+        ? { promptContextBudget: (error as { promptContextBudget?: unknown }).promptContextBudget } : {}),
     }, { status: mapped.status });
     if (error && typeof error === "object" && "retryAfterMs" in error) {
       const retryAfterMs = Number((error as { retryAfterMs?: unknown }).retryAfterMs);
