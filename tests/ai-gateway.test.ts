@@ -1903,6 +1903,31 @@ test("qualification scheduler observes rolling token and request usage separatel
   assert.equal(schedule.delayMs, 1_000);
 });
 
+test("a later successful provider attempt clears the recent 429 streak but keeps its token usage", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const attempts = [
+    {
+      observedAt: new Date(now - 2_000).toISOString(),
+      inputTokens: 18_000, outputTokens: 2_000, requests: 1,
+      status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 75_000,
+    },
+    {
+      observedAt: new Date(now - 1_000).toISOString(),
+      inputTokens: 12_000, outputTokens: 1_000, requests: 1,
+      status: 200,
+    },
+  ];
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 75_000 },
+  ], attempts, {}, now);
+
+  assert.equal(schedule.rateLimitStreak, 0);
+  assert.equal(schedule.retryAfterMs, 0);
+  assert.equal(schedule.observedTokensLastMinute, 33_000);
+  assert.equal(schedule.observedRequestsLastMinute, 2);
+  assert.equal(schedule.delayMs, 2_500);
+});
+
 test("qualification scheduler allows another request when rolling usage is under both soft caps", () => {
   const now = Date.parse("2026-12-01T15:00:00.000Z");
   const usage = [{
