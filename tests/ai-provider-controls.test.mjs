@@ -294,7 +294,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.doesNotMatch(route, /mapLimit|firstWaveJobs|secondWaveJobs/);
   assert.match(route, /providerFailures: combinedFailures/);
   assert.match(route, /validationIssues/);
-  assert.match(route, /new InMemoryCircuitBreakerStore\(\), providerFailures/);
+  assert.match(route, /new InMemoryCircuitBreakerStore\(\), newProviderFailures/);
   assert.doesNotMatch(route, /SupabaseCircuitBreakerStore/);
   assert.match(route, /timeoutMs: 25_000/);
   assert.match(route, /qualificationProbe: true/);
@@ -311,7 +311,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /providerFailures\.push/);
   assert.match(route, /providerMessageCode/);
   assert.match(route, /providerParam/);
-  assert.match(route, /providerFailures: providerFailures\.slice\(0, 20\)/);
+  assert.match(route, /providerFailures: combinedFailures\.slice\(0, 40\)/);
   assert.doesNotMatch(route, /providerMessage: attempt|rawMessage|prompt: attempt/);
   assert.match(route, /costForUsage/);
   assert.match(route, /costForProviderAttempts/);
