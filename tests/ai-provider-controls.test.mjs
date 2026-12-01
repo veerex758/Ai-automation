@@ -353,3 +353,31 @@ test("only qualification requests can extend Cloudflare beyond the 12-second use
   assert.equal((recoveryBlock.match(/runBusinessOutcome\(/g) ?? []).length, 1,
     "each recovery probe must be one bounded workflow-generation operation");
 });
+
+
+test("provider qualification runs are isolated, resumable and serialized per workspace/provider", () => {
+  const migration = read("supabase/migrations/20261201160000_rexnora_resumable_provider_qualification.sql");
+  const store = read("lib/ai/quality/qualification-runs.ts");
+  const route = read("app/api/operations/providers/qualify/route.ts");
+  const page = read("app/dashboard/operations/providers/page.tsx");
+
+  assert.match(migration, /ai_provider_qualification_runs/);
+  assert.match(migration, /enable row level security/i);
+  assert.match(migration, /revoke all on public\.ai_provider_qualification_runs from public, anon, authenticated/i);
+  assert.match(migration, /grant all on public\.ai_provider_qualification_runs to service_role/i);
+  assert.match(migration, /unique index if not exists ai_provider_qualification_runs_one_active_provider_idx/i);
+  assert.match(migration, /claim_ai_provider_qualification_run/);
+  assert.match(migration, /append_ai_provider_qualification_batch/);
+  assert.match(migration, /lease_token/);
+  assert.match(migration, /p_expected_sample_index/);
+  assert.match(store, /async findActive\(/);
+  assert.match(store, /async claim\(/);
+  assert.match(store, /async append\(/);
+  assert.match(route, /runStore\.findActive\(/);
+  assert.match(route, /runStore\.claim\(/);
+  assert.match(route, /nextSampleIndex = run\.next_sample_index/);
+  assert.match(route, /nextRecoveryCount = run\.recovery_count/);
+  assert.match(route, /AI_QUALIFICATION_RUN_ALREADY_ACTIVE/);
+  assert.match(page, /payload=\{provider:id/);
+  assert.match(page, /runId\?\{runId\}/);
+});
