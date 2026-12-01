@@ -18,7 +18,7 @@ import {
 } from "@/lib/ai/quality/policy";
 import { SupabaseAIModelQualityStore } from "@/lib/ai/quality/store";
 import { AIProviderQualificationRunStore } from "@/lib/ai/quality/qualification-runs";
-import { getQualificationSchedule } from "@/lib/ai/quality/provider-scheduler";
+import { getQualificationSchedule, type QualificationProviderUsage } from "@/lib/ai/quality/provider-scheduler";
 import type { QualificationRunRow } from "@/lib/ai/quality/qualification-runs";
 import type { AIQualityMetrics } from "@/lib/ai/quality/types";
 import type {
@@ -169,6 +169,7 @@ async function runBusinessOutcome(
   promptBudgetMeasurements: Array<Record<string, unknown>>,
   faultOnce = false,
   qualificationDeadlineAt = Number.POSITIVE_INFINITY,
+  providerUsage: QualificationProviderUsage[] = [],
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
   const registry = new AIProviderRegistry();
   let shouldInject = faultOnce;
@@ -211,6 +212,12 @@ async function runBusinessOutcome(
   const usageByModel = new Map<string, ProviderModelUsage>();
   const onProviderAttempt = (attempt: AIProviderAttempt) => {
       requestCount += 1;
+      providerUsage.push({
+        observedAt: new Date().toISOString(),
+        inputTokens: Number.isSafeInteger(attempt.inputTokens) ? Math.max(0, attempt.inputTokens ?? 0) : 0,
+        outputTokens: Number.isSafeInteger(attempt.outputTokens) ? Math.max(0, attempt.outputTokens ?? 0) : 0,
+        requests: 1,
+      });
       const hasInputUsage = Number.isSafeInteger(attempt.inputTokens) && (attempt.inputTokens ?? -1) >= 0;
       const hasOutputUsage = Number.isSafeInteger(attempt.outputTokens) && (attempt.outputTokens ?? -1) >= 0;
       const hasReportedCost = typeof attempt.providerCostUsd === "number" &&
@@ -789,11 +796,12 @@ export async function POST(request: NextRequest) {
   const runSample = async (benchmarkCase: AIQualityCase): Promise<SampleResult> => {
     const sampleStartedAt = Date.now();
     const sampleFailureStart = newProviderFailures.length;
+    const sampleUsage: QualificationProviderUsage[] = [];
     try {
       return await runBusinessOutcome(
         provider, env, benchmarkCase, workspaceId,
         new InMemoryCircuitBreakerStore(), newProviderFailures,
-        newPromptBudgetMeasurements, false, qualificationDeadlineAt,
+        newPromptBudgetMeasurements, false, qualificationDeadlineAt, sampleUsage,
       );
     } catch (caught) {
       recordSafeFailure(caught, selectedModel, "sample_failure");
@@ -805,15 +813,15 @@ export async function POST(request: NextRequest) {
           latencyMs: Math.max(0, Date.now() - sampleStartedAt), costUsd: null,
           providerUsage: {
             observedAt: new Date().toISOString(),
-            inputTokens: attempts.reduce((sum, failure) => sum + (failure.inputTokens ?? 0), 0),
-            outputTokens: attempts.reduce((sum, failure) => sum + (failure.outputTokens ?? 0), 0),
-            requests: attempts.length,
+            inputTokens: sampleUsage.reduce((sum, usage) => sum + usage.inputTokens, 0),
+            outputTokens: sampleUsage.reduce((sum, usage) => sum + usage.outputTokens, 0),
+            requests: sampleUsage.reduce((sum, usage) => sum + usage.requests, 0),
           },
         },
         model: selectedModel,
-        inputTokens: attempts.reduce((sum, failure) => sum + (failure.inputTokens ?? 0), 0),
-        outputTokens: attempts.reduce((sum, failure) => sum + (failure.outputTokens ?? 0), 0),
-        requestCount: attempts.length,
+        inputTokens: sampleUsage.reduce((sum, usage) => sum + usage.inputTokens, 0),
+        outputTokens: sampleUsage.reduce((sum, usage) => sum + usage.outputTokens, 0),
+        requestCount: sampleUsage.reduce((sum, usage) => sum + usage.requests, 0),
       };
     }
   };
@@ -822,10 +830,11 @@ export async function POST(request: NextRequest) {
     success: boolean; inputTokens: number; outputTokens: number; requestCount: number;
   }> => {
     const recoveryFailureStart = newProviderFailures.length;
+    const recoveryUsage: QualificationProviderUsage[] = [];
     try {
       const result = await runBusinessOutcome(
         provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(),
-        newProviderFailures, newPromptBudgetMeasurements, true, qualificationDeadlineAt,
+        newProviderFailures, newPromptBudgetMeasurements, true, qualificationDeadlineAt, recoveryUsage,
       );
       return {
         success: true,
@@ -839,9 +848,9 @@ export async function POST(request: NextRequest) {
         .filter((failure) => failure.stage === "business_outcome" || failure.stage === "schema_repair");
       return {
         success: false,
-        inputTokens: attempts.reduce((sum, failure) => sum + (failure.inputTokens ?? 0), 0),
-        outputTokens: attempts.reduce((sum, failure) => sum + (failure.outputTokens ?? 0), 0),
-        requestCount: attempts.length,
+        inputTokens: recoveryUsage.reduce((sum, usage) => sum + usage.inputTokens, 0),
+        outputTokens: recoveryUsage.reduce((sum, usage) => sum + usage.outputTokens, 0),
+        requestCount: recoveryUsage.reduce((sum, usage) => sum + usage.requests, 0),
       };
     }
   };
