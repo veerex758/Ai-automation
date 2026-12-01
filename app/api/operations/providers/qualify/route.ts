@@ -420,7 +420,7 @@ export async function POST(request: NextRequest) {
   const observations: Observation[] = [];
   const providerFailures: SafeProviderFailure[] = [];
   const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
-  const outcomes = await mapLimit(cases, 7, async (benchmarkCase) => {
+  const outcomes = await mapLimit(cases, 10, async (benchmarkCase) => {
     const sampleStartedAt = Date.now();
     try {
       return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures);
@@ -529,6 +529,6 @@ export async function POST(request: NextRequest) {
     durationMs: Date.now() - started,
     customerCreditsCharged: 0,
     providerBilledBYOK: true,
-    note: "These 23 provider requests exercised the actual Business outcome planner, full node catalogue and registered-step validation. No Rexnora AI credits were reserved or charged; the provider may bill the saved BYOK account directly. Drafts were not saved, activated or executed.",
+    note: "These 20 benchmark samples plus 3 recovery probes exercised the actual Business outcome planner, full node catalogue and registered-step validation. Bounded retries and the ID-only schema-completion pass may create additional provider requests. No Rexnora AI credits were reserved or charged; the provider may bill the saved BYOK account directly. Drafts were not saved, activated or executed.",
   });
 }
