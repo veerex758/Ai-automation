@@ -321,5 +321,13 @@ test("only qualification requests can extend Cloudflare beyond the 9-second user
   assert.match(types, /qualificationProbe\?: boolean/);
   assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
   assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
-  assert.match(gateway, /maxAttempts: 1, maxRateLimitRetries: 0/);
+  assert.match(gateway, /maxAttempts: qualificationProbe \? 2 : 1/);
+  assert.match(gateway, /context\.qualificationProbe === true/);
+  const qualify = read("app/api/operations/providers/qualify/route.ts");
+  const recoveryBlock = qualify.slice(
+    qualify.indexOf("const runRecoveryProbe"),
+    qualify.indexOf("type QualificationJob"),
+  );
+  assert.equal((recoveryBlock.match(/runBusinessOutcome\(/g) ?? []).length, 1,
+    "each recovery probe must be one bounded workflow-generation operation");
 });
