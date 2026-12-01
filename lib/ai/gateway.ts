@@ -9,7 +9,7 @@ import { routeAIRequests } from "./router";
 import type { AIRoute } from "./router";
 import { claimProviderAttempt, DEFAULT_AI_RETRY_POLICY, withProviderRetries } from "./retry";
 import { EMPTY_AI_USAGE } from "./usage";
-import { getProviderRateLimitTokens, measureSerializedAIRequest } from "./context-budget";
+import { measureSerializedAIRequest } from "./context-budget";
 import type {
   AIRequestContext, AIResult, AITextRequest, AIStructuredRequest, AIToolRequest,
   AIToolOutput, AIProvider, AIProviderId,
@@ -315,7 +315,6 @@ export function createAIGateway(
             model,
             serializedBody,
             outputTokenBudget,
-            getProviderRateLimitTokens(provider.id, model, env),
           ).fitsContext;
         });
       }
@@ -325,7 +324,7 @@ export function createAIGateway(
           code: "AI_REQUEST_TOO_LARGE",
           status: 413,
           providerModel: route.primaryModel,
-          message: "No configured model for this provider can fit the serialized AI request within its context or configured account token budget.",
+          message: "No configured model for this provider can fit the serialized AI request within its conservative context budget.",
         });
         continue;
       }
