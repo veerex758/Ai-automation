@@ -187,6 +187,22 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     ];
   }
 
+  function structuredRequestBody(input: AIStructuredRequest<unknown>, model: string): Record<string, unknown> {
+    const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
+    const isGPTOSS = /^(?:openai\/)?gpt-oss-(?:20b|120b)$/i.test(model);
+    const structuredInstructions = [
+      (input.systemPrompt ?? "") + schemaHint,
+      "Return exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
+    ].filter(Boolean).join("\n\n");
+    return {
+      temperature: input.temperature ?? (isGPTOSS ? 0.6 : 0.2),
+      max_completion_tokens: input.maxOutputTokens ?? (isGPTOSS ? 4096 : 2200),
+      response_format: { type: "json_object" },
+      ...(isGPTOSS ? { include_reasoning: false, reasoning_effort: "medium" } : {}),
+      messages: messages({ ...input, systemPrompt: structuredInstructions }, structuredInstructions, isGPTOSS),
+    };
+  }
+
   function contentFrom(payload: Record<string, unknown>): { text: string; finishReason?: string; toolCalls: AIToolCall[] } {
     const choices = Array.isArray(payload.choices) ? payload.choices : [];
     const first = choices[0] && typeof choices[0] === "object" ? choices[0] as Record<string, unknown> : {};
@@ -260,27 +276,17 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
       }
     },
 
+    serializeStructuredRequest(input: AIStructuredRequest<unknown>, model: string) {
+      return JSON.stringify({ model, ...structuredRequestBody({ ...input, model }, model) });
+    },
+
     async generateStructured<T = unknown>(input: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>> {
-      const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
-      const isGPTOSS = /^(?:openai\/)?gpt-oss-(?:20b|120b)$/i.test(input.model || env.GROQ_AI_MODEL || "openai/gpt-oss-120b");
-      const structuredInstructions = [
-        (input.systemPrompt ?? "") + schemaHint,
-        "Return exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
-      ].filter(Boolean).join("\n\n");
-      const result = await request({
-        // Groq recommends 0.5–0.7 for GPT-OSS reasoning. JSON parsing and
-        // Rexnora's envelope/schema validation remain authoritative.
-        temperature: input.temperature ?? (isGPTOSS ? 0.6 : 0.2),
-        // GPT-OSS spends part of its completion budget reasoning. Give the
-        // business-outcome planner enough room for its final JSON payload.
-        max_completion_tokens: input.maxOutputTokens ?? (isGPTOSS ? 4096 : 2200),
-        // Groq supports JSON Object Mode for GPT-OSS. Do not send
-        // reasoning_format (unsupported by GPT-OSS); suppress the separate
-        // reasoning field with the documented include_reasoning flag.
-        response_format: { type: "json_object" },
-        ...(isGPTOSS ? { include_reasoning: false, reasoning_effort: "medium" } : {}),
-        messages: messages({ ...input, systemPrompt: structuredInstructions }, structuredInstructions, isGPTOSS),
-      }, context, input.model);
+      const model = input.model || env.GROQ_AI_MODEL || "openai/gpt-oss-120b";
+      const result = await request(
+        structuredRequestBody({ ...input, model }, model),
+        context,
+        model,
+      );
       try {
         const content = contentFrom(result.payload);
         const output = parseStructuredJson<T>(content.text, "groq", input.validate);
