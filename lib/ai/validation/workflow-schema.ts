@@ -45,6 +45,10 @@ export function validateWorkflowPlannerEnvelope(value: unknown, mode: "registry"
       provider,
       code: "AI_UNSAFE_WORKFLOW",
       message: "Generated workflow did not match the expected response envelope.",
+      validationIssues: result.error.issues.slice(0, 8).map((issue) => ({
+        path: issue.path.map((part) => String(part)).join("."),
+        code: issue.code,
+      })),
     });
   }
   return result.data;
