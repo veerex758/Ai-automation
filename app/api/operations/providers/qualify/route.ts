@@ -480,6 +480,7 @@ export async function POST(request: NextRequest) {
     persisted,
     pricePerMillionTokens: pricing,
     pricingSource: pricing.source,
+    costBasis: "Provider-reported attempt cost when available; otherwise all observed provider-attempt tokens multiplied by the configured published model rate. This is not invoice reconciliation.",
     durationMs: Date.now() - started,
     customerCreditsCharged: 0,
     providerBilledBYOK: true,
