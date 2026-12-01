@@ -32,7 +32,7 @@ test("real-estate starter keeps WhatsApp optional and reports the exact missing 
   assert.ok(requiredStart >= 0 && requiredEnd > requiredStart, "Expected a required-action contract block.");
   const requiredBlock = playbookPage.slice(requiredStart, requiredEnd);
   assert.doesNotMatch(requiredBlock, /whatsapp_business/);
-  assert.match(playbookPage, /const optionalWhatsAppValid = whatsappSteps\\.length === 0/);
-  assert.match(playbookPage, /const missingRequirements: string\\[\\] = \\[\\]/);
-  assert.match(playbookPage, /WhatsApp is optional/);
+  assert.ok(playbookPage.includes("const optionalWhatsAppValid = whatsappSteps.length === 0"));
+  assert.ok(playbookPage.includes("const missingRequirements: string[] = []"));
+  assert.ok(playbookPage.includes("WhatsApp is optional"));
 });
