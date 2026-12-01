@@ -4,6 +4,7 @@ import { buildRegistrySteps } from "../lib/workflows/build-registry-steps";
 import { validateRegisteredSteps } from "../nodes/validate-steps";
 import { executeRegisteredWorkflow } from "../nodes/workflow-runner";
 import mockTest from "../lib/workflows/mock-test.cjs";
+import { buildDryRunExecutionReport } from "../lib/workflows/dry-run-report";
 
 const { createMockLeadInput } = mockTest;
 
@@ -61,6 +62,19 @@ test("complete mock lead automation validates, evaluates both branches, and perf
   assert.deepEqual(qualified.steps.map((step) => step.status), ["succeeded", "simulated", "simulated", "skipped"]);
   assert.equal(qualified.steps.some((step) => step.status === "failed"), false);
 
+  const qualifiedReport = buildDryRunExecutionReport(checked.steps!, qualified);
+  assert.equal(qualifiedReport.status, "succeeded");
+  assert.equal(qualifiedReport.sideEffectsPerformed, false);
+  assert.deepEqual(qualifiedReport.steps.map((step) => step.title), [
+    "Start manually", "Evaluate condition", "Send email", "Send webhook message",
+  ]);
+  assert.deepEqual(qualifiedReport.steps.map((step) => step.status), [
+    "simulated", "simulated", "simulated", "skipped",
+  ]);
+  assert.equal(qualifiedReport.steps[1].conditionMatched, true);
+  assert.match(qualifiedReport.steps[2].message, /no external action was executed/i);
+  assert.match(qualifiedReport.steps[3].message, /branch was not selected/i);
+
   const unqualifiedLead = { ...mockLead, status: "new" };
   const unqualified = await executeRegisteredWorkflow({
     steps: checked.steps!,
@@ -73,6 +87,15 @@ test("complete mock lead automation validates, evaluates both branches, and perf
   assert.equal(unqualified.status, "succeeded");
   assert.equal((unqualified.outputs["condition-1"] as { route: string }).route, "false");
   assert.deepEqual(unqualified.steps.map((step) => step.status), ["succeeded", "simulated", "skipped", "simulated"]);
+
+  const unqualifiedReport = buildDryRunExecutionReport(checked.steps!, unqualified);
+  assert.equal(unqualifiedReport.sideEffectsPerformed, false);
+  assert.equal(unqualifiedReport.steps[1].conditionMatched, false);
+  assert.deepEqual(unqualifiedReport.steps.map((step) => step.status), [
+    "simulated", "simulated", "skipped", "simulated",
+  ]);
+  assert.match(unqualifiedReport.steps[2].message, /branch was not selected/i);
+  assert.match(unqualifiedReport.steps[3].message, /no external action was executed/i);
 });
 
 test("registry validation accepts typed templates but rejects unknown or forward variables", () => {
