@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getExecutableNodeCatalog } from "../nodes/registry";
-import { getProviderRateLimitTokens, measureSerializedAIRequest } from "../lib/ai/context-budget";
+import { measureSerializedAIRequest } from "../lib/ai/context-budget";
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
@@ -647,57 +647,48 @@ test("provider adapters reject unverified model IDs before network dispatch", as
   }
 });
 
-test("Groq gpt-oss preflight respects the published 8k TPM ceiling and supports an explicit higher-tier override", () => {
+
+test("Groq GPT-OSS uses a conservative context budget after the staging 413", () => {
   const model = "openai/gpt-oss-120b";
-  const serialized = JSON.stringify({
-    messages: [{ role: "user", content: "Create a safe workflow." }],
-    max_completion_tokens: 2200,
-  });
-  const defaultLimit = getProviderRateLimitTokens("groq", model);
-  assert.equal(defaultLimit, 8_000);
-  const limited = measureSerializedAIRequest("groq", model, serialized, 2200, defaultLimit);
-  assert.equal(limited.contextWindowTokens, 131_072);
-  assert.equal(limited.providerRequestTokenLimit, 8_000);
-  assert.equal(limited.maxSafeInputTokens, 3_848);
-  assert.equal(limited.fitsContext, true, "a small Groq request should still fit");
+  const small = measureSerializedAIRequest(
+    "groq",
+    model,
+    JSON.stringify({ prompt: "Create a safe workflow." }),
+    2200,
+  );
+  assert.equal(small.contextWindowTokens, 131_072);
+  assert.equal(small.contextUtilizationLimit, 0.65);
+  assert.equal(small.maxSafeInputTokens, 82_484);
+  assert.equal(small.fitsContext, true);
 
   const oversized = measureSerializedAIRequest(
     "groq",
     model,
-    JSON.stringify({ prompt: "x".repeat(20_000) }),
+    JSON.stringify({ prompt: "x".repeat(245_000) }),
     2200,
-    defaultLimit,
   );
-  assert.equal(oversized.fitsContext, false, "requests beyond the TPM budget must fail before dispatch");
-
-  assert.equal(getProviderRateLimitTokens("groq", model, { GROQ_TPM_LIMIT_TOKENS: "64000" }), 64_000);
-  const higherTier = measureSerializedAIRequest(
-    "groq",
-    model,
-    serialized,
-    2200,
-    getProviderRateLimitTokens("groq", model, { GROQ_TPM_LIMIT_TOKENS: "64000" }),
-  );
-  assert.equal(higherTier.providerRequestTokenLimit, 64_000);
+  assert.ok(oversized.estimatedInputTokens > 82_484);
+  assert.equal(oversized.fitsContext, false,
+    "a prompt near the previous ~102K estimate must compact before Groq dispatch");
 });
 
-test("Groq adapter blocks a request that exceeds the configured TPM budget before dispatch", async () => {
+test("Groq adapter blocks prompts outside the conservative GPT-OSS budget before network dispatch", async () => {
   let dispatched = false;
   const provider = createGroqProvider({
     env: { NODE_ENV: "test", GROQ_API_KEY: "test-key", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
     fetchImpl: async () => {
       dispatched = true;
-      throw new Error("Groq must not receive an over-budget request");
+      throw new Error("Groq must not receive an over-budget planner request");
     },
   });
   const error = await provider.generateStructured({
     systemPrompt: "Safe workflow planner.",
-    prompt: "x".repeat(20_000),
+    prompt: "x".repeat(245_000),
     maxOutputTokens: 2200,
   }, {
     task: "workflow_generation",
     stage: "business_outcome",
-    operationId: "groq-tpm-preflight-test",
+    operationId: "groq-context-preflight-test",
   }).then(() => null).catch((caught: unknown) => caught);
 
   assert.ok(error instanceof Error);
