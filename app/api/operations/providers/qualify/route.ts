@@ -478,7 +478,7 @@ export async function POST(request: NextRequest) {
     : providerId === "groq"
       ? [baseEnv.GROQ_AI_MODEL || "openai/gpt-oss-120b"]
       : [baseEnv.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
-  if (!configuredModels.length || configuredModels.some((model) => !/^[a-zA-Z0-9._:/-]{1,100}$/.test(model))) {
+  if (!configuredModels.length || configuredModels.some((model) => !/^[a-zA-Z0-9@._:/-]{1,100}$/.test(model))) {
     return json({
       errorCode: "AI_QUALIFICATION_MODEL_CONFIGURATION_INVALID",
       error: "The configured provider model IDs are invalid. No benchmark was run.",
