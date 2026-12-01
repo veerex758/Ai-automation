@@ -1585,6 +1585,7 @@ test("413 does not fan out when the alternate model's known context cannot fit t
       AI_FAILOVER_ORDER: "cloudflare",
       GROQ_API_KEY: groqEnv.GROQ_API_KEY,
       GROQ_AI_MODEL: groqEnv.GROQ_AI_MODEL,
+      GROQ_TPM_LIMIT_TOKENS: groqEnv.GROQ_TPM_LIMIT_TOKENS,
       CLOUDFLARE_ACCOUNT_ID: cloudflareEnv.CLOUDFLARE_ACCOUNT_ID,
       CLOUDFLARE_API_TOKEN: cloudflareEnv.CLOUDFLARE_API_TOKEN,
       CLOUDFLARE_AI_MODEL: cloudflareEnv.CLOUDFLARE_AI_MODEL,
