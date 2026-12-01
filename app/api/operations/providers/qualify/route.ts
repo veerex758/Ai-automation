@@ -17,6 +17,7 @@ import {
   assessAIModelQualification,
 } from "@/lib/ai/quality/policy";
 import { SupabaseAIModelQualityStore } from "@/lib/ai/quality/store";
+import { AIProviderQualificationRunStore } from "@/lib/ai/quality/qualification-runs";
 import type { AIQualityMetrics } from "@/lib/ai/quality/types";
 import type {
   AIProvider, AIProviderId, AIRequestContext, AIProviderAttempt,
@@ -69,6 +70,8 @@ type SafeProviderFailure = {
   stage?: string;
   requestBytes?: number;
   estimatedInputTokens?: number;
+  retryAfterMs?: number;
+  validationIssues?: Array<{ path: string; code: string }>;
 };
 
 type Observation = {
@@ -84,22 +87,6 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers });
 }
 
-async function mapLimit<T, R>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (true) {
-      const index = next++;
-      if (index >= items.length) return;
-      results[index] = await worker(items[index], index);
-    }
-  }));
-  return results;
-}
 
 function costForUsage(
   provider: AIProviderId,
@@ -525,14 +512,134 @@ export async function POST(request: NextRequest) {
   const cases = getAIQualityCases("workflow_generation");
   if (cases.length !== 20) return json({ errorCode: "AI_QUALIFICATION_DATASET_INVALID", error: "The workflow-generation benchmark must contain exactly 20 cases." }, 500);
 
+  const datasetSha256 = getAIQualityDatasetSha256("workflow_generation");
+  const runStore = new AIProviderQualificationRunStore();
+  const requestedRunId = typeof input.runId === "string" ? input.runId : "";
+  if (!requestedRunId) {
+    try {
+      const created = await runStore.create({
+        workspaceId,
+        provider: providerId,
+        model: selectedModel,
+        benchmarkVersion: AI_QUALITY_BENCHMARK_VERSION,
+        datasetSha256,
+      });
+      return json({
+        success: true,
+        complete: false,
+        status: "queued",
+        runId: created.id,
+        provider: providerId,
+        model: selectedModel,
+        progress: { samplesCompleted: 0, totalSamples: cases.length, recoveryCompleted: 0, totalRecoverySamples: 3 },
+        customerCreditsCharged: 0,
+        providerBilledBYOK: true,
+        note: "Qualification is resumable and provider-paced. Rexnora runs one sample per request; no parallel request burst is started.",
+      });
+    } catch {
+      return json({
+        errorCode: "AI_QUALIFICATION_RUN_CREATE_FAILED",
+        error: "Rexnora could not start a resumable provider qualification run.",
+        customerCreditsCharged: 0,
+      }, 503);
+    }
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedRunId)) {
+    return json({ errorCode: "AI_QUALIFICATION_RUN_INVALID", error: "The qualification run ID is invalid." }, 400);
+  }
+
+  let run;
+  try {
+    run = await runStore.claim(requestedRunId, workspaceId);
+  } catch {
+    return json({ errorCode: "AI_QUALIFICATION_RUN_STORE_UNAVAILABLE", error: "Rexnora could not load the qualification run.", customerCreditsCharged: 0 }, 503);
+  }
+  if (!run) {
+    return json({
+      errorCode: "AI_QUALIFICATION_RUN_BUSY",
+      error: "This qualification run is already processing another sample or has expired.",
+      retryAfterMs: 2_000,
+      customerCreditsCharged: 0,
+    }, 409);
+  }
+  if (run.provider !== providerId || run.model !== selectedModel ||
+      run.benchmark_version !== AI_QUALITY_BENCHMARK_VERSION || run.dataset_sha256 !== datasetSha256 ||
+      !run.lease_token) {
+    return json({
+      errorCode: "AI_QUALIFICATION_RUN_MISMATCH",
+      error: "The qualification run does not match this provider, model or benchmark dataset.",
+      customerCreditsCharged: 0,
+    }, 409);
+  }
+
+  const releaseClaim = async (nextAllowedAt: string | null) => runStore.append({
+    runId: run.id,
+    workspaceId,
+    leaseToken: run.lease_token!,
+    expectedSampleIndex: run.next_sample_index,
+    nextSampleIndex: run.next_sample_index,
+    recoveryCount: run.recovery_count,
+    observations: [],
+    recoveryResults: [],
+    providerFailures: [],
+    promptBudgetMeasurements: [],
+    nextAllowedAt,
+  });
+
   const started = Date.now();
-  // Two phases of ten tasks keep the 20 samples and three recovery probes
-  // inside the 60s route budget. Reserve the final ~8s for durable persistence
-  // and response serialization.
   const qualificationDeadlineAt = started + 52_000;
-  const observations: Observation[] = [];
-  const providerFailures: SafeProviderFailure[] = [];
-  const promptBudgetMeasurements: Array<Record<string, unknown>> = [];
+  const observations = Array.isArray(run.observations) ? run.observations as Observation[] : [];
+  const recoveryResults = Array.isArray(run.recovery_results) ? run.recovery_results as boolean[] : [];
+  const storedFailures = Array.isArray(run.provider_failures) ? run.provider_failures as SafeProviderFailure[] : [];
+  const storedMeasurements = Array.isArray(run.prompt_budget_measurements) ? run.prompt_budget_measurements as Array<Record<string, unknown>> : [];
+  const newProviderFailures: SafeProviderFailure[] = [];
+  const newPromptBudgetMeasurements: Array<Record<string, unknown>> = [];
+
+  if (run.next_allowed_at && Date.parse(run.next_allowed_at) > Date.now()) {
+    const waitMs = Date.parse(run.next_allowed_at) - Date.now();
+    try { await releaseClaim(run.next_allowed_at); } catch {
+      return json({ errorCode: "AI_QUALIFICATION_RUN_APPEND_FAILED", error: "Could not release the qualification scheduler lease.", customerCreditsCharged: 0 }, 503);
+    }
+    return json({
+      success: true,
+      complete: false,
+      status: "waiting",
+      runId: run.id,
+      provider: providerId,
+      model: selectedModel,
+      waitMs,
+      nextAllowedAt: run.next_allowed_at,
+      progress: {
+        samplesCompleted: run.next_sample_index,
+        totalSamples: cases.length,
+        recoveryCompleted: run.recovery_count,
+        totalRecoverySamples: 3,
+      },
+      customerCreditsCharged: 0,
+      providerBilledBYOK: true,
+    });
+  }
+
+  const modelSelectionEnv = providerId === "gemini"
+    ? { GEMINI_AI_MODEL: selectedModel }
+    : providerId === "groq"
+      ? { GROQ_AI_MODEL: selectedModel }
+      : { CLOUDFLARE_AI_MODEL: selectedModel };
+  const env = {
+    ...baseEnv,
+    ...modelSelectionEnv,
+    NODE_ENV: "production",
+    AI_PRIMARY_PROVIDER: providerId,
+    AI_AUTO_FALLBACK_ENABLED: "false",
+    AI_FAILOVER_ORDER: "",
+    AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION: "false",
+  };
+  const registry = createDefaultAIProviderRegistry(env);
+  const provider = registry.get(providerId);
+  if (!provider?.isConfigured()) {
+    try { await releaseClaim(run.next_allowed_at); } catch { /* preserve original configuration error */ }
+    return json({ errorCode: "AI_NOT_CONFIGURED", error: "The verified workspace provider key is not available.", customerCreditsCharged: 0 }, 409);
+  }
 
   type SampleResult = {
     observation: Observation;
@@ -548,7 +655,8 @@ export async function POST(request: NextRequest) {
         code?: unknown; message?: unknown; status?: unknown; providerStatus?: unknown;
         providerParam?: unknown; providerMessageCategory?: unknown; providerMessageCode?: unknown;
         providerReason?: unknown; providerRequestId?: unknown; providerModel?: unknown;
-        requestBytes?: unknown; estimatedInputTokens?: unknown;
+        requestBytes?: unknown; estimatedInputTokens?: unknown; retryAfterMs?: unknown;
+        validationIssues?: unknown;
       }
       : {};
     const rawCode = value.code;
@@ -557,6 +665,14 @@ export async function POST(request: NextRequest) {
         : caught instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(caught.message)
           ? caught.message : "AI_BENCHMARK_SAMPLE_FAILED";
     const status = Number(value.providerStatus ?? value.status);
+    const validationIssues = Array.isArray(value.validationIssues)
+      ? value.validationIssues.slice(0, 8).flatMap((issue) => {
+          if (!issue || typeof issue !== "object") return [];
+          const row = issue as Record<string, unknown>;
+          if (typeof row.path !== "string" || typeof row.code !== "string") return [];
+          return [{ path: row.path.slice(0, 120), code: row.code.replace(/[^a-z0-9_]/gi, "").slice(0, 60) }];
+        })
+      : undefined;
     const failure: SafeProviderFailure = {
       model: typeof value.providerModel === "string" ? value.providerModel : model,
       errorCode,
@@ -568,21 +684,21 @@ export async function POST(request: NextRequest) {
       ...(typeof value.providerRequestId === "string" ? { providerRequestId: value.providerRequestId } : {}),
       ...(Number.isSafeInteger(value.requestBytes) ? { requestBytes: Number(value.requestBytes) } : {}),
       ...(Number.isSafeInteger(value.estimatedInputTokens) ? { estimatedInputTokens: Number(value.estimatedInputTokens) } : {}),
+      ...(Number.isSafeInteger(value.retryAfterMs) ? { retryAfterMs: Number(value.retryAfterMs) } : {}),
+      ...(validationIssues?.length ? { validationIssues } : {}),
       stage,
     };
-    providerFailures.push(failure);
-    if (providerFailures.length > 100) providerFailures.shift();
+    newProviderFailures.push(failure);
+    if (newProviderFailures.length > 100) newProviderFailures.shift();
   };
 
   const runSample = async (benchmarkCase: AIQualityCase): Promise<SampleResult> => {
     const sampleStartedAt = Date.now();
     try {
-      // Each sample gets a private circuit state. One failed sample must not
-      // open a shared workspace circuit and invalidate the remaining dataset.
       return await runBusinessOutcome(
         provider, env, benchmarkCase, workspaceId,
-        new InMemoryCircuitBreakerStore(), providerFailures,
-        promptBudgetMeasurements, false, qualificationDeadlineAt,
+        new InMemoryCircuitBreakerStore(), newProviderFailures,
+        newPromptBudgetMeasurements, false, qualificationDeadlineAt,
       );
     } catch (caught) {
       recordSafeFailure(caught, selectedModel, "business_outcome");
@@ -597,14 +713,10 @@ export async function POST(request: NextRequest) {
   };
 
   const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<boolean> => {
-    const recoveryCircuit = new InMemoryCircuitBreakerStore();
     try {
-      // The gateway performs the bounded retry inside this one generation
-      // operation. Do not launch a second full graph generation here: that
-      // could consume another complete 25s window and break the route budget.
       await runBusinessOutcome(
-        provider, env, benchmarkCase, workspaceId, recoveryCircuit,
-        providerFailures, promptBudgetMeasurements, true, qualificationDeadlineAt,
+        provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(),
+        newProviderFailures, newPromptBudgetMeasurements, true, qualificationDeadlineAt,
       );
       return true;
     } catch (recoveryFailure) {
@@ -613,52 +725,120 @@ export async function POST(request: NextRequest) {
     }
   };
 
-  type QualificationJob =
-    | { kind: "sample"; benchmarkCase: AIQualityCase }
-    | { kind: "recovery"; benchmarkCase: AIQualityCase };
+  let nextSampleIndex = run.next_sample_index;
+  let nextRecoveryCount = run.recovery_count;
+  const addedObservations: Observation[] = [];
+  const addedRecoveryResults: boolean[] = [];
 
-  // The three recovery probes share phase one with the first ten benchmark
-  // cases. Phase two contains only the remaining ten cases. This guarantees
-  // exactly two waves (13 and 10 tasks), not a hidden third wave of retries.
-  const firstWaveJobs: QualificationJob[] = [
-    ...cases.slice(0, 10).map((benchmarkCase) => ({ kind: "sample" as const, benchmarkCase })),
-    ...cases.slice(0, 3).map((benchmarkCase) => ({ kind: "recovery" as const, benchmarkCase })),
-  ];
-  const runQualificationJob = async (job: QualificationJob) => {
-    if (job.kind === "sample") {
-      return { kind: "sample" as const, result: await runSample(job.benchmarkCase) };
-    }
-    return { kind: "recovery" as const, result: await runRecoveryProbe(job.benchmarkCase) };
-  };
-  const firstWave = await mapLimit(firstWaveJobs, 13, runQualificationJob);
-  const secondWave = await mapLimit(
-    cases.slice(10),
-    10,
-    async (benchmarkCase) => ({ kind: "sample" as const, result: await runSample(benchmarkCase) }),
-  );
-
-  const outcomes = [
-    ...firstWave.filter((item) => item.kind === "sample").map((item) => item.result as SampleResult),
-    ...secondWave.map((item) => item.result),
-  ];
-  observations.push(...outcomes.map((item) => item.observation));
-  const recoveryResults = firstWave
-    .filter((item) => item.kind === "recovery")
-    .map((item) => item.result as boolean);
-  for (const succeeded of recoveryResults) {
-    observations.push({
+  // A single request executes exactly one benchmark item. Twenty normal samples
+  // and three recovery probes are resumed by the authenticated dashboard.
+  if (nextSampleIndex < cases.length) {
+    const sample = await runSample(cases[nextSampleIndex]!);
+    addedObservations.push(sample.observation);
+    nextSampleIndex += 1;
+  } else if (nextRecoveryCount < 3) {
+    const recoverySucceeded = await runRecoveryProbe(cases[nextRecoveryCount]!);
+    addedRecoveryResults.push(recoverySucceeded);
+    addedObservations.push({
       schemaValid: null,
       taskCorrect: false,
       latencyMs: 0,
       costUsd: null,
-      recoveryProbeSucceeded: succeeded,
+      recoveryProbeSucceeded: recoverySucceeded,
+    });
+    nextRecoveryCount += 1;
+  }
+
+  const allFailures = [...storedFailures, ...newProviderFailures];
+  const latestFailure = [...newProviderFailures].reverse().find((failure) => failure.status === 429 || failure.errorCode === "AI_RATE_LIMITED");
+  const providerBackoffEnvKey = providerId === "groq"
+    ? "AI_QUALIFICATION_GROQ_429_BACKOFF_MS"
+    : providerId === "cloudflare" ? "AI_QUALIFICATION_CLOUDFLARE_429_BACKOFF_MS" : "AI_QUALIFICATION_GEMINI_429_BACKOFF_MS";
+  const providerIntervalEnvKey = providerId === "groq"
+    ? "AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS"
+    : providerId === "cloudflare" ? "AI_QUALIFICATION_CLOUDFLARE_MIN_INTERVAL_MS" : "AI_QUALIFICATION_GEMINI_MIN_INTERVAL_MS";
+  const configuredBackoff = Number(env[providerBackoffEnvKey]);
+  const defaultBackoff = providerId === "groq" ? 30_000 : providerId === "cloudflare" ? 15_000 : 5_000;
+  const fallbackBackoff = Number.isSafeInteger(configuredBackoff) ? Math.max(1_000, Math.min(120_000, configuredBackoff)) : defaultBackoff;
+  const recentRateLimitStreak = allFailures.slice(-5).reverse().reduce((count, failure, index, rows) => {
+    if (index !== count || (failure.status !== 429 && failure.errorCode !== "AI_RATE_LIMITED")) return count;
+    return count + 1;
+  }, 0);
+  const rateLimitWaitMs = latestFailure
+    ? Math.max(
+        latestFailure.retryAfterMs ?? 0,
+        Math.min(120_000, fallbackBackoff * (2 ** Math.max(0, recentRateLimitStreak - 1))),
+      )
+    : 0;
+  const configuredInterval = Number(env[providerIntervalEnvKey]);
+  const defaultInterval = providerId === "groq" ? 2_500 : providerId === "cloudflare" ? 1_000 : 500;
+  const minimumIntervalMs = Number.isSafeInteger(configuredInterval)
+    ? Math.max(0, Math.min(30_000, configuredInterval))
+    : defaultInterval;
+  const complete = nextSampleIndex === cases.length && nextRecoveryCount === 3;
+  const nextAllowedAt = complete ? null : new Date(Date.now() + Math.max(minimumIntervalMs, rateLimitWaitMs)).toISOString();
+
+  let savedRun;
+  try {
+    savedRun = await runStore.append({
+      runId: run.id,
+      workspaceId,
+      leaseToken: run.lease_token!,
+      expectedSampleIndex: run.next_sample_index,
+      nextSampleIndex,
+      recoveryCount: nextRecoveryCount,
+      observations: addedObservations,
+      recoveryResults: addedRecoveryResults,
+      providerFailures: newProviderFailures,
+      promptBudgetMeasurements: newPromptBudgetMeasurements,
+      nextAllowedAt,
+    });
+  } catch {
+    return json({
+      errorCode: "AI_QUALIFICATION_RUN_APPEND_FAILED",
+      error: "The provider result was received, but Rexnora could not persist qualification progress. Do not assume this sample was recorded; wait for the run lease to expire before retrying.",
+      runId: run.id,
+      customerCreditsCharged: 0,
+      providerBilledBYOK: true,
+    }, 503);
+  }
+
+  const combinedObservations = [...observations, ...addedObservations];
+  const combinedRecoveryResults = [...recoveryResults, ...addedRecoveryResults];
+  const combinedFailures = [...storedFailures, ...newProviderFailures];
+  const combinedMeasurements = [...storedMeasurements, ...newPromptBudgetMeasurements];
+
+  if (!complete) {
+    return json({
+      success: true,
+      complete: false,
+      status: "queued",
+      runId: run.id,
+      provider: providerId,
+      model: selectedModel,
+      waitMs: nextAllowedAt ? Math.max(0, Date.parse(nextAllowedAt) - Date.now()) : 0,
+      nextAllowedAt,
+      progress: {
+        samplesCompleted: nextSampleIndex,
+        totalSamples: cases.length,
+        recoveryCompleted: nextRecoveryCount,
+        totalRecoverySamples: 3,
+        percent: Math.round(((nextSampleIndex + nextRecoveryCount) / (cases.length + 3)) * 100),
+      },
+      latestSample: addedObservations[0] ? {
+        taskCorrect: addedObservations[0].taskCorrect,
+        schemaValid: addedObservations[0].schemaValid,
+        workflowGraphCorrectness: addedObservations[0].workflowGraphCorrectness,
+      } : undefined,
+      latestFailures: newProviderFailures.slice(0, 8),
+      customerCreditsCharged: 0,
+      providerBilledBYOK: true,
     });
   }
 
-  const metrics = summarize(observations);
+  const metrics = summarize(combinedObservations);
   const thresholds = AI_QUALITY_THRESHOLDS.workflow_generation;
-  const assessment = assessAIModelQualification("workflow_generation", metrics, cases.length, recoveryResults.length, thresholds);
-  const datasetSha256 = getAIQualityDatasetSha256("workflow_generation");
+  const assessment = assessAIModelQualification("workflow_generation", metrics, cases.length, combinedRecoveryResults.length, thresholds);
   let persisted = false;
   let persistedEligibility: boolean | undefined;
   let reasons = assessment.reasons;
@@ -670,7 +850,7 @@ export async function POST(request: NextRequest) {
       benchmarkVersion: AI_QUALITY_BENCHMARK_VERSION,
       datasetSha256,
       sampleCount: cases.length,
-      recoverySampleCount: recoveryResults.length,
+      recoverySampleCount: combinedRecoveryResults.length,
       metrics,
       thresholds,
     });
@@ -681,9 +861,10 @@ export async function POST(request: NextRequest) {
     return json({
       errorCode: "AI_QUALIFICATION_PERSIST_FAILED",
       error: "The 20-sample benchmark finished, but Rexnora could not persist its qualification result. No model was made eligible.",
-      provider: providerId, model: selectedModel, metrics, reasons, providerFailures: providerFailures.slice(0, 20),
-      promptBudgetMeasurements: promptBudgetMeasurements.slice(0, 200),
-      sampleCount: cases.length, recoverySampleCount: recoveryResults.length,
+      provider: providerId, model: selectedModel, metrics, reasons,
+      providerFailures: combinedFailures.slice(0, 40),
+      promptBudgetMeasurements: combinedMeasurements.slice(0, 200),
+      sampleCount: cases.length, recoverySampleCount: combinedRecoveryResults.length,
       durationMs: Date.now() - started,
       customerCreditsCharged: 0,
       providerBilledBYOK: true,
@@ -692,15 +873,18 @@ export async function POST(request: NextRequest) {
 
   return json({
     success: true,
+    complete: true,
+    status: "completed",
+    runId: savedRun.id,
     provider: providerId,
     model: selectedModel,
     benchmarkVersion: AI_QUALITY_BENCHMARK_VERSION,
     datasetSha256,
     sampleCount: cases.length,
-    recoverySampleCount: recoveryResults.length,
+    recoverySampleCount: combinedRecoveryResults.length,
     metrics,
-    providerFailures: providerFailures.slice(0, 20),
-    promptBudgetMeasurements: promptBudgetMeasurements.slice(0, 200),
+    providerFailures: combinedFailures.slice(0, 40),
+    promptBudgetMeasurements: combinedMeasurements.slice(0, 200),
     thresholds,
     eligible: persistedEligibility === true,
     reasons,
@@ -711,6 +895,7 @@ export async function POST(request: NextRequest) {
     durationMs: Date.now() - started,
     customerCreditsCharged: 0,
     providerBilledBYOK: true,
-    note: "These 20 benchmark samples plus 3 recovery probes exercised the actual Business outcome planner, full node catalogue and registered-step validation. Bounded retries and the ID-only schema-completion pass may create additional provider requests. No Rexnora AI credits were reserved or charged; the provider may bill the saved BYOK account directly. Drafts were not saved, activated or executed.",
+    note: "This qualification used 20 normal workflow-generation samples plus 3 controlled recovery probes. Exactly one sample/probe ran per authenticated request; requests were provider-paced and Retry-After was persisted between samples. The actual business-outcome planner, selected operation schemas, structured workflow schema, graph topology and registered-step validators were exercised. No Rexnora AI credits were reserved or charged; the provider may bill the saved BYOK account directly. Drafts were not saved, activated or executed.",
   });
+}
 }
