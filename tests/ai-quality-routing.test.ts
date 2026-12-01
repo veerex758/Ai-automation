@@ -162,7 +162,7 @@ test("schema repair reuses the end-to-end workflow-generation qualification pool
     routes,
     "workflow_schema_repair",
     store,
-    true,
+    false,
     "gemini",
   );
 
