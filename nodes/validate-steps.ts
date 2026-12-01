@@ -5,6 +5,8 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
   if (!Array.isArray(value) || value.length < 1 || value.length > 30) return { error: "Registry workflows require between 1 and 30 steps." };
   const steps: RegisteredWorkflowStep[] = [];
   const seen = new Set<string>();
+  const invalidStepIds: string[] = [];
+  const validationIssues: Array<{ path: string; code: string }> = [];
   for (const candidate of value) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return { error: "Each registry step must be an object." };
     const step = candidate as Record<string, unknown>;
@@ -41,9 +43,38 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
     const operation = findOperation(step.nodeId, step.operationId, step.kind);
     if (!operation) return { error: "Unknown registry operation: " + step.nodeId + "." + step.operationId + ".", validationIssues: [{ path: `registrySteps.${steps.length}.operationId`, code: "unknown_registry_operation" }] };
     const parsed = operation.inputSchema.safeParse(step.input);
-    if (!parsed.success) return { error: "Invalid input for registry step " + step.id + ".", invalidStepIds: [step.id], validationIssues: parsed.error.issues.slice(0, 8).map((issue) => ({ path: `registrySteps.${steps.length}.input.${issue.path.map(String).join(".")}`.replace(/\\.$/, ""), code: issue.code })) };
-    steps.push({ id: step.id, nodeId: step.nodeId, operationId: step.operationId, kind: step.kind, input: parsed.data, ...(typeof connectionId === "string" ? { connectionId } : {}), ...(branch ? { branch } : {}), ...(branchPaths ? { branchPaths } : {}), ...(loop ? { loop } : {}) });
-    seen.add(step.id);
+    if (!parsed.success) {
+      invalidStepIds.push(step.id as string);
+      for (const issue of parsed.error.issues.slice(0, Math.max(1, 8 - validationIssues.length))) {
+        validationIssues.push({
+          path: `registrySteps.${steps.length}.input.${issue.path.map(String).join(".")}`.replace(/\\.$/, ""),
+          code: issue.code,
+        });
+      }
+      // Keep a structural placeholder only for earlier-step branch/loop checks.
+      // The caller receives no accepted steps while validation issues remain.
+      steps.push({
+        id: step.id as string,
+        nodeId: step.nodeId,
+        operationId: step.operationId,
+        kind: step.kind,
+        input: step.input as Record<string, unknown>,
+        ...(typeof connectionId === "string" ? { connectionId } : {}),
+        ...(branch ? { branch } : {}),
+        ...(branchPaths ? { branchPaths } : {}),
+        ...(loop ? { loop } : {}),
+      });
+    } else {
+      steps.push({ id: step.id, nodeId: step.nodeId, operationId: step.operationId, kind: step.kind, input: parsed.data, ...(typeof connectionId === "string" ? { connectionId } : {}), ...(branch ? { branch } : {}), ...(branchPaths ? { branchPaths } : {}), ...(loop ? { loop } : {}) });
+    }
+    seen.add(step.id as string);
+  }
+  if (invalidStepIds.length) {
+    return {
+      error: "Invalid input for registered workflow steps.",
+      invalidStepIds,
+      validationIssues,
+    };
   }
   if (steps[0].kind !== "trigger" || steps.filter((step) => step.kind === "trigger").length !== 1) {
     return { error: "A registry workflow must contain exactly one trigger as its first step.", validationIssues: [{ path: "registrySteps", code: "exactly_one_trigger_must_be_first" }] };
