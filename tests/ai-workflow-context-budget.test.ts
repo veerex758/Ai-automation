@@ -797,3 +797,23 @@ test("workflow planner schema and validator agree on the strict registry envelop
   const edgeIssues = (malformedEdge as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
   assert.ok(edgeIssues.some((issue) => issue.path === "edges.0.label" && issue.code === "invalid_value"));
 });
+
+
+test("real-estate planner only retrieves WhatsApp schema when requested", async () => {
+  const { selectedPlannerSchemaKeys } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const withoutWhatsApp = selectedPlannerSchemaKeys(
+    nodeCatalog,
+    "Qualify new property enquiries, notify the agency and sync each lead to Pipedrive.",
+    "real_estate",
+    "pipedrive",
+  );
+  assert.equal(withoutWhatsApp.has("whatsapp_business:action:send_template"), false);
+
+  const withWhatsApp = selectedPlannerSchemaKeys(
+    nodeCatalog,
+    "Qualify enquiries and send an approved WhatsApp template only when explicit consent is recorded.",
+    "real_estate",
+    "pipedrive",
+  );
+  assert.equal(withWhatsApp.has("whatsapp_business:action:send_template"), true);
+});
