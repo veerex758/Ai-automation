@@ -135,12 +135,13 @@ function providerContext(
 ): AIRequestContext {
   return {
     ...context,
-    // User-facing generation keeps Cloudflare to one 9s attempt. Only the
-    // server-side, operator-triggered qualification route may opt into a
-    // longer single attempt; it has its own 60s route budget and no fallback.
+    // Normal user generation gets one bounded 12s Cloudflare attempt. This
+    // covers successful staging responses observed at ~9.5s while preserving
+    // the shared operation deadline and the route's time for qualified failover.
+    // Operator qualification remains separately bounded at 25s per probe.
     timeoutMs: provider === "cloudflare"
-      ? Math.min(context.timeoutMs ?? (context.qualificationProbe ? 25_000 : 9_000),
-          context.qualificationProbe ? 25_000 : 9_000)
+      ? Math.min(context.timeoutMs ?? (context.qualificationProbe ? 25_000 : 12_000),
+          context.qualificationProbe ? 25_000 : 12_000)
       : context.timeoutMs,
     fallbackUsed,
     onProviderAttempt: (attempt) => {
