@@ -11,6 +11,9 @@ export type QualificationProviderUsage = {
   inputTokens: number;
   outputTokens: number;
   requests: number;
+  status?: number;
+  errorCode?: string;
+  retryAfterMs?: number;
 };
 
 export type QualificationSchedule = {
@@ -74,19 +77,35 @@ export function getQualificationSchedule(
     env, prefix + "_SOFT_REQUESTS_PER_MINUTE", defaults.softRequestsPerMinute, 1, 600,
   );
 
+  // Prefer chronological provider-attempt events. A later successful call
+  // clears an earlier 429 streak; otherwise use persisted failure diagnostics
+  // for legacy run rows created before attempt events were stored.
+  const orderedAttemptEvents = usage
+    .filter((entry) => entry.status !== undefined || entry.errorCode !== undefined)
+    .slice()
+    .sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt));
   let rateLimitStreak = 0;
-  for (const failure of failures.slice(-5).reverse()) {
-    if (failure.status !== 429 && failure.errorCode !== "AI_RATE_LIMITED") break;
-    rateLimitStreak += 1;
+  let latestRateLimit: QualificationProviderUsage | QualificationProviderFailure | undefined;
+  if (orderedAttemptEvents.length) {
+    for (const event of orderedAttemptEvents.slice(-5).reverse()) {
+      if (event.status !== 429 && event.errorCode !== "AI_RATE_LIMITED") break;
+      rateLimitStreak += 1;
+      if (!latestRateLimit) latestRateLimit = event;
+    }
+  } else {
+    for (const failure of failures.slice(-5).reverse()) {
+      if (failure.status !== 429 && failure.errorCode !== "AI_RATE_LIMITED") break;
+      rateLimitStreak += 1;
+      if (!latestRateLimit) latestRateLimit = failure;
+    }
   }
-  const latestRateLimit = rateLimitStreak > 0 ? failures.at(-1) : undefined;
   const retryAfterMs = latestRateLimit && Number.isSafeInteger(latestRateLimit.retryAfterMs)
     ? Math.max(0, Math.min(600_000, latestRateLimit.retryAfterMs!))
     : 0;
   const exponentialBackoffMs = rateLimitStreak
     ? Math.min(120_000, fallbackBackoffMs * (2 ** Math.max(0, rateLimitStreak - 1)))
     : 0;
-  const rateLimitWaitMs = latestRateLimit
+  const rateLimitWaitMs = rateLimitStreak
     ? Math.max(retryAfterMs, exponentialBackoffMs)
     : 0;
 
