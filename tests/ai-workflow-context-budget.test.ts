@@ -572,3 +572,61 @@ for (const crmProvider of ["pipedrive", "zoho_crm", "freshsales"] as const) {
     ]);
   });
 }
+
+
+test("provider adapters reject unverified model IDs before network dispatch", async () => {
+  const unknownModel = "custom-unverified-context-model";
+  const context: AIRequestContext = {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "123e4567-e89b-42d3-a456-426614174000",
+  };
+  const adapters = [
+    {
+      provider: createGeminiProvider({
+        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" },
+        fetchImpl: async () => assert.fail("Gemini must not receive an unverified model request"),
+      }),
+      id: "gemini",
+    },
+    {
+      provider: createGroqProvider({
+        env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" },
+        fetchImpl: async () => assert.fail("Groq must not receive an unverified model request"),
+      }),
+      id: "groq",
+    },
+    {
+      provider: createCloudflareProvider({
+        env: {
+          NODE_ENV: "test",
+          CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+          CLOUDFLARE_API_TOKEN: "test-token",
+        },
+        fetchImpl: async () => assert.fail("Cloudflare must not receive an unverified model request"),
+      }),
+      id: "cloudflare",
+    },
+  ] as const;
+
+  for (const candidate of adapters) {
+    const attempts: Array<{ errorCode?: string; status?: number }> = [];
+    await assert.rejects(
+      candidate.provider.generateStructured({
+        model: unknownModel,
+        systemPrompt: "Safe planner.",
+        prompt: "Build a workflow.",
+        maxOutputTokens: 100,
+      }, {
+        ...context,
+        onProviderAttempt: (attempt) => attempts.push({
+          errorCode: attempt.errorCode,
+          status: attempt.status,
+        }),
+      }),
+      (error: unknown) => error instanceof Error &&
+        (error as Error & { code?: string }).code === "AI_REQUEST_TOO_LARGE",
+    );
+    assert.deepEqual(attempts, [{ errorCode: "AI_REQUEST_TOO_LARGE", status: 413 }]);
+  }
+});
