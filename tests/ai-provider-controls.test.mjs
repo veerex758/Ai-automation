@@ -244,7 +244,7 @@ test("Groq GPT-OSS structured output disables reasoning with the supported flag 
   assert.match(groq, /include_reasoning: false, reasoning_effort: "medium"/);
   assert.match(groq, /maxOutputTokens \?\? \(isGPTOSS \? 4096 : 2200\)/);
   assert.match(groq, /mergeSystemIntoUser = false/);
-  assert.match(groq, /content: \\[systemPrompt, request\\.prompt\\]\\.filter/);
+  assert.match(groq, /content: \[systemPrompt, request\.prompt\]\.filter/);
   assert.doesNotMatch(groq, /reasoning_format: "hidden"/);
   assert.match(groq, /parseStructuredJson<T>\(content\.text, "groq", input\.validate\)/);
   assert.match(groq, /temperature: input\.temperature \?\? \(isGPTOSS \? 0\.6 : 0\.2\)/);
