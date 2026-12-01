@@ -128,3 +128,64 @@ test("planner preserves AI_CONTEXT_TOO_LARGE when no real model budget fits any 
   assert.equal((error as Error & { code?: string }).code, "AI_CONTEXT_TOO_LARGE");
   assert.equal((error as Error & { promptContextBudget?: { pass?: string } }).promptContextBudget?.pass, "two-stage");
 });
+
+test("schema repair compacts its selected registered schemas against the same model budgets", async () => {
+  const { repairRegistryStepInputs } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  let budgetCalls = 0;
+  const measurements: Array<{ pass: string; systemPromptBytes: number; requestBudgets: Array<Record<string, unknown>>; fitsAtLeastOneModel: boolean }> = [];
+  const repairs = await repairRegistryStepInputs({
+    prompt: "Start a manual workflow safely.",
+    invalidSteps: [{
+      id: "start",
+      nodeId: "manual",
+      operationId: "start",
+      kind: "trigger",
+      input: {},
+      validationIssues: [{ path: "", code: "schema_completion_required" }],
+    }],
+    nodeCatalog,
+    getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+      systemPrompt: string; prompt: string; maxOutputTokens: number;
+    }) => {
+      budgetCalls += 1;
+      const serialized = JSON.stringify({ systemPrompt, prompt });
+      return [{
+        provider: "cloudflare",
+        model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        ...measureSerializedAIRequest(
+          "cloudflare",
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          serialized,
+          maxOutputTokens,
+        ),
+        fitsContext: budgetCalls > 1,
+      }];
+    },
+    onPromptMeasure: (measurement: typeof measurements[number]) => measurements.push(measurement),
+    gatewayGenerateStructured: async ({ task, stage, prompt }: {
+      task: string; stage: string; prompt: string;
+    }) => {
+      assert.equal(task, "workflow_schema_repair");
+      assert.equal(stage, "schema_repair");
+      const parsed = JSON.parse(prompt);
+      assert.equal(parsed.invalidOperationInputs[0].nodeId, "manual");
+      return {
+        parsed: { repairs: [{ id: "start", input: {} }] },
+        modelUsed: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+
+  assert.equal(budgetCalls, 2);
+  assert.deepEqual(measurements.map((measurement) => measurement.pass), [
+    "schema-repair-full",
+    "schema-repair-shape-only",
+  ]);
+  assert.equal(measurements[0].fitsAtLeastOneModel, false);
+  assert.equal(measurements[1].fitsAtLeastOneModel, true);
+  assert.ok(Number(measurements[0].requestBudgets[0].preflightSerializedBytes) > 0);
+  assert.ok(Number(measurements[0].requestBudgets[0].estimatedInputTokens) > 0);
+  assert.deepEqual(repairs, [{ id: "start", input: {} }]);
+});
