@@ -58,7 +58,7 @@ type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
 type QualificationResult = {
   success?: boolean;
   complete?: boolean;
-  status?: "queued" | "waiting" | "completed";
+  status?: "queued" | "waiting" | "completed" | "blocked";
   runId?: string;
   waitMs?: number;
   progress?: { samplesCompleted: number; totalSamples: number; recoveryCompleted: number; totalRecoverySamples: number; percent?: number };
@@ -227,7 +227,7 @@ export default function AIProviderHealthPage(){
     if(d.complete===true){completed=d;break;}
     if(!runId)throw new Error("Qualification run did not return a resumable run ID.");
     payload={provider:id,...(model?{model}:{}),runId};
-    const waitMs=Math.max(0,Math.min(120_000,Number(d.waitMs)||0));
+    const waitMs=Math.max(0,Math.min(600_000,Number(d.waitMs)||0));
     if(waitMs>0)await new Promise(resolve=>setTimeout(resolve,waitMs));
    }
    if(!completed)throw new Error("Qualification is still resumable. Retry this model to continue from its saved progress.");
