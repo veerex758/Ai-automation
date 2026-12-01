@@ -28,8 +28,18 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const headers = { "Cache-Control": "private, no-store" };
 
-const providers = new Set<AIProviderId>(["groq", "cloudflare"]);
+const providers = new Set<AIProviderId>(["gemini", "groq", "cloudflare"]);
 const MODEL_PRICING: Record<string, { inputUsdPer1MTokens: number; outputUsdPer1MTokens: number; source: string }> = {
+  "gemini/gemini-3.8-flash": {
+    inputUsdPer1MTokens: 0.75,
+    outputUsdPer1MTokens: 3.75,
+    source: "Workspace AI_QUALITY_PRICING_JSON; verify against the selected Gemini billing tier before qualification",
+  },
+  "gemini/gemini-3.5-flash-lite": {
+    inputUsdPer1MTokens: 0.30,
+    outputUsdPer1MTokens: 2.50,
+    source: "Google Gemini API pricing, Standard tier, checked 2026-12-01",
+  },
   "groq/openai/gpt-oss-120b": {
     inputUsdPer1MTokens: 0.15,
     outputUsdPer1MTokens: 0.60,
@@ -426,7 +436,7 @@ export async function POST(request: NextRequest) {
   let body: unknown;
   try { body = await request.json(); } catch { return json({ error: "Request body must be valid JSON." }, 400); }
   const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
-  if (typeof input.provider !== "string" || !providers.has(input.provider as AIProviderId)) return json({ error: "Choose Groq or Cloudflare." }, 400);
+  if (typeof input.provider !== "string" || !providers.has(input.provider as AIProviderId)) return json({ error: "Choose Gemini, Groq or Cloudflare." }, 400);
   const providerId = input.provider as AIProviderId;
   const workspaceId = access.workspace.id;
   const credentials = await getWorkspaceAIProviderCredentials(workspaceId);
@@ -440,9 +450,24 @@ export async function POST(request: NextRequest) {
   }
 
   const baseEnv = buildWorkspaceAIProviderEnvironment(process.env, "byok", credentials);
-  const selectedModel = providerId === "groq"
-    ? (baseEnv.GROQ_AI_MODEL || "openai/gpt-oss-120b")
-    : (baseEnv.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  const configuredModels = providerId === "gemini"
+    ? [
+      baseEnv.GEMINI_AI_MODEL || "gemini-3.8-flash",
+      baseEnv.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite",
+    ].filter((model, index, values) => values.indexOf(model) === index)
+    : providerId === "groq"
+      ? [baseEnv.GROQ_AI_MODEL || "openai/gpt-oss-120b"]
+      : [baseEnv.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
+  const requestedModel = typeof input.model === "string" ? input.model.trim() : "";
+  if (requestedModel && !configuredModels.includes(requestedModel)) {
+    return json({
+      errorCode: "AI_QUALIFICATION_MODEL_NOT_CONFIGURED",
+      error: "Only a model already configured for this workspace provider can be qualified.",
+      provider: providerId,
+      customerCreditsCharged: 0,
+    }, 400);
+  }
+  const selectedModel = requestedModel || configuredModels[0];
   const pricing = MODEL_PRICING[providerId + "/" + selectedModel];
   if (!pricing) {
     return json({
