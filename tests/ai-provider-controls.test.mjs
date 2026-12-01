@@ -294,8 +294,11 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /runSample\(cases\[nextSampleIndex\]!\)/);
   assert.match(route, /runRecoveryProbe\(cases\[nextRecoveryCount\]!\)/);
   assert.match(route, /retryAfterMs/);
-  assert.match(scheduler, /AI_QUALIFICATION_.*_MIN_INTERVAL_MS/);
-  assert.match(scheduler, /AI_QUALIFICATION_.*_429_BACKOFF_MS/);
+  assert.match(scheduler, /const prefix = "AI_QUALIFICATION_"/);
+  assert.match(scheduler, /prefix \+ "_MIN_INTERVAL_MS"/);
+  assert.match(scheduler, /prefix \+ "_429_BACKOFF_MS"/);
+  assert.match(scheduler, /prefix \+ "_SOFT_TOKENS_PER_MINUTE"/);
+  assert.match(scheduler, /prefix \+ "_SOFT_REQUESTS_PER_MINUTE"/);
   assert.doesNotMatch(route, /mapLimit|firstWaveJobs|secondWaveJobs/);
   assert.match(route, /providerFailures: combinedFailures/);
   assert.match(route, /validationIssues/);
