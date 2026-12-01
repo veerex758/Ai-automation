@@ -1544,13 +1544,12 @@ test("413 falls back only to a qualified alternate model whose known context can
 test("413 does not fan out when the alternate model's known context cannot fit the request", async () => {
   let groqCalls = 0;
   let cloudflareCalls = 0;
-  // Isolate the external-413 failover contract from the default public-tier
-  // TPM preflight limit; this test intentionally sends the request to Groq.
+  // This request fits Groq's conservative context budget but not Cloudflare's;
+  // the simulated upstream 413 must not fan out to the undersized alternate.
   const groqEnv = {
     NODE_ENV: "test",
     GROQ_API_KEY: "test-groq-secret",
     GROQ_AI_MODEL: "openai/gpt-oss-120b",
-    GROQ_TPM_LIMIT_TOKENS: "131072",
   };
   const cloudflareEnv = {
     NODE_ENV: "test",
@@ -1585,7 +1584,6 @@ test("413 does not fan out when the alternate model's known context cannot fit t
       AI_FAILOVER_ORDER: "cloudflare",
       GROQ_API_KEY: groqEnv.GROQ_API_KEY,
       GROQ_AI_MODEL: groqEnv.GROQ_AI_MODEL,
-      GROQ_TPM_LIMIT_TOKENS: groqEnv.GROQ_TPM_LIMIT_TOKENS,
       CLOUDFLARE_ACCOUNT_ID: cloudflareEnv.CLOUDFLARE_ACCOUNT_ID,
       CLOUDFLARE_API_TOKEN: cloudflareEnv.CLOUDFLARE_API_TOKEN,
       CLOUDFLARE_AI_MODEL: cloudflareEnv.CLOUDFLARE_AI_MODEL,
