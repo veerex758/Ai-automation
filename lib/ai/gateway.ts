@@ -440,7 +440,10 @@ export function createAIGateway(
         } catch (caught) {
           let error = normalizeProviderError(caught, provider.id, context.signal);
           const sameProviderFallback = eligibleModels.find((model) => model !== selectedModel);
-          if (!admission.probe && sameProviderFallback && canUseSameProviderModelFallback(error)) {
+          const fallbackAfterCurrentOperationOpenedCircuit =
+            circuitOpenedDuringOperation && error.code === "AI_PROVIDER_COOLDOWN";
+          if (!admission.probe && sameProviderFallback &&
+              (canUseSameProviderModelFallback(error) || fallbackAfterCurrentOperationOpenedCircuit)) {
             try {
               const fallbackAttempt = claimProviderAttempt(provider.id, context);
               const fallbackContext = providerContext({
