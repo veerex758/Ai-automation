@@ -1186,8 +1186,9 @@ test("HTTP 200 malformed structured output does not open the provider availabili
 });
 
 
-test("Cloudflare gets one bounded 9-second attempt and leaves deadline for qualified failover", async () => {
+test("Cloudflare gets one bounded 12-second attempt and leaves deadline for qualified failover", async () => {
   let cloudflareCalls = 0;
+  let cloudflareTimeoutMs: number | undefined;
   let groqCalls = 0;
   const registry = new AIProviderRegistry();
   const cloudflare = createCloudflareProvider({
@@ -1211,7 +1212,16 @@ test("Cloudflare gets one bounded 9-second attempt and leaves deadline for quali
       return groq.generateStructured<T>(input, ctx);
     },
   };
-  registry.register(cloudflare);
+  registry.register({
+    ...cloudflare,
+    async generateStructured<T>(
+      input: import("../lib/ai/types").AIStructuredRequest<T>,
+      ctx: import("../lib/ai/types").AIRequestContext,
+    ): Promise<import("../lib/ai/types").AIResult<T>> {
+      cloudflareTimeoutMs = ctx.timeoutMs;
+      return cloudflare.generateStructured<T>(input, ctx);
+    },
+  });
   registry.register(wrappedGroq);
   const rows = qualifiedProviderRows([
     { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
@@ -1228,9 +1238,10 @@ test("Cloudflare gets one bounded 9-second attempt and leaves deadline for quali
     { ...context, timeoutMs: 20_000, stage: "business_outcome", attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 20_000 } },
   );
   assert.equal(cloudflareCalls, 1);
+  assert.equal(cloudflareTimeoutMs, 12_000);
   assert.equal(groqCalls, 1);
   assert.equal(result.provider, "groq");
-  assert.ok(Date.now() - started < 12_000);
+  assert.ok(Date.now() - started < 15_000);
 });
 
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
