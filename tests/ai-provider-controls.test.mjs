@@ -234,6 +234,9 @@ test("Cloudflare receives one bounded attempt and cannot consume the workflow ge
   const gateway = read("lib/ai/gateway.ts");
   assert.match(gateway, /provider === "cloudflare"/);
   assert.match(gateway, /maxAttempts: qualificationProbe \? 2 : 1/);
+  assert.match(gateway, /maxRateLimitRetries: qualificationProbe \? 1 : 0/);
+  assert.match(gateway, /baseDelayMs: 1_000/);
+  assert.match(gateway, /maxInlineWaitMs: 2_500/);
   assert.match(gateway, /maxRateLimitRetries: 0/);
   assert.match(gateway, /context\.qualificationProbe \? 25_000 : 12_000/);
   assert.match(gateway, /qualificationProbe \? 25_000 : 12_000/);
@@ -278,11 +281,19 @@ test("full model qualification runs the 20 real Business outcome samples plus th
 
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
-  assert.match(route, /firstWaveJobs/);
-  assert.match(route, /mapLimit\(firstWaveJobs, 13/);
-  assert.match(route, /mapLimit\([\s\S]*cases\.slice\(10\)[\s\S]*10/);
-  assert.match(route, /cases\.slice\(0, 3\)/);
-  assert.doesNotMatch(route, /secondWaveJobs/);
+  assert.match(route, /AIProviderQualificationRunStore/);
+  assert.match(route, /runStore\.create\(/);
+  assert.match(route, /runStore\.claim\(/);
+  assert.match(route, /runStore\.append\(/);
+  assert.match(route, /run\.next_sample_index < cases\.length/);
+  assert.match(route, /runSample\(cases\[nextSampleIndex\]!\)/);
+  assert.match(route, /runRecoveryProbe\(cases\[nextRecoveryCount\]!\)/);
+  assert.match(route, /retryAfterMs/);
+  assert.match(route, /AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS/);
+  assert.match(route, /AI_QUALIFICATION_GROQ_429_BACKOFF_MS/);
+  assert.doesNotMatch(route, /mapLimit|firstWaveJobs|secondWaveJobs/);
+  assert.match(route, /providerFailures: combinedFailures/);
+  assert.match(route, /validationIssues/);
   assert.match(route, /new InMemoryCircuitBreakerStore\(\), providerFailures/);
   assert.doesNotMatch(route, /SupabaseCircuitBreakerStore/);
   assert.match(route, /timeoutMs: 25_000/);
@@ -311,6 +322,10 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /customerCreditsCharged: 0/);
   assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
   assert.match(page, /Run 20-sample qualification/);
+  assert.match(page, /requestIndex<30/);
+  assert.match(page, /runId/);
+  assert.match(page, /complete===false/);
+  assert.match(page, /result\.progress\.samplesCompleted/);
   assert.match(page, /gemini-model-qualification/);
   assert.match(page, /gemini-3\.5-flash-lite/);
   assert.match(page, /runQualification\("gemini",model\)/);
