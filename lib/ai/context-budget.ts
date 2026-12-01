@@ -5,6 +5,8 @@ import type { AIProviderId, AITextRequest } from "./types";
  * Unknown/custom models are measured but fail closed at gateway and adapter
  * preflight because Rexnora cannot prove that they can fit the request.
  */
+export const GROQ_GPT_OSS_MAX_REQUEST_BYTES = 64_000;
+
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   "gemini:gemini-3.8-flash": 1_048_576,
   "gemini:gemini-3.5-flash-lite": 1_048_576,
@@ -17,20 +19,31 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast": 24_000,
 };
 
+/**
+ * Conservative application-side serialized-body ceilings. These are not claims
+ * about providers' published hard limits. Groq rejected 100KB+ serialized
+ * GPT-OSS planner requests in staging even when the estimated token budget fit.
+ * Keep the ceiling below that observed failure range and compact before dispatch.
+ */
+const MODEL_MAX_REQUEST_BYTES: Record<string, number> = {
+  "groq:openai/gpt-oss-120b": GROQ_GPT_OSS_MAX_REQUEST_BYTES,
+  "groq:openai/gpt-oss-20b": GROQ_GPT_OSS_MAX_REQUEST_BYTES,
+};
+
 export const AI_CONTEXT_UTILIZATION_LIMIT = 0.82;
 export const GROQ_GPT_OSS_CONTEXT_UTILIZATION_LIMIT = 0.65;
 export const AI_CONTEXT_FIXED_SAFETY_TOKENS = 512;
 
 function getModelContextUtilizationLimit(provider: AIProviderId, model: string): number {
-  // Staging returned HTTP 413 for a 145KB GPT-OSS request estimated at ~102K
-  // input tokens despite the nominal 131K context window. Keep this model family
-  // below that observed failure point and let the planner select its compact
-  // or two-stage representation before dispatch.
   if (provider === "groq" &&
       (model === "openai/gpt-oss-120b" || model === "openai/gpt-oss-20b")) {
     return GROQ_GPT_OSS_CONTEXT_UTILIZATION_LIMIT;
   }
   return AI_CONTEXT_UTILIZATION_LIMIT;
+}
+
+function getModelMaxRequestBytes(provider: AIProviderId, model: string): number | undefined {
+  return MODEL_MAX_REQUEST_BYTES[provider + ":" + model];
 }
 
 export type SerializedRequestBudget = {
@@ -40,6 +53,7 @@ export type SerializedRequestBudget = {
   contextWindowTokens?: number;
   contextUtilizationLimit?: number;
   maxSafeInputTokens?: number;
+  maxRequestBytes?: number;
   fitsContext: boolean;
 };
 
@@ -85,9 +99,6 @@ export function measureSerializedAIRequest(
   const estimatedInputTokens = estimateSerializedInputTokens(serializedRequestBody);
   const contextWindowTokens = MODEL_CONTEXT_LIMITS[provider + ":" + model];
   if (contextWindowTokens === undefined) {
-    // Do not infer a context window from a provider family or model label.
-    // Unknown/custom models may be measured for diagnostics, but must never
-    // pass preflight or be selected as a fallback without a verified limit.
     return {
       requestBytes,
       estimatedInputTokens,
@@ -103,6 +114,9 @@ export function measureSerializedAIRequest(
       Math.max(0, outputTokenBudget) -
       AI_CONTEXT_FIXED_SAFETY_TOKENS,
   );
+  const maxRequestBytes = getModelMaxRequestBytes(provider, model);
+  const fitsTokenBudget = estimatedInputTokens <= maxSafeInputTokens;
+  const fitsByteBudget = maxRequestBytes === undefined || requestBytes <= maxRequestBytes;
   return {
     requestBytes,
     estimatedInputTokens,
@@ -110,7 +124,8 @@ export function measureSerializedAIRequest(
     contextWindowTokens,
     contextUtilizationLimit,
     maxSafeInputTokens,
-    fitsContext: estimatedInputTokens <= maxSafeInputTokens,
+    ...(maxRequestBytes !== undefined ? { maxRequestBytes } : {}),
+    fitsContext: fitsTokenBudget && fitsByteBudget,
   };
 }
 

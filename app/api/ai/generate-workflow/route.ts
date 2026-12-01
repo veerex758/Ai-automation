@@ -10,7 +10,7 @@ import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
-import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
 import type { AIProviderAttempt, AIRequestStage } from "@/lib/ai/types";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
@@ -67,7 +67,10 @@ export async function POST(request: NextRequest) {
         prompt: args.prompt,
         maxOutputTokens: 2200,
         ...(args.task === "workflow_generation"
-          ? { validate: (value: unknown, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini") }
+          ? {
+              schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA,
+              validate: (value: unknown, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini"),
+            }
           : {}),
       },
       {
@@ -98,9 +101,13 @@ export async function POST(request: NextRequest) {
     task?: "workflow_generation" | "workflow_schema_repair";
   }) => {
     if (!gatewayForRequest) throw new Error("AI_PROVIDER_SETTINGS_UNAVAILABLE");
+    const task = args.task ?? "workflow_generation";
     return gatewayForRequest.getRequestBudgets(
-      args,
-      { task: args.task ?? "workflow_generation" },
+      {
+        ...args,
+        ...(task === "workflow_generation" ? { schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } : {}),
+      },
+      { task },
     );
   };
   const onPromptMeasure = (measurement: {
@@ -298,7 +305,7 @@ export async function POST(request: NextRequest) {
         outcome: failure ? "failure" : "success", statusCode: status >= 100 && status <= 599 ? status : null,
         latencyMs: attempt.durationMs ?? 0, fallbackUsed: attempt.fallbackUsed === true,
         schemaEvaluated: status >= 200 && status < 300 && !["AI_INVALID_RESPONSE", "AI_EMPTY_RESPONSE", "AI_SAFETY_REJECTED"].includes(attempt.errorCode || ""),
-        schemaFailure: ["AI_INVALID_JSON", "AI_INVALID_OUTPUT"].includes(attempt.errorCode || ""),
+        schemaFailure: ["AI_INVALID_JSON", "AI_INVALID_OUTPUT", "AI_UNSAFE_WORKFLOW"].includes(attempt.errorCode || ""),
         inputTokens: attempt.inputTokens ?? 0, outputTokens: attempt.outputTokens ?? 0,
       }));
       const providerCode = attempt.errorCode ||
@@ -329,6 +336,7 @@ export async function POST(request: NextRequest) {
         ...(attempt.providerRequestId ? { providerRequestId: attempt.providerRequestId } : {}),
         stage,
         ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
+        ...(Number.isSafeInteger(attempt.maxRequestBytes) ? { maxRequestBytes: attempt.maxRequestBytes } : {}),
         ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
         ...(Number.isSafeInteger(attempt.contextWindowTokens) ? { contextWindowTokens: attempt.contextWindowTokens } : {}),
         ...(Number.isSafeInteger(attempt.maxSafeInputTokens) ? { maxSafeInputTokens: attempt.maxSafeInputTokens } : {}),
@@ -713,6 +721,8 @@ export async function POST(request: NextRequest) {
       errorCode: code,
       ...(error && typeof error === "object" && "promptContextBudget" in error
         ? { promptContextBudget: (error as { promptContextBudget?: unknown }).promptContextBudget } : {}),
+      ...(error && typeof error === "object" && "validationIssues" in error
+        ? { validationIssues: (error as { validationIssues?: unknown }).validationIssues } : {}),
     }, { status: mapped.status });
     if (error && typeof error === "object" && "retryAfterMs" in error) {
       const retryAfterMs = Number((error as { retryAfterMs?: unknown }).retryAfterMs);

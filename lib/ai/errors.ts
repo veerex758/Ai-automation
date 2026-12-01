@@ -1,5 +1,7 @@
 import type { AIErrorCode, AIProviderId } from "./types";
 
+export type AIValidationIssue = { path: string; code: string };
+
 export class AIProviderError extends Error {
   readonly code: AIErrorCode;
   readonly provider: AIProviderId;
@@ -14,6 +16,7 @@ export class AIProviderError extends Error {
   readonly providerParam?: string;
   readonly providerMessageCategory?: "unsupported_parameter" | "invalid_model" | "invalid_message_format" | "context_limit" | "structured_output_rejected" | "authentication_or_permission" | "provider_rejected_request";
   readonly providerMessageCode?: "unsupported_parameter" | "unsupported_response_format" | "unsupported_reasoning_format" | "invalid_json_schema" | "generated_json_schema_mismatch" | "invalid_model" | "context_window_exceeded" | "invalid_message_role" | "unknown_provider_rejection";
+  readonly validationIssues?: AIValidationIssue[];
   providerAttempts?: number;
   readonly retryable: boolean;
   readonly safeMessage?: string;
@@ -32,6 +35,7 @@ export class AIProviderError extends Error {
     providerParam?: string;
     providerMessageCategory?: AIProviderError["providerMessageCategory"];
     providerMessageCode?: AIProviderError["providerMessageCode"];
+    validationIssues?: AIValidationIssue[];
     providerAttempts?: number;
     retryable?: boolean;
     cause?: unknown;
@@ -52,6 +56,14 @@ export class AIProviderError extends Error {
     this.providerParam = safeCode(args.providerParam, /^[A-Za-z0-9_.\[\]-]{1,120}$/);
     this.providerMessageCategory = args.providerMessageCategory;
     this.providerMessageCode = args.providerMessageCode;
+    this.validationIssues = Array.isArray(args.validationIssues)
+      ? args.validationIssues.slice(0, 8).flatMap((issue) => {
+          if (!issue || typeof issue.path !== "string" || typeof issue.code !== "string") return [];
+          const path = issue.path.split(".").map((part) => part.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)).join(".").slice(0, 120);
+          const code = issue.code.replace(/[^a-z0-9_]/gi, "").slice(0, 60);
+          return code ? [{ path, code }] : [];
+        })
+      : undefined;
     this.providerAttempts = args.providerAttempts;
     this.retryable = args.retryable ?? false;
     this.safeMessage = args.message;

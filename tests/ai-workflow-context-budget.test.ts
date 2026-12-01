@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getExecutableNodeCatalog } from "../nodes/registry";
-import { measureSerializedAIRequest } from "../lib/ai/context-budget";
+import { GROQ_GPT_OSS_MAX_REQUEST_BYTES, measureSerializedAIRequest } from "../lib/ai/context-budget";
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "../lib/ai/validation/workflow-schema";
 import type { AIRequestContext, AIStructuredRequest } from "../lib/ai/types";
 
 const nodeCatalog = getExecutableNodeCatalog();
@@ -144,6 +145,7 @@ for (const candidate of providers) {
       if (scenario.starterType === "real_estate") {
         assert.match(capturedRequest.systemPrompt, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
         assert.match(capturedRequest.systemPrompt, /timestamped recorded consent/);
+        assert.match(capturedRequest.systemPrompt, /WhatsApp is optional: include at most one/);
         assert.match(
           capturedRequest.systemPrompt,
           new RegExp("selected CRM provider is " + scenario.crmProvider),
@@ -693,4 +695,224 @@ test("Groq adapter blocks prompts outside the conservative GPT-OSS budget before
   assert.ok(error instanceof Error);
   assert.equal((error as Error & { code?: string }).code, "AI_REQUEST_TOO_LARGE");
   assert.equal(dispatched, false);
+});
+
+
+test("Groq GPT-OSS rejects requests above its serialized-byte ceiling even when token budget fits", () => {
+  const model = "openai/gpt-oss-120b";
+  const withinByteCeiling = measureSerializedAIRequest(
+    "groq",
+    model,
+    "x".repeat(GROQ_GPT_OSS_MAX_REQUEST_BYTES),
+    2200,
+  );
+  assert.equal(withinByteCeiling.requestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.equal(withinByteCeiling.maxRequestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.ok(withinByteCeiling.estimatedInputTokens < 82_484);
+  assert.equal(withinByteCeiling.fitsContext, true);
+
+  const overByteCeiling = measureSerializedAIRequest(
+    "groq",
+    model,
+    "x".repeat(GROQ_GPT_OSS_MAX_REQUEST_BYTES + 1),
+    2200,
+  );
+  assert.equal(overByteCeiling.requestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES + 1);
+  assert.ok(overByteCeiling.estimatedInputTokens < 82_484,
+    "the test must isolate the byte constraint from the token constraint");
+  assert.equal(overByteCeiling.fitsContext, false);
+});
+
+test("Cloudflare request eligibility remains governed by its configured context budget", () => {
+  const request = "x".repeat(20_000);
+  const budget = measureSerializedAIRequest(
+    "cloudflare",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    request,
+    2200,
+  );
+  assert.equal(budget.requestBytes, 20_000);
+  assert.equal(budget.maxRequestBytes, undefined);
+  assert.equal(budget.fitsContext, true);
+});
+
+
+test("workflow planner schema and validator agree on the strict registry envelope", () => {
+  assert.deepEqual(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.required, ["registrySteps", "edges"]);
+  assert.equal(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.additionalProperties, false);
+
+  const valid = validateWorkflowPlannerEnvelope({
+    registrySteps: [{
+      id: "start",
+      nodeId: "manual",
+      operationId: "start",
+      kind: "trigger",
+      input: {},
+    }],
+    edges: [],
+  }, "registry", "cloudflare");
+  assert.ok(valid && typeof valid === "object");
+
+  let caught: unknown;
+  try {
+    validateWorkflowPlannerEnvelope({ registrySteps: [], edges: [] }, "registry", "cloudflare");
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof Error);
+  assert.equal((caught as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+  const issues = (caught as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+  assert.ok(issues.some((issue) => issue.path === "registrySteps" && issue.code === "too_small"));
+
+  let malformedStep: unknown;
+  try {
+    validateWorkflowPlannerEnvelope({
+      registrySteps: [{
+        id: "start", nodeId: "manual", operationId: "start",
+        kind: "trigger", input: {}, inventedField: true,
+      }],
+      edges: [],
+    }, "registry", "cloudflare");
+  } catch (error) {
+    malformedStep = error;
+  }
+  assert.ok(malformedStep instanceof Error);
+  assert.equal((malformedStep as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+  const malformedIssues = (malformedStep as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+  assert.ok(malformedIssues.some((issue) => issue.path === "registrySteps.0" && issue.code === "unrecognized_keys"));
+
+  let malformedEdge: unknown;
+  try {
+    validateWorkflowPlannerEnvelope({
+      registrySteps: [{
+        id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {},
+      }],
+      edges: [{ id: "bad", source: "start", target: "missing", label: "sideways" }],
+    }, "registry", "cloudflare");
+  } catch (error) {
+    malformedEdge = error;
+  }
+  assert.ok(malformedEdge instanceof Error);
+  assert.equal((malformedEdge as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+  const edgeIssues = (malformedEdge as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+  assert.ok(edgeIssues.some((issue) => issue.path === "edges.0.label" && issue.code === "invalid_value"));
+});
+
+
+test("real-estate planner only retrieves WhatsApp schema when requested", async () => {
+  const { selectedPlannerSchemaKeys } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const withoutWhatsApp = selectedPlannerSchemaKeys(
+    nodeCatalog,
+    "Qualify new property enquiries, notify the agency and sync each lead to Pipedrive.",
+    "real_estate",
+    "pipedrive",
+  );
+  assert.equal(withoutWhatsApp.has("whatsapp_business:action:send_template"), false);
+
+  const withWhatsApp = selectedPlannerSchemaKeys(
+    nodeCatalog,
+    "Qualify enquiries and send an approved WhatsApp template only when explicit consent is recorded.",
+    "real_estate",
+    "pipedrive",
+  );
+  assert.equal(withWhatsApp.has("whatsapp_business:action:send_template"), true);
+});
+
+
+test("Groq adapter blocks a byte-over-budget request before network dispatch when tokens still fit", async () => {
+  let dispatched = false;
+  const attempts: Array<{ requestBytes?: number; maxRequestBytes?: number; estimatedInputTokens?: number; errorCode?: string }> = [];
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-key", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      dispatched = true;
+      throw new Error("A byte-over-budget request must not reach Groq.");
+    },
+  });
+  const result = await provider.generateStructured({
+    systemPrompt: "Safe planner.",
+    prompt: "x".repeat(64_000),
+    maxOutputTokens: 100,
+  }, {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "groq-byte-preflight-test",
+    onProviderAttempt: (attempt) => attempts.push({
+      requestBytes: attempt.requestBytes,
+      maxRequestBytes: attempt.maxRequestBytes,
+      estimatedInputTokens: attempt.estimatedInputTokens,
+      errorCode: attempt.errorCode,
+    }),
+  }).then(() => null).catch((error: unknown) => error);
+
+  assert.ok(result instanceof Error);
+  assert.equal((result as Error & { code?: string }).code, "AI_REQUEST_TOO_LARGE");
+  assert.equal(dispatched, false);
+  assert.equal(attempts.length, 1);
+  assert.ok(Number(attempts[0].requestBytes) > GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.equal(attempts[0].maxRequestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.ok(Number(attempts[0].estimatedInputTokens) < 82_484);
+  assert.equal(attempts[0].errorCode, "AI_REQUEST_TOO_LARGE");
+});
+
+
+test("planner compacts for the primary provider before accepting a larger fallback context", async () => {
+  const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  let budgetCall = 0;
+  let chosenSystemPrompt = "";
+  const result = await generateWorkflow({
+    prompt: "Create a safe property enquiry workflow.",
+    nodeCatalog,
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: () => {
+      budgetCall += 1;
+      const primaryFits = budgetCall > 1;
+      return [
+        {
+          provider: "groq", model: "openai/gpt-oss-120b",
+          requestBytes: primaryFits ? 50_000 : 100_000,
+          estimatedInputTokens: 20_000, outputTokenBudget: 2200,
+          contextWindowTokens: 131_072, contextUtilizationLimit: 0.65,
+          maxSafeInputTokens: 82_484, maxRequestBytes: 64_000,
+          fitsContext: primaryFits,
+        },
+        {
+          provider: "gemini", model: "gemini-3.8-flash",
+          requestBytes: 100_000, estimatedInputTokens: 20_000,
+          outputTokenBudget: 2200, contextWindowTokens: 1_048_576,
+          contextUtilizationLimit: 0.82, maxSafeInputTokens: 858_000,
+          fitsContext: true,
+        },
+      ];
+    },
+    gatewayGenerateStructured: async ({ systemPrompt }: { systemPrompt: string }) => {
+      chosenSystemPrompt = systemPrompt;
+      return {
+        parsed: {
+          registrySteps: [{
+            id: "start", nodeId: "manual", operationId: "start",
+            kind: "trigger", input: {},
+          }],
+          edges: [],
+        },
+        modelUsed: "openai/gpt-oss-120b",
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+
+  assert.equal(budgetCall, 4, "all compaction candidates should be measured before choosing");
+  assert.equal(result.planningMode, "shape-only");
+  assert.match(chosenSystemPrompt, /Registered catalog/);
+  assert.ok(result.promptContextBudget, "selected planner must expose its request-budget diagnostics");
+  const selectedBudget = result.promptContextBudget as unknown as {
+    preferredProvider?: string;
+    fitsPreferredProvider?: boolean;
+    requestBudgets: Array<{ provider: string; fitsContext: boolean }>;
+  };
+  assert.equal(selectedBudget.preferredProvider, "groq");
+  assert.equal(selectedBudget.fitsPreferredProvider, true);
+  assert.equal(selectedBudget.requestBudgets.find((budget) => budget.provider === "groq")?.fitsContext, true);
 });

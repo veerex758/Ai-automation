@@ -14,6 +14,7 @@ type FetchLike = typeof fetch;
 function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIRequest>) {
   return {
     requestBytes: budget.requestBytes,
+    ...(budget.maxRequestBytes !== undefined ? { maxRequestBytes: budget.maxRequestBytes } : {}),
     estimatedInputTokens: budget.estimatedInputTokens,
     ...(budget.contextWindowTokens !== undefined ? { contextWindowTokens: budget.contextWindowTokens } : {}),
     ...(budget.maxSafeInputTokens !== undefined ? { maxSafeInputTokens: budget.maxSafeInputTokens } : {}),
