@@ -305,7 +305,7 @@ export async function POST(request: NextRequest) {
         outcome: failure ? "failure" : "success", statusCode: status >= 100 && status <= 599 ? status : null,
         latencyMs: attempt.durationMs ?? 0, fallbackUsed: attempt.fallbackUsed === true,
         schemaEvaluated: status >= 200 && status < 300 && !["AI_INVALID_RESPONSE", "AI_EMPTY_RESPONSE", "AI_SAFETY_REJECTED"].includes(attempt.errorCode || ""),
-        schemaFailure: ["AI_INVALID_JSON", "AI_INVALID_OUTPUT"].includes(attempt.errorCode || ""),
+        schemaFailure: ["AI_INVALID_JSON", "AI_INVALID_OUTPUT", "AI_UNSAFE_WORKFLOW"].includes(attempt.errorCode || ""),
         inputTokens: attempt.inputTokens ?? 0, outputTokens: attempt.outputTokens ?? 0,
       }));
       const providerCode = attempt.errorCode ||
