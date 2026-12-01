@@ -491,12 +491,12 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
       }), { status: 200 });
     },
   }));
+  const circuitStore = new InMemoryCircuitBreakerStore();
   const gateway = createAIGateway(registry, {
     ...env,
     GEMINI_AI_MODEL: "gemini-3.8-flash",
     GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
-    AI_CIRCUIT_FAILURE_THRESHOLD: "4",
-  });
+  }, circuitStore);
   const budget = { remainingProviderAttempts: 5, totalProviderAttempts: 0, deadlineAt: Date.now() + 15_000 };
   const result = await gateway.generateStructured(
     { prompt: "Return a JSON object." },
@@ -518,6 +518,9 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
   assert.equal(budget.totalProviderAttempts, 4);
   assert.equal(budget.remainingProviderAttempts, 1);
   assert.equal(attemptEvents.at(-1)?.fallbackUsed, true);
+  const afterFallback = await circuitStore.acquire("gemini", DEFAULT_CIRCUIT_POLICY);
+  assert.equal(afterFallback.allowed, false,
+    "the one same-request fallback must not close the circuit for subsequent requests");
 });
 
 test("gateway never uses the Gemini model fallback after a rate-limit response", async () => {
