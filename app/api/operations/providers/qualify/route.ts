@@ -437,6 +437,9 @@ export async function POST(request: NextRequest) {
   try { body = await request.json(); } catch { return json({ error: "Request body must be valid JSON." }, 400); }
   const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
   if (typeof input.provider !== "string" || !providers.has(input.provider as AIProviderId)) return json({ error: "Choose Gemini, Groq or Cloudflare." }, 400);
+  if (input.model !== undefined && (typeof input.model !== "string" || !input.model.trim())) {
+    return json({ errorCode: "AI_QUALIFICATION_MODEL_INVALID", error: "The requested qualification model is invalid." }, 400);
+  }
   const providerId = input.provider as AIProviderId;
   const workspaceId = access.workspace.id;
   const credentials = await getWorkspaceAIProviderCredentials(workspaceId);
@@ -458,6 +461,14 @@ export async function POST(request: NextRequest) {
     : providerId === "groq"
       ? [baseEnv.GROQ_AI_MODEL || "openai/gpt-oss-120b"]
       : [baseEnv.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
+  if (!configuredModels.length || configuredModels.some((model) => !/^[a-zA-Z0-9._:/-]{1,100}$/.test(model))) {
+    return json({
+      errorCode: "AI_QUALIFICATION_MODEL_CONFIGURATION_INVALID",
+      error: "The configured provider model IDs are invalid. No benchmark was run.",
+      provider: providerId,
+      customerCreditsCharged: 0,
+    }, 409);
+  }
   const requestedModel = typeof input.model === "string" ? input.model.trim() : "";
   if (requestedModel && !configuredModels.includes(requestedModel)) {
     return json({
@@ -467,7 +478,7 @@ export async function POST(request: NextRequest) {
       customerCreditsCharged: 0,
     }, 400);
   }
-  const selectedModel = requestedModel || configuredModels[0];
+  const selectedModel = requestedModel || configuredModels[0]!;
   const pricing = MODEL_PRICING[providerId + "/" + selectedModel];
   if (!pricing) {
     return json({
