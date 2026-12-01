@@ -841,7 +841,12 @@ test("Business outcome planner keeps every registered capability and compacts un
   assert.ok(Buffer.byteLength(capturedRequest.systemPrompt, "utf8") > 0);
   assert.match(capturedRequest.systemPrompt, /all_fields/);
   assert.match(capturedRequest.systemPrompt, /search_contacts/);
-  assert.doesNotMatch(capturedRequest.systemPrompt, /send_template/,
+  const capabilityIndexStart = capturedRequest.systemPrompt.lastIndexOf('{"nodes":');
+  assert.notEqual(capabilityIndexStart, -1, "planner prompt must include the complete capability index");
+  const dispatchedIndex = JSON.parse(capturedRequest.systemPrompt.slice(capabilityIndexStart));
+  assert.ok(dispatchedIndex.nodes.some((node) => node[0] === "whatsapp_business" && node[2].includes("send_template")),
+    "all registered operations remain discoverable in the capability index");
+  assert.ok(!dispatchedIndex.schemaDetails.some((item) => item.nodeId === "whatsapp_business" && item.id === "send_template"),
     "a real-estate prompt without WhatsApp must not include the WhatsApp operation schema");
   assert.doesNotMatch(capturedRequest.systemPrompt, /nonessential_field_0000_with_long_name/);
   assert.equal(result.saved, false);
