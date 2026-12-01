@@ -397,6 +397,87 @@ test("unknown and custom model IDs fail closed during context preflight", () => 
 });
 
 
+
+test("large schema repair is split into measured batches without dropping or duplicating step IDs", async () => {
+  const { repairRegistryStepInputs } = await import("../lib/workflows/ai-workflow-generator.cjs");
+  const model = providers[2].model;
+  const invalidSteps = Array.from({ length: 30 }, (_, index) => ({
+    id: "crm-repair-" + index,
+    nodeId: "pipedrive",
+    operationId: "execute",
+    kind: "action" as const,
+    input: {},
+    validationIssues: [{ path: "", code: "schema_completion_required" }],
+  }));
+  const measurements: Array<{ pass: string; fitsAtLeastOneModel: boolean }> = [];
+  const observedBatches: string[][] = [];
+  const repairs = await repairRegistryStepInputs({
+    prompt: "Create a safe real-estate lead qualification workflow.",
+    invalidSteps,
+    nodeCatalog,
+    getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+      systemPrompt: string;
+      prompt: string;
+      maxOutputTokens: number;
+    }) => {
+      const serialized = serializeProviderRequest("cloudflare", model, {
+        systemPrompt,
+        prompt,
+        maxOutputTokens,
+      });
+      const measured = measureSerializedAIRequest("cloudflare", model, serialized, maxOutputTokens);
+      const targetCount = (JSON.parse(prompt) as { invalidOperationInputs: unknown[] }).invalidOperationInputs.length;
+      // A deliberately stricter test-only ceiling forces the batching branch
+      // while still requiring every singleton to pass the real Cloudflare
+      // serializer and its actual context estimator.
+      return [{
+        provider: "cloudflare",
+        model,
+        ...measured,
+        fitsContext: measured.fitsContext && targetCount <= 3,
+      }];
+    },
+    onPromptMeasure: (measurement: { pass: string; fitsAtLeastOneModel: boolean }) => {
+      measurements.push(measurement);
+    },
+    gatewayGenerateStructured: async ({ task, stage, prompt }: {
+      task: string;
+      stage: string;
+      prompt: string;
+    }) => {
+      assert.equal(task, "workflow_schema_repair");
+      assert.equal(stage, "schema_repair");
+      const payload = JSON.parse(prompt) as {
+        invalidOperationInputs: Array<{ id: string; nodeId: string; operationId: string; inputSchema: unknown }>;
+      };
+      assert.ok(payload.invalidOperationInputs.length <= 3);
+      assert.ok(payload.invalidOperationInputs.length > 0);
+      assert.ok(payload.invalidOperationInputs.every((target) =>
+        target.nodeId === "pipedrive" && target.operationId === "execute" && target.inputSchema,
+      ));
+      observedBatches.push(payload.invalidOperationInputs.map((target) => target.id));
+      return {
+        parsed: {
+          repairs: payload.invalidOperationInputs.map((target) => ({ id: target.id, input: {} })),
+        },
+        modelUsed: model,
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+
+  const observedIds = observedBatches.flat();
+  assert.ok(observedBatches.length > 1);
+  assert.equal(observedIds.length, 30);
+  assert.equal(new Set(observedIds).size, 30);
+  assert.deepEqual(observedIds, invalidSteps.map((step) => step.id));
+  assert.equal(repairs.length, 30);
+  assert.deepEqual(repairs.map((repair) => repair.id), invalidSteps.map((step) => step.id));
+  assert.ok(measurements.length > observedBatches.length);
+  assert.ok(measurements.every((measurement) => measurement.fitsAtLeastOneModel === false || measurement.pass.includes("schema-repair")));
+});
+
 for (const crmProvider of ["pipedrive", "zoho_crm", "freshsales"] as const) {
   test("Cloudflare schema completion fits exact " + crmProvider + " real-estate CRM contracts", async () => {
     const { repairRegistryStepInputs } = await import("../lib/workflows/ai-workflow-generator.cjs");
