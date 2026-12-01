@@ -77,16 +77,16 @@ for (const candidate of providers) {
 
       assert.ok(selectedRequest, "the selected prompt must reach the provider gateway");
       assert.ok(measurements.length >= 1 && measurements.length <= 4);
-      assert.equal(measurements.at(-1)?.fitsAtLeastOneModel, true);
-      assert.equal(result.planningMode, measurements.at(-1)?.pass);
+      assert.equal(measurements[measurements.length - 1]?.fitsAtLeastOneModel, true);
+      assert.equal(result.planningMode, measurements[measurements.length - 1]?.pass);
       assert.equal(result.saved, false);
       assert.equal(result.executed, false);
       assert.ok(result.promptContextBudget.systemPromptBytes > 0);
-      const budget = result.promptContextBudget.requestBudgets[0] as Record<string, number>;
+      const budget = result.promptContextBudget.requestBudgets[0] as unknown as Record<string, unknown>;
       assert.equal(budget.provider, candidate.provider);
       assert.equal(budget.model, candidate.model);
-      assert.ok(budget.preflightSerializedBytes > 0);
-      assert.ok(budget.estimatedInputTokens > 0);
+      assert.ok(Number(budget.preflightSerializedBytes) > 0);
+      assert.ok(Number(budget.estimatedInputTokens) > 0);
       assert.equal(budget.fitsContext, true);
       if (result.planningMode === "two-stage") {
         assert.equal(result.requiresSchemaRepair, true);
