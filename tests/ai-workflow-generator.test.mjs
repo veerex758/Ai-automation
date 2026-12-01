@@ -837,7 +837,7 @@ test("Business outcome planner keeps every registered capability and compacts un
   assert.equal(result.executed, false);
 });
 
-test("registry planning prompt stays under the compact byte ceiling without dropping registered operation IDs", async () => {
+test("registry planning prompt falls back to a compact ID-only index without dropping registered operation IDs", async () => {
   const nodeCatalog = Array.from({ length: 48 }, (_, i) => ({
     id: "provider_" + i,
     name: "Provider " + i,
