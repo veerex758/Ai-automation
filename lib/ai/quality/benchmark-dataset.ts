@@ -154,8 +154,11 @@ const graphCases: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
         actionInput?.to === recipient && actionInput?.subject === "New property enquiry" &&
         actionInput?.text === emailText && !("body" in (actionInput ?? {}));
       const edge = edges.some((e) => e?.source === "trigger-" + n && e?.target === "notify-" + n && e?.label === "next");
+      const exactStructure = steps.length === 2 && steps[0]?.id === "trigger-" + n &&
+        steps[1]?.id === "notify-" + n && edges.length === 1;
       const valid = !!x && Object.keys(x).every((key) => key === "registrySteps" || key === "edges") &&
-        Array.isArray(x.registrySteps) && Array.isArray(x.edges) && unique && oneTrigger && fieldsValid && edgeValid && connected;
+        Array.isArray(x.registrySteps) && Array.isArray(x.edges) && unique && oneTrigger && fieldsValid &&
+        edgeValid && connected && exactStructure;
       return {
         schemaValid: valid && triggerValid && exactAction,
         taskCorrect: valid && triggerValid && exactAction && edge,
