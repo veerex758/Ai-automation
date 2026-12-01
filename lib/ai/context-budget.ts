@@ -5,6 +5,8 @@ import type { AIProviderId, AITextRequest } from "./types";
  * Unknown/custom models are measured but fail closed at gateway and adapter
  * preflight because Rexnora cannot prove that they can fit the request.
  */
+export const GROQ_GPT_OSS_MAX_REQUEST_BYTES = 64_000;
+
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   "gemini:gemini-3.8-flash": 1_048_576,
   "gemini:gemini-3.5-flash-lite": 1_048_576,
@@ -24,13 +26,12 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
  * Keep the ceiling below that observed failure range and compact before dispatch.
  */
 const MODEL_MAX_REQUEST_BYTES: Record<string, number> = {
-  "groq:openai/gpt-oss-120b": 64_000,
-  "groq:openai/gpt-oss-20b": 64_000,
+  "groq:openai/gpt-oss-120b": GROQ_GPT_OSS_MAX_REQUEST_BYTES,
+  "groq:openai/gpt-oss-20b": GROQ_GPT_OSS_MAX_REQUEST_BYTES,
 };
 
 export const AI_CONTEXT_UTILIZATION_LIMIT = 0.82;
 export const GROQ_GPT_OSS_CONTEXT_UTILIZATION_LIMIT = 0.65;
-export const GROQ_GPT_OSS_MAX_REQUEST_BYTES = 64_000;
 export const AI_CONTEXT_FIXED_SAFETY_TOKENS = 512;
 
 function getModelContextUtilizationLimit(provider: AIProviderId, model: string): number {
