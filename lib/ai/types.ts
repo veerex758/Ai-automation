@@ -59,6 +59,7 @@ export type AIProviderAttempt = {
   maxSafeInputTokens?: number;
   durationMs?: number;
   retryAfterMs?: number;
+  validationIssues?: Array<{ path: string; code: string }>;
   errorCode?: AIErrorCode;
   providerReason?: string;
   providerType?: string;
