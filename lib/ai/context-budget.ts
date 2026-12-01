@@ -71,11 +71,14 @@ export function measureSerializedAIRequest(
   const estimatedInputTokens = estimateSerializedInputTokens(serializedRequestBody);
   const contextWindowTokens = MODEL_CONTEXT_LIMITS[provider + ":" + model];
   if (contextWindowTokens === undefined) {
+    // Do not infer a context window from a provider family or model label.
+    // Unknown/custom models may be measured for diagnostics, but must never
+    // pass preflight or be selected as a fallback without a verified limit.
     return {
       requestBytes,
       estimatedInputTokens,
       outputTokenBudget,
-      fitsContext: true,
+      fitsContext: false,
     };
   }
 
