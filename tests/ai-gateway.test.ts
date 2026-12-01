@@ -1822,9 +1822,9 @@ test("Cloudflare HTTP 413 is not retried against the same oversized request", as
 
 
 test("qualification scheduler applies provider-specific pacing independently from context budgets", () => {
-  const groq = getQualificationSchedule("groq", [], {});
-  const cloudflare = getQualificationSchedule("cloudflare", [], {});
-  const gemini = getQualificationSchedule("gemini", [], {});
+  const groq = getQualificationSchedule("groq", [], [], {});
+  const cloudflare = getQualificationSchedule("cloudflare", [], [], {});
+  const gemini = getQualificationSchedule("gemini", [], [], {});
 
   assert.equal(groq.minimumIntervalMs, 2_500);
   assert.equal(groq.delayMs, 2_500);
@@ -1837,7 +1837,7 @@ test("qualification scheduler applies provider-specific pacing independently fro
 test("qualification scheduler honors Retry-After even when it exceeds normal inline retry budgets", () => {
   const schedule = getQualificationSchedule("groq", [
     { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 75_000 },
-  ], {});
+  ], [], {});
 
   assert.equal(schedule.retryAfterMs, 75_000);
   assert.equal(schedule.rateLimitStreak, 1);
@@ -1848,13 +1848,13 @@ test("qualification scheduler exponentially backs off repeated 429s and caps the
   const twoRateLimits = getQualificationSchedule("groq", [
     { status: 429, errorCode: "AI_RATE_LIMITED" },
     { status: 429, errorCode: "AI_RATE_LIMITED" },
-  ], {});
+  ], [], {});
   assert.equal(twoRateLimits.rateLimitStreak, 2);
   assert.equal(twoRateLimits.delayMs, 60_000);
 
   const repeated = getQualificationSchedule("groq", Array.from({ length: 8 }, () => ({
     status: 429, errorCode: "AI_RATE_LIMITED",
-  })), {});
+  })), [], {});
   assert.equal(repeated.delayMs, 120_000);
 });
 
@@ -1863,7 +1863,7 @@ test("qualification scheduler resets a 429 streak after a different provider fai
     { status: 429, errorCode: "AI_RATE_LIMITED" },
     { status: 200, errorCode: "AI_UNSAFE_WORKFLOW" },
     { status: 429, errorCode: "AI_RATE_LIMITED" },
-  ], {});
+  ], [], {});
   assert.equal(schedule.rateLimitStreak, 1);
   assert.equal(schedule.delayMs, 30_000);
 });
@@ -1871,7 +1871,7 @@ test("qualification scheduler resets a 429 streak after a different provider fai
 test("qualification scheduler accepts bounded provider-specific interval and 429 backoff overrides", () => {
   const schedule = getQualificationSchedule("groq", [
     { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 4_000 },
-  ], {
+  ], [], {
     AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "5000",
     AI_QUALIFICATION_GROQ_429_BACKOFF_MS: "7000",
   });
@@ -1879,4 +1879,44 @@ test("qualification scheduler accepts bounded provider-specific interval and 429
   assert.equal(schedule.minimumIntervalMs, 5_000);
   assert.equal(schedule.retryAfterMs, 4_000);
   assert.equal(schedule.delayMs, 7_000);
+});
+
+
+test("qualification scheduler observes rolling token and request usage separately from context capacity", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const usage = [0, 1, 2, 3].map((index) => ({
+    observedAt: new Date(now - 59_000 + index * 100).toISOString(),
+    inputTokens: 14_000,
+    outputTokens: 1_000,
+    requests: 1,
+  }));
+  const schedule = getQualificationSchedule("groq", [], usage, {
+    AI_QUALIFICATION_GROQ_SOFT_TOKENS_PER_MINUTE: "60000",
+    AI_QUALIFICATION_GROQ_SOFT_REQUESTS_PER_MINUTE: "4",
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "0",
+  }, now);
+
+  assert.equal(schedule.observedTokensLastMinute, 60_000);
+  assert.equal(schedule.observedRequestsLastMinute, 4);
+  assert.equal(schedule.projectedTokensNextRequest, 15_000);
+  assert.equal(schedule.quotaWaitMs, 1_300);
+  assert.equal(schedule.delayMs, 1_300);
+});
+
+test("qualification scheduler allows another request when rolling usage is under both soft caps", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const usage = [{
+    observedAt: new Date(now - 20_000).toISOString(),
+    inputTokens: 10_000,
+    outputTokens: 2_000,
+    requests: 1,
+  }];
+  const schedule = getQualificationSchedule("groq", [], usage, {
+    AI_QUALIFICATION_GROQ_SOFT_TOKENS_PER_MINUTE: "60000",
+    AI_QUALIFICATION_GROQ_SOFT_REQUESTS_PER_MINUTE: "4",
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "0",
+  }, now);
+
+  assert.equal(schedule.quotaWaitMs, 0);
+  assert.equal(schedule.delayMs, 0);
 });
