@@ -385,7 +385,7 @@ export async function POST(request: NextRequest) {
   const observations: Observation[] = [];
   const providerFailures: SafeProviderFailure[] = [];
   const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
-  const outcomes = await mapLimit(cases, 2, async (benchmarkCase) => {
+  const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
     const sampleStartedAt = Date.now();
     try {
       return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures);
