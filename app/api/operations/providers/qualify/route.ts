@@ -795,7 +795,6 @@ export async function POST(request: NextRequest) {
 
   const runSample = async (benchmarkCase: AIQualityCase): Promise<SampleResult> => {
     const sampleStartedAt = Date.now();
-    const sampleFailureStart = newProviderFailures.length;
     const sampleUsage: QualificationProviderUsage[] = [];
     try {
       return await runBusinessOutcome(
@@ -805,8 +804,6 @@ export async function POST(request: NextRequest) {
       );
     } catch (caught) {
       recordSafeFailure(caught, selectedModel, "sample_failure");
-      const attempts = newProviderFailures.slice(sampleFailureStart)
-        .filter((failure) => failure.stage === "business_outcome" || failure.stage === "schema_repair");
       return {
         observation: {
           schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false,
@@ -829,7 +826,6 @@ export async function POST(request: NextRequest) {
   const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<{
     success: boolean; inputTokens: number; outputTokens: number; requestCount: number;
   }> => {
-    const recoveryFailureStart = newProviderFailures.length;
     const recoveryUsage: QualificationProviderUsage[] = [];
     try {
       const result = await runBusinessOutcome(
@@ -844,8 +840,6 @@ export async function POST(request: NextRequest) {
       };
     } catch (recoveryFailure) {
       recordSafeFailure(recoveryFailure, selectedModel, "recovery_probe");
-      const attempts = newProviderFailures.slice(recoveryFailureStart)
-        .filter((failure) => failure.stage === "business_outcome" || failure.stage === "schema_repair");
       return {
         success: false,
         inputTokens: recoveryUsage.reduce((sum, usage) => sum + usage.inputTokens, 0),
