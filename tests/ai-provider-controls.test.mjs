@@ -255,9 +255,16 @@ test("Groq GPT-OSS structured output disables reasoning with the supported flag 
 test("full model qualification runs the 20 real Business outcome samples plus three recovery probes", () => {
   const route = read("app/api/operations/providers/qualify/route.ts");
   const page = read("app/dashboard/operations/providers/page.tsx");
+  assert.match(route, /const providers = new Set<AIProviderId>\(\["gemini", "groq", "cloudflare"\]\)/);
   assert.match(route, /getWorkspaceAIProviderCredentials/);
   assert.match(route, /credentials\.status\[providerId\]\.verified/);
   assert.match(route, /buildWorkspaceAIProviderEnvironment\(process\.env, "byok", credentials\)/);
+  assert.match(route, /baseEnv\.GEMINI_AI_MODEL \|\| "gemini-3\.8-flash"/);
+  assert.match(route, /baseEnv\.GEMINI_FALLBACK_MODEL \|\| "gemini-3\.5-flash-lite"/);
+  assert.match(route, /AI_QUALIFICATION_MODEL_NOT_CONFIGURED/);
+  assert.match(route, /gemini\/gemini-3\.5-flash-lite/);
+  assert.match(route, /inputUsdPer1MTokens: 0\.30/);
+  assert.match(route, /outputUsdPer1MTokens: 2\.50/);
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
   assert.match(route, /firstWaveJobs/);
@@ -291,10 +298,14 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /customerCreditsCharged: 0/);
   assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
   assert.match(page, /Run 20-sample qualification/);
+  assert.match(page, /gemini-model-qualification/);
+  assert.match(page, /gemini-3\.5-flash-lite/);
+  assert.match(page, /runQualification\("gemini",model\)/);
+  assert.match(page, /qualificationModels/);
   assert.match(page, /result\.providerFailures/);
   assert.match(page, /providerMessageCode/);
   assert.match(page, /\/api\/operations\/providers\/qualify/);
-  assert.match(page, /directly by Groq or Cloudflare/);
+  assert.match(page, /directly by the selected Gemini, Groq or Cloudflare provider/);
 });
 
 
