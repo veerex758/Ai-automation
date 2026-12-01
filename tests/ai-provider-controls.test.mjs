@@ -230,11 +230,12 @@ test("four-mode Business outcome smoke test uses the real planner and always rel
 test("Cloudflare receives one bounded attempt and cannot consume the workflow generation retry deadline", () => {
   const gateway = read("lib/ai/gateway.ts");
   assert.match(gateway, /provider === "cloudflare"/);
-  assert.match(gateway, /maxAttempts: 1/);
+  assert.match(gateway, /maxAttempts: qualificationProbe \? 2 : 1/);
   assert.match(gateway, /maxRateLimitRetries: 0/);
   assert.match(gateway, /context\.qualificationProbe \? 25_000 : 9_000/);
   assert.match(gateway, /qualificationProbe \? 25_000 : 9_000/);
-  assert.match(gateway, /retryPolicyForProvider\(provider\.id\)/);
+  assert.match(gateway, /retryPolicyForProvider\(provider\.id, context\.qualificationProbe === true\)/);
+  assert.match(gateway, /qualificationProbe = false/);
 });
 
 test("Groq GPT-OSS structured output disables reasoning with the supported flag and keeps strict JSON validation", () => {
