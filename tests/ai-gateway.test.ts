@@ -1928,6 +1928,24 @@ test("a later successful provider attempt clears the recent 429 streak but keeps
   assert.equal(schedule.delayMs, 2_500);
 });
 
+test("qualification scheduler blocks a single observed request above the configured soft TPM", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const schedule = getQualificationSchedule("groq", [], [{
+    observedAt: new Date(now - 1_000).toISOString(),
+    inputTokens: 70_000,
+    outputTokens: 2_000,
+    requests: 1,
+    status: 200,
+  }], {
+    AI_QUALIFICATION_GROQ_SOFT_TOKENS_PER_MINUTE: "60000",
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "0",
+  }, now);
+
+  assert.equal(schedule.requestExceedsSoftTokenLimit, true);
+  assert.equal(schedule.projectedTokensNextRequest, 72_000);
+  assert.equal(schedule.quotaWaitMs, 0);
+});
+
 test("qualification scheduler allows another request when rolling usage is under both soft caps", () => {
   const now = Date.parse("2026-12-01T15:00:00.000Z");
   const usage = [{
