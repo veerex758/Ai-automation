@@ -285,6 +285,10 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /runStore\.create\(/);
   assert.match(route, /runStore\.claim\(/);
   assert.match(route, /runStore\.append\(/);
+  assert.match(route, /getQualificationSchedule\(providerId, scheduleFailures, usageWindow, env\)/);
+  assert.match(route, /providerAttempts\.push/);
+  assert.match(route, /requestExceedsSoftTokenLimit/);
+  assert.match(route, /AI_QUALIFICATION_SOFT_TPM_EXCEEDED/);
   assert.match(route, /run\.next_sample_index < cases\.length/);
   assert.match(route, /runSample\(cases\[nextSampleIndex\]!\)/);
   assert.match(route, /runRecoveryProbe\(cases\[nextRecoveryCount\]!\)/);
@@ -372,6 +376,10 @@ test("provider qualification runs are isolated, resumable and serialized per wor
   assert.doesNotMatch(migration, /security definer/i);
   assert.match(migration, /lease_token/);
   assert.match(migration, /p_expected_sample_index/);
+  assert.match(migration, /p_next_sample_index between r\.next_sample_index and r\.next_sample_index \+ 1/);
+  assert.match(migration, /p_recovery_count between r\.recovery_count and r\.recovery_count \+ 1/);
+  assert.match(migration, /jsonb_array_length\(coalesce\(p_observations/);
+  assert.match(migration, /jsonb_array_length\(coalesce\(p_recovery_results/);
   assert.match(store, /async findActive\(/);
   assert.match(store, /async claim\(/);
   assert.match(store, /async append\(/);
@@ -382,4 +390,21 @@ test("provider qualification runs are isolated, resumable and serialized per wor
   assert.match(route, /AI_QUALIFICATION_RUN_ALREADY_ACTIVE/);
   assert.match(page, /payload=\{provider:id/);
   assert.match(page, /runId\?\{runId\}/);
+});
+
+
+test("qualification scheduler tracks TPM/RPM from actual provider attempts, not context tokens", () => {
+  const scheduler = read("lib/ai/quality/provider-scheduler.ts");
+  const route = read("app/api/operations/providers/qualify/route.ts");
+  assert.match(scheduler, /softTokensPerMinute/);
+  assert.match(scheduler, /softRequestsPerMinute/);
+  assert.match(scheduler, /observedTokensLastMinute/);
+  assert.match(scheduler, /observedRequestsLastMinute/);
+  assert.match(scheduler, /requestExceedsSoftTokenLimit/);
+  assert.match(route, /inputTokens: Number\.isSafeInteger\(attempt\.inputTokens\)/);
+  assert.match(route, /outputTokens: Number\.isSafeInteger\(attempt\.outputTokens\)/);
+  assert.match(route, /status: attempt\.status/);
+  assert.match(route, /retryAfterMs: attempt\.retryAfterMs/);
+  assert.match(route, /providerAttempts: recoveryUsage/);
+  assert.match(route, /providerAttempts: sampleUsage/);
 });
