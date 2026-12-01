@@ -6,17 +6,37 @@ export type QualificationProviderFailure = {
   retryAfterMs?: number;
 };
 
+export type QualificationProviderUsage = {
+  observedAt: string;
+  inputTokens: number;
+  outputTokens: number;
+  requests: number;
+};
+
 export type QualificationSchedule = {
   minimumIntervalMs: number;
+  softTokensPerMinute: number;
+  softRequestsPerMinute: number;
+  observedTokensLastMinute: number;
+  observedRequestsLastMinute: number;
+  projectedTokensNextRequest: number;
+  quotaWaitMs: number;
   retryAfterMs: number;
   rateLimitStreak: number;
   delayMs: number;
 };
 
-const PROVIDER_DEFAULTS: Record<AIProviderId, { intervalMs: number; backoffMs: number }> = {
-  groq: { intervalMs: 2_500, backoffMs: 30_000 },
-  cloudflare: { intervalMs: 1_000, backoffMs: 15_000 },
-  gemini: { intervalMs: 500, backoffMs: 5_000 },
+const PROVIDER_DEFAULTS: Record<AIProviderId, {
+  intervalMs: number;
+  backoffMs: number;
+  softTokensPerMinute: number;
+  softRequestsPerMinute: number;
+}> = {
+  // These are Rexnora-side conservative scheduling defaults, not provider-plan
+  // quotas. Workspace operators may override them for the actual account tier.
+  groq: { intervalMs: 2_500, backoffMs: 30_000, softTokensPerMinute: 60_000, softRequestsPerMinute: 4 },
+  cloudflare: { intervalMs: 1_000, backoffMs: 15_000, softTokensPerMinute: 45_000, softRequestsPerMinute: 3 },
+  gemini: { intervalMs: 500, backoffMs: 5_000, softTokensPerMinute: 120_000, softRequestsPerMinute: 10 },
 };
 
 function boundedEnvInteger(
@@ -31,50 +51,80 @@ function boundedEnvInteger(
 }
 
 /**
- * Qualification pacing is independent from model context limits. Context
- * preflight answers "can this request fit?"; this scheduler answers "when may
- * this provider be called again?" and honors the provider's Retry-After signal.
+ * Provider rate scheduling is independent from model context preflight.
+ * Context limits answer "can this request fit?". This helper estimates recent
+ * rolling-minute provider usage, limits qualification RPM/TPM to configurable
+ * Rexnora soft caps, and honors Retry-After after a real 429.
  */
 export function getQualificationSchedule(
   provider: AIProviderId,
   failures: QualificationProviderFailure[],
+  usage: QualificationProviderUsage[] = [],
   env: Record<string, string | undefined> = process.env,
+  nowMs = Date.now(),
 ): QualificationSchedule {
   const defaults = PROVIDER_DEFAULTS[provider];
   const prefix = "AI_QUALIFICATION_" + provider.toUpperCase();
-  const minimumIntervalMs = boundedEnvInteger(
-    env,
-    prefix + "_MIN_INTERVAL_MS",
-    defaults.intervalMs,
-    0,
-    30_000,
+  const minimumIntervalMs = boundedEnvInteger(env, prefix + "_MIN_INTERVAL_MS", defaults.intervalMs, 0, 30_000);
+  const fallbackBackoffMs = boundedEnvInteger(env, prefix + "_429_BACKOFF_MS", defaults.backoffMs, 1_000, 120_000);
+  const softTokensPerMinute = boundedEnvInteger(
+    env, prefix + "_SOFT_TOKENS_PER_MINUTE", defaults.softTokensPerMinute, 1_000, 5_000_000,
   );
-  const fallbackBackoffMs = boundedEnvInteger(
-    env,
-    prefix + "_429_BACKOFF_MS",
-    defaults.backoffMs,
-    1_000,
-    120_000,
+  const softRequestsPerMinute = boundedEnvInteger(
+    env, prefix + "_SOFT_REQUESTS_PER_MINUTE", defaults.softRequestsPerMinute, 1, 600,
   );
+
   let rateLimitStreak = 0;
   for (const failure of failures.slice(-5).reverse()) {
     if (failure.status !== 429 && failure.errorCode !== "AI_RATE_LIMITED") break;
     rateLimitStreak += 1;
   }
   const latestRateLimit = rateLimitStreak > 0 ? failures.at(-1) : undefined;
-  const exponentialBackoffMs = rateLimitStreak
-    ? Math.min(120_000, fallbackBackoffMs * (2 ** Math.max(0, rateLimitStreak - 1)))
-    : 0;
   const retryAfterMs = latestRateLimit && Number.isSafeInteger(latestRateLimit.retryAfterMs)
     ? Math.max(0, Math.min(600_000, latestRateLimit.retryAfterMs!))
+    : 0;
+  const exponentialBackoffMs = rateLimitStreak
+    ? Math.min(120_000, fallbackBackoffMs * (2 ** Math.max(0, rateLimitStreak - 1)))
     : 0;
   const rateLimitWaitMs = latestRateLimit
     ? Math.max(retryAfterMs, exponentialBackoffMs)
     : 0;
+
+  const recentUsage = usage.flatMap((entry) => {
+    const observedAt = Date.parse(entry.observedAt);
+    if (!Number.isFinite(observedAt) || observedAt > nowMs || nowMs - observedAt >= 60_000) return [];
+    const inputTokens = Number.isSafeInteger(entry.inputTokens) ? Math.max(0, entry.inputTokens) : 0;
+    const outputTokens = Number.isSafeInteger(entry.outputTokens) ? Math.max(0, entry.outputTokens) : 0;
+    const requests = Number.isSafeInteger(entry.requests) ? Math.max(0, entry.requests) : 0;
+    return [{ observedAt, tokens: inputTokens + outputTokens, requests }];
+  }).sort((a, b) => a.observedAt - b.observedAt);
+
+  let observedTokensLastMinute = recentUsage.reduce((sum, entry) => sum + entry.tokens, 0);
+  let observedRequestsLastMinute = recentUsage.reduce((sum, entry) => sum + entry.requests, 0);
+  const projectedTokensNextRequest = observedRequestsLastMinute > 0
+    ? Math.ceil(observedTokensLastMinute / observedRequestsLastMinute)
+    : 0;
+
+  let projectedTokens = observedTokensLastMinute + projectedTokensNextRequest;
+  let projectedRequests = observedRequestsLastMinute + 1;
+  let quotaWaitMs = 0;
+  for (const entry of recentUsage) {
+    if (projectedTokens <= softTokensPerMinute && projectedRequests <= softRequestsPerMinute) break;
+    projectedTokens = Math.max(0, projectedTokens - entry.tokens);
+    projectedRequests = Math.max(0, projectedRequests - entry.requests);
+    quotaWaitMs = Math.max(quotaWaitMs, Math.max(0, entry.observedAt + 60_000 - nowMs));
+  }
+
   return {
     minimumIntervalMs,
+    softTokensPerMinute,
+    softRequestsPerMinute,
+    observedTokensLastMinute,
+    observedRequestsLastMinute,
+    projectedTokensNextRequest,
+    quotaWaitMs,
     retryAfterMs,
     rateLimitStreak,
-    delayMs: Math.max(minimumIntervalMs, rateLimitWaitMs),
+    delayMs: Math.max(minimumIntervalMs, quotaWaitMs, rateLimitWaitMs),
   };
 }
