@@ -138,14 +138,19 @@ for (const candidate of providers) {
           selectedRequest.systemPrompt,
           new RegExp("selected CRM provider is " + scenario.crmProvider),
         );
-        assert.ok(
-          selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"search_contacts"'),
-          "the selected CRM search schema must be included in the measured request",
-        );
-        assert.ok(
-          selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"execute"'),
-          "the selected CRM create schema must be included in the measured request",
-        );
+        if (result.planningMode === "two-stage") {
+          assert.equal(result.requiresSchemaRepair, true);
+          assert.match(selectedRequest.systemPrompt, /TWO-STAGE PLANNING/);
+        } else {
+          assert.ok(
+            selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"search_contacts"'),
+            "the selected CRM search schema must be included in the measured request",
+          );
+          assert.ok(
+            selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"execute"'),
+            "the selected CRM create schema must be included in the measured request",
+          );
+        }
       }
     });
   }
@@ -378,3 +383,99 @@ test("unknown and custom model IDs fail closed during context preflight", () => 
   assert.equal(budget.maxSafeInputTokens, undefined);
   assert.equal(budget.fitsContext, false);
 });
+
+
+for (const crmProvider of ["pipedrive", "zoho_crm", "freshsales"] as const) {
+  test("Cloudflare schema completion fits exact " + crmProvider + " real-estate CRM contracts", async () => {
+    const { repairRegistryStepInputs } = await import("../lib/workflows/ai-workflow-generator.cjs");
+    const crmNode = nodeCatalog.find((node) => node.id === crmProvider);
+    assert.ok(crmNode, crmProvider + " must exist in the executable catalog");
+    const operationIds = ["search_contacts", "execute"] as const;
+    const invalidSteps = operationIds.map((operationId, index) => {
+      const operation = crmNode.actions.find((item) => item.id === operationId);
+      assert.ok(operation?.inputSchema, crmProvider + "." + operationId + " must have an input schema");
+      return {
+        id: "crm-step-" + index,
+        nodeId: crmProvider,
+        operationId,
+        kind: "action" as const,
+        input: {},
+        validationIssues: [{ path: "", code: "schema_completion_required" }],
+      };
+    });
+    const measurements: Array<{ pass: string; fitsAtLeastOneModel: boolean }> = [];
+    const repairs = await repairRegistryStepInputs({
+      prompt: "Qualify a property lead and safely synchronize the verified contact to " + crmProvider + ".",
+      invalidSteps,
+      nodeCatalog,
+      getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
+        systemPrompt: string;
+        prompt: string;
+        maxOutputTokens: number;
+      }) => {
+        const serialized = serializeProviderRequest("cloudflare", providers[2].model, {
+          systemPrompt,
+          prompt,
+          maxOutputTokens,
+        });
+        return [{
+          provider: "cloudflare",
+          model: providers[2].model,
+          ...measureSerializedAIRequest("cloudflare", providers[2].model, serialized, maxOutputTokens),
+        }];
+      },
+      onPromptMeasure: (measurement: { pass: string; fitsAtLeastOneModel: boolean }) => {
+        measurements.push(measurement);
+      },
+      gatewayGenerateStructured: async ({ task, stage, prompt }: {
+        task: string;
+        stage: string;
+        prompt: string;
+      }) => {
+        assert.equal(task, "workflow_schema_repair");
+        assert.equal(stage, "schema_repair");
+        const payload = JSON.parse(prompt) as {
+          invalidOperationInputs: Array<{ nodeId: string; operationId: string; inputSchema: { additionalProperties?: boolean } }>;
+        };
+        assert.equal(payload.invalidOperationInputs.length, 2);
+        for (const operationId of operationIds) {
+          const target = payload.invalidOperationInputs.find((item) => item.operationId === operationId);
+          assert.equal(target?.nodeId, crmProvider);
+          assert.equal(target?.inputSchema.additionalProperties, false);
+        }
+        return {
+          parsed: {
+            repairs: [
+              { id: "crm-step-0", input: { email: "{{qualify.email}}" } },
+              {
+                id: "crm-step-1",
+                input: {
+                  email: "{{qualify.email}}",
+                  firstName: "{{qualify.firstName}}",
+                  lastName: "{{qualify.lastName}}",
+                },
+              },
+            ],
+          },
+          modelUsed: providers[2].model,
+          fallbackUsed: false,
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        };
+      },
+    });
+
+    assert.ok(measurements.length >= 1);
+    assert.ok(measurements.every((measurement) => measurement.fitsAtLeastOneModel));
+    assert.deepEqual(repairs, [
+      { id: "crm-step-0", input: { email: "{{qualify.email}}" } },
+      {
+        id: "crm-step-1",
+        input: {
+          email: "{{qualify.email}}",
+          firstName: "{{qualify.firstName}}",
+          lastName: "{{qualify.lastName}}",
+        },
+      },
+    ]);
+  });
+}
