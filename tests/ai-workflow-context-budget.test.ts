@@ -831,7 +831,7 @@ test("Groq adapter blocks a byte-over-budget request before network dispatch whe
   });
   const result = await provider.generateStructured({
     systemPrompt: "Safe planner.",
-    prompt: "x".repeat(63_000),
+    prompt: "x".repeat(64_000),
     maxOutputTokens: 100,
   }, {
     task: "workflow_generation",
