@@ -594,23 +594,17 @@ export async function POST(request: NextRequest) {
   const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<boolean> => {
     const recoveryCircuit = new InMemoryCircuitBreakerStore();
     try {
+      // The gateway performs the bounded retry inside this one generation
+      // operation. Do not launch a second full graph generation here: that
+      // could consume another complete 25s window and break the route budget.
       await runBusinessOutcome(
         provider, env, benchmarkCase, workspaceId, recoveryCircuit,
         providerFailures, promptBudgetMeasurements, true, qualificationDeadlineAt,
       );
       return true;
-    } catch (firstFailure) {
-      recordSafeFailure(firstFailure, selectedModel, "recovery_probe");
-      try {
-        await runBusinessOutcome(
-          provider, env, benchmarkCase, workspaceId, recoveryCircuit,
-          providerFailures, promptBudgetMeasurements, false, qualificationDeadlineAt,
-        );
-        return true;
-      } catch (recoveryFailure) {
-        recordSafeFailure(recoveryFailure, selectedModel, "recovery_probe");
-        return false;
-      }
+    } catch (recoveryFailure) {
+      recordSafeFailure(recoveryFailure, selectedModel, "recovery_probe");
+      return false;
     }
   };
 
