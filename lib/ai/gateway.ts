@@ -242,6 +242,7 @@ export function createAIGateway(
     inputContext: AIRequestContext,
     requestForSizing: AITextRequest & { schema?: unknown; tools?: unknown },
     invoke: (provider: AIProvider, model: string, attemptContext: AIRequestContext) => Promise<AIResult<T>>,
+    structuredRequest = false,
   ): Promise<AIResult<T> & { fallbackUsed: boolean }> {
     const deadlineAt = inputContext.deadlineAt ?? inputContext.attemptBudget?.deadlineAt ?? Date.now() + 30_000;
     const context = inputContext.attemptBudget
@@ -291,14 +292,41 @@ export function createAIGateway(
     for (let routeIndex = 0; routeIndex < routes.length; routeIndex += 1) {
       const route = routes[routeIndex];
       const provider = route.provider;
-      const providerFallback = route.selectedFallbackModel === true || provider.id !== configuredPrimaryProvider;
-
-      // A 413 is not retried against another provider unless its exact configured
-      // model has a known context ceiling and the full request fits conservatively.
-      if (lastError?.code === "AI_REQUEST_TOO_LARGE" &&
-          !modelCanFitRequest(provider.id, route.primaryModel, inputTokenUpperBound, outputTokenBudget)) {
+      const configuredModels = [route.primaryModel, ...route.fallbackModels];
+      let eligibleModels = configuredModels;
+      if (structuredRequest && provider.serializeStructuredRequest) {
+        const structuredInput = {
+          ...requestForSizing,
+          maxOutputTokens: outputTokenBudget,
+        } as AIStructuredRequest<unknown>;
+        eligibleModels = configuredModels.filter((model) => {
+          const serializedBody = provider.serializeStructuredRequest!(structuredInput, model);
+          return measureSerializedAIRequest(
+            provider.id,
+            model,
+            serializedBody,
+            outputTokenBudget,
+          ).fitsContext;
+        });
+      }
+      if (eligibleModels.length === 0) {
+        lastError = new AIProviderError({
+          provider: provider.id,
+          code: "AI_REQUEST_TOO_LARGE",
+          status: 413,
+          providerModel: route.primaryModel,
+          message: "No configured model for this provider can fit the serialized AI request within its safe context budget.",
+        });
         continue;
       }
+      const selectedModel = eligibleModels[0];
+      const providerFallback = route.selectedFallbackModel === true ||
+        provider.id !== configuredPrimaryProvider ||
+        selectedModel !== route.primaryModel;
+
+      // A 413 is not routed into a different provider unless that exact target
+      // model is known to fit. The request-specific filter above selects only
+      // fitting same-provider models before any dispatch.
 
       if (context.signal?.aborted) {
         throw new AIProviderError({ provider: provider.id, code: "AI_CANCELLED", message: "AI request was cancelled." });
@@ -399,7 +427,7 @@ export function createAIGateway(
             result = await withProviderRetries(
               provider.id,
               providerContext(context, provider.id, providerFallback),
-              (attemptContext) => invokeWithCircuit(route.primaryModel, attemptContext),
+              (attemptContext) => invokeWithCircuit(selectedModel, attemptContext),
               retryPolicyForProvider(provider.id),
             );
           }
@@ -412,7 +440,7 @@ export function createAIGateway(
                 ...context,
                 providerAttempt: fallbackAttempt,
               }, provider.id, true);
-              result = await invokeWithCircuit(route.fallbackModels[0], fallbackContext);
+              result = await invokeWithCircuit(sameProviderFallback, fallbackContext);
               return {
                 ...result,
                 usage: result.usage ?? EMPTY_AI_USAGE,
@@ -459,7 +487,7 @@ export function createAIGateway(
       return execute(context, request, (provider, model, attemptContext) => provider.generateText({ ...request, model }, attemptContext));
     },
     generateStructured<T>(request: AIStructuredRequest<T>, context: AIRequestContext) {
-      return execute(context, request, (provider, model, attemptContext) => provider.generateStructured({ ...request, model }, attemptContext));
+      return execute(context, request, (provider, model, attemptContext) => provider.generateStructured({ ...request, model }, attemptContext), true);
     },
     generateWithTools(request: AIToolRequest, context: AIRequestContext) {
       return execute<AIToolOutput>(context, request, (provider, model, attemptContext) => provider.generateWithTools({ ...request, model }, attemptContext));
