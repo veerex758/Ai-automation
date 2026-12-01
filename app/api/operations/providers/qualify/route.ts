@@ -156,6 +156,7 @@ async function runBusinessOutcome(
   workspaceId: string,
   circuitStore: ProviderCircuitBreakerStore,
   providerFailures: SafeProviderFailure[],
+  promptBudgetMeasurements: Array<Record<string, unknown>>,
   faultOnce = false,
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
   const registry = new AIProviderRegistry();
@@ -172,6 +173,10 @@ async function runBusinessOutcome(
       if (shouldInject) { shouldInject = false; throw new AIProviderError({ provider: provider.id, code: "AI_PROVIDER_OVERLOADED", status: 503, retryable: true }); }
       return provider.generateStructured(request, context);
     },
+    ...(provider.serializeStructuredRequest ? {
+      serializeStructuredRequest: (request: AIStructuredRequest<unknown>, model: string) =>
+        provider.serializeStructuredRequest!(request, model),
+    } : {}),
     generateWithTools: (request: AIToolRequest, context: AIRequestContext) => {
       if (shouldInject) { shouldInject = false; throw new AIProviderError({ provider: provider.id, code: "AI_PROVIDER_OVERLOADED", status: 503, retryable: true }); }
       return provider.generateWithTools(request, context);
@@ -281,6 +286,22 @@ async function runBusinessOutcome(
     onProviderAttempt,
     gatewayGenerateStructured,
     getRequestBudgets,
+    onPromptMeasure: (measurement: {
+      pass: string;
+      systemPromptBytes: number;
+      requestBudgets: Array<Record<string, unknown>>;
+      fitsAtLeastOneModel: boolean;
+    }) => {
+      if (promptBudgetMeasurements.length < 200) {
+        promptBudgetMeasurements.push({
+          provider: provider.id,
+          pass: measurement.pass,
+          systemPromptBytes: measurement.systemPromptBytes,
+          requestBudgets: measurement.requestBudgets,
+          fitsAtLeastOneModel: measurement.fitsAtLeastOneModel,
+        });
+      }
+    },
   });
   if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
     const invalidSteps = result.registrySteps.map((step) => ({
@@ -294,6 +315,22 @@ async function runBusinessOutcome(
       onProviderAttempt,
       gatewayGenerateStructured,
       getRequestBudgets,
+      onPromptMeasure: (measurement: {
+        pass: string;
+        systemPromptBytes: number;
+        requestBudgets: Array<Record<string, unknown>>;
+        fitsAtLeastOneModel: boolean;
+      }) => {
+        if (promptBudgetMeasurements.length < 200) {
+          promptBudgetMeasurements.push({
+            provider: provider.id,
+            pass: measurement.pass,
+            systemPromptBytes: measurement.systemPromptBytes,
+            requestBudgets: measurement.requestBudgets,
+            fitsAtLeastOneModel: measurement.fitsAtLeastOneModel,
+          });
+        }
+      },
     });
     const repairsById = new Map(repairs.map((repair) => [repair.id, repair.input]));
     if (repairsById.size !== result.registrySteps.length ||
@@ -419,11 +456,12 @@ export async function POST(request: NextRequest) {
   const started = Date.now();
   const observations: Observation[] = [];
   const providerFailures: SafeProviderFailure[] = [];
+  const promptBudgetMeasurements: Array<Record<string, unknown>> = [];
   const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
   const outcomes = await mapLimit(cases, 10, async (benchmarkCase) => {
     const sampleStartedAt = Date.now();
     try {
-      return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures);
+      return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures, promptBudgetMeasurements);
     } catch (caught) {
       const rawCode = caught && typeof caught === "object" && "code" in caught
         ? (caught as { code?: unknown }).code : undefined;
@@ -454,11 +492,11 @@ export async function POST(request: NextRequest) {
   const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
     const recoveryCircuit = new InMemoryCircuitBreakerStore();
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, true);
+      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, promptBudgetMeasurements, true);
       return true;
     } catch {
       try {
-        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, false);
+        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, promptBudgetMeasurements, false);
         return true;
       } catch {
         return false;
@@ -519,6 +557,7 @@ export async function POST(request: NextRequest) {
     recoverySampleCount: recoveryResults.length,
     metrics,
     providerFailures: providerFailures.slice(0, 20),
+    promptBudgetMeasurements: promptBudgetMeasurements.slice(0, 200),
     thresholds,
     eligible: persistedEligibility === true,
     reasons,
