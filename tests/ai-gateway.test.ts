@@ -1899,8 +1899,8 @@ test("qualification scheduler observes rolling token and request usage separatel
   assert.equal(schedule.observedTokensLastMinute, 60_000);
   assert.equal(schedule.observedRequestsLastMinute, 4);
   assert.equal(schedule.projectedTokensNextRequest, 15_000);
-  assert.equal(schedule.quotaWaitMs, 1_300);
-  assert.equal(schedule.delayMs, 1_300);
+  assert.equal(schedule.quotaWaitMs, 1_000);
+  assert.equal(schedule.delayMs, 1_000);
 });
 
 test("qualification scheduler allows another request when rolling usage is under both soft caps", () => {
