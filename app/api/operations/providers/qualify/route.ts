@@ -9,7 +9,7 @@ import { AIProviderError } from "@/lib/ai/errors";
 import { generateWorkflow, repairRegistryStepInputs } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
-import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
 import { getAIQualityCases, getAIQualityDatasetSha256, type AIQualityCase } from "@/lib/ai/quality/benchmark-dataset";
 import {
   AI_QUALITY_BENCHMARK_VERSION,
@@ -265,7 +265,10 @@ async function runBusinessOutcome(
       prompt: requestArgs.prompt,
       maxOutputTokens: 2_200,
       ...(requestArgs.task === "workflow_generation"
-        ? { validate: (value: unknown, selectedProvider) => validateWorkflowPlannerEnvelope(value, "registry", selectedProvider || provider.id) }
+        ? {
+            schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA,
+            validate: (value: unknown, selectedProvider) => validateWorkflowPlannerEnvelope(value, "registry", selectedProvider || provider.id),
+          }
         : {}),
     }, {
       ...sharedContext,
@@ -288,10 +291,16 @@ async function runBusinessOutcome(
     systemPrompt: string;
     prompt: string;
     maxOutputTokens: number;
-  }) => gateway.getRequestBudgets(
-    args,
-    { task: args.task ?? "workflow_generation" },
-  );
+  }) => {
+    const task = args.task ?? "workflow_generation";
+    return gateway.getRequestBudgets(
+      {
+        ...args,
+        ...(task === "workflow_generation" ? { schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } : {}),
+      },
+      { task },
+    );
+  };
 
   const result = await generateWorkflow({
     prompt: benchmarkCase.prompt,
@@ -469,7 +478,7 @@ export async function POST(request: NextRequest) {
     : providerId === "groq"
       ? [baseEnv.GROQ_AI_MODEL || "openai/gpt-oss-120b"]
       : [baseEnv.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
-  if (!configuredModels.length || configuredModels.some((model) => !/^[a-zA-Z0-9._:/-]{1,100}$/.test(model))) {
+  if (!configuredModels.length || configuredModels.some((model) => !/^[a-zA-Z0-9@._:/-]{1,100}$/.test(model))) {
     return json({
       errorCode: "AI_QUALIFICATION_MODEL_CONFIGURATION_INVALID",
       error: "The configured provider model IDs are invalid. No benchmark was run.",

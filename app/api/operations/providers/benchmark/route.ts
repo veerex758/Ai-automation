@@ -8,7 +8,7 @@ import { SupabaseCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
 import { generateWorkflow, repairRegistryStepInputs } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
-import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
 import { getAIQualityCases } from "@/lib/ai/quality/benchmark-dataset";
 import { recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 import type { AIModelQualityStore } from "@/lib/ai/quality/types";
@@ -167,6 +167,7 @@ export async function POST(request: NextRequest) {
         prompt: requestArgs.prompt,
         maxOutputTokens: 2_200,
         ...(requestArgs.task === "workflow_generation" ? {
+          schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA,
           validate: (value, selectedProvider) => validateWorkflowPlannerEnvelope(
             value, "registry", selectedProvider || (provider as AIProviderId),
           ),
@@ -196,10 +197,16 @@ export async function POST(request: NextRequest) {
       systemPrompt: string;
       prompt: string;
       maxOutputTokens: number;
-    }) => gateway.getRequestBudgets(
-      args,
-      { task: args.task ?? "workflow_generation" },
-    );
+    }) => {
+      const task = args.task ?? "workflow_generation";
+      return gateway.getRequestBudgets(
+        {
+          ...args,
+          ...(task === "workflow_generation" ? { schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } : {}),
+        },
+        { task },
+      );
+    };
     const onPromptMeasure = (measurement: {
       pass: string;
       systemPromptBytes: number;
