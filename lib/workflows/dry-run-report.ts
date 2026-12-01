@@ -40,7 +40,8 @@ export function buildDryRunExecutionReport(
     status: execution.status,
     sideEffectsPerformed: false,
     steps: execution.steps.map((step, index) => {
-      const definitionStep = stepsById.get(step.stepId) ?? definitionSteps[index];
+      const definitionStep = stepsById.get(step.stepId);
+      if (!definitionStep) throw new Error("Dry-run result references an unknown workflow step.");
       const output = isRecord(step.output) ? step.output : {};
       const type = definitionStep.nodeId === "if" || definitionStep.nodeId === "switch"
         ? "condition" as const
