@@ -137,7 +137,7 @@ function contextFor(operationId: string, deadlineAt: number): AIRequestContext {
     task: "workflow_generation",
     stage: "business_outcome",
     operationId,
-    timeoutMs: 8_000,
+    timeoutMs: 12_000,
     deadlineAt,
     attemptBudget: {
       remainingProviderAttempts: 4,
@@ -187,7 +187,7 @@ async function runBusinessOutcome(
   );
   const operationId = randomUUID();
   const startedAt = Date.now();
-  const deadlineAt = startedAt + 8_500;
+  const deadlineAt = startedAt + 12_500;
   let model = "";
   let inputTokens = 0;
   let outputTokens = 0;
@@ -385,15 +385,23 @@ export async function POST(request: NextRequest) {
   const observations: Observation[] = [];
   const providerFailures: SafeProviderFailure[] = [];
   const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
-  const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
+  const outcomes = await mapLimit(cases, 7, async (benchmarkCase) => {
     const sampleStartedAt = Date.now();
     try {
       return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures);
     } catch (caught) {
-      const errorCode = caught instanceof AIProviderError ? caught.code : "AI_BENCHMARK_SAMPLE_FAILED";
+      const rawCode = caught && typeof caught === "object" && "code" in caught
+        ? (caught as { code?: unknown }).code : undefined;
+      const errorCode = caught instanceof AIProviderError ? caught.code
+        : typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode) ? rawCode
+          : caught instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(caught.message) ? caught.message
+            : "AI_BENCHMARK_SAMPLE_FAILED";
       providerFailures.push({
         model: selectedModel,
         errorCode,
+        ...(caught && typeof caught === "object" && "providerStatus" in caught &&
+          Number.isSafeInteger((caught as { providerStatus?: unknown }).providerStatus)
+          ? { status: Number((caught as { providerStatus: number }).providerStatus) } : {}),
         stage: "business_outcome",
       });
       if (providerFailures.length > 100) providerFailures.shift();
