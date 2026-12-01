@@ -540,6 +540,7 @@ export async function POST(request: NextRequest) {
       errorCode: "AI_QUALIFICATION_PERSIST_FAILED",
       error: "The 20-sample benchmark finished, but Rexnora could not persist its qualification result. No model was made eligible.",
       provider: providerId, model: selectedModel, metrics, reasons, providerFailures: providerFailures.slice(0, 20),
+      promptBudgetMeasurements: promptBudgetMeasurements.slice(0, 200),
       sampleCount: cases.length, recoverySampleCount: recoveryResults.length,
       durationMs: Date.now() - started,
       customerCreditsCharged: 0,
