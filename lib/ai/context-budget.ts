@@ -18,13 +18,40 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
 };
 
 export const AI_CONTEXT_UTILIZATION_LIMIT = 0.82;
+export const AI_PROVIDER_RATE_UTILIZATION_LIMIT = 0.82;
 export const AI_CONTEXT_FIXED_SAFETY_TOKENS = 512;
+export const DEFAULT_GROQ_TPM_LIMIT_TOKENS = 8_000;
+
+export type AIProviderBudgetEnv = Record<string, string | undefined>;
+
+/**
+ * Groq's published on-demand allowance for gpt-oss-120b/20b is 8k TPM.
+ * A workspace on a different tier can set GROQ_TPM_LIMIT_TOKENS to its
+ * documented account limit. Unknown Groq model limits are not guessed.
+ */
+export function getProviderRateLimitTokens(
+  provider: AIProviderId,
+  model: string,
+  env: AIProviderBudgetEnv = {},
+): number | undefined {
+  if (provider !== "groq") return undefined;
+  const configured = env.GROQ_TPM_LIMIT_TOKENS?.trim();
+  if (configured) {
+    const parsed = Number(configured);
+    if (Number.isSafeInteger(parsed) && parsed >= 1_000 && parsed <= 10_000_000) return parsed;
+  }
+  if (model === "openai/gpt-oss-120b" || model === "openai/gpt-oss-20b") {
+    return DEFAULT_GROQ_TPM_LIMIT_TOKENS;
+  }
+  return undefined;
+}
 
 export type SerializedRequestBudget = {
   requestBytes: number;
   estimatedInputTokens: number;
   outputTokenBudget: number;
   contextWindowTokens?: number;
+  providerRequestTokenLimit?: number;
   maxSafeInputTokens?: number;
   fitsContext: boolean;
 };
@@ -66,6 +93,7 @@ export function measureSerializedAIRequest(
   model: string,
   serializedRequestBody: string,
   outputTokenBudget: number,
+  providerRequestTokenLimit?: number,
 ): SerializedRequestBudget {
   const requestBytes = new TextEncoder().encode(serializedRequestBody).length;
   const estimatedInputTokens = estimateSerializedInputTokens(serializedRequestBody);
@@ -82,17 +110,27 @@ export function measureSerializedAIRequest(
     };
   }
 
-  const maxSafeInputTokens = Math.max(
+  const contextSafeInputTokens = Math.max(
     0,
     Math.floor(contextWindowTokens * AI_CONTEXT_UTILIZATION_LIMIT) -
       Math.max(0, outputTokenBudget) -
       AI_CONTEXT_FIXED_SAFETY_TOKENS,
   );
+  const rateSafeInputTokens = providerRequestTokenLimit === undefined
+    ? Number.POSITIVE_INFINITY
+    : Math.max(
+      0,
+      Math.floor(providerRequestTokenLimit * AI_PROVIDER_RATE_UTILIZATION_LIMIT) -
+        Math.max(0, outputTokenBudget) -
+        AI_CONTEXT_FIXED_SAFETY_TOKENS,
+    );
+  const maxSafeInputTokens = Math.min(contextSafeInputTokens, rateSafeInputTokens);
   return {
     requestBytes,
     estimatedInputTokens,
     outputTokenBudget,
     contextWindowTokens,
+    ...(providerRequestTokenLimit !== undefined ? { providerRequestTokenLimit } : {}),
     maxSafeInputTokens,
     fitsContext: estimatedInputTokens <= maxSafeInputTokens,
   };
