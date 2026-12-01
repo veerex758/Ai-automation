@@ -1735,7 +1735,7 @@ test("Cloudflare rejects an oversized business-outcome prompt before network I/O
     },
   });
   await assert.rejects(provider.generateStructured({
-    systemPrompt: "x".repeat(30_000), prompt: "Create the workflow.", maxOutputTokens: 1_000,
+    systemPrompt: "x".repeat(100_000), prompt: "Create the workflow.", maxOutputTokens: 1_000,
   }, {
     ...context,
     onProviderAttempt: (attempt) => diagnostics.push({ status: attempt.status, errorCode: attempt.errorCode }),
