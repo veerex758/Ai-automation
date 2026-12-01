@@ -236,12 +236,13 @@ test("Cloudflare receives one bounded attempt and cannot consume the workflow ge
   assert.match(gateway, /retryPolicyForProvider\(provider\.id\)/);
 });
 
-test("Groq GPT-OSS structured output supplies hidden reasoning format and keeps local strict JSON validation", () => {
+test("Groq GPT-OSS structured output disables reasoning with the supported flag and keeps strict JSON validation", () => {
   const groq = read("lib/ai/providers/groq.ts");
   assert.match(groq, /gpt-oss-\(\?:20b\|120b\)/i);
   assert.match(groq, /Return exactly one valid JSON object/);
   assert.match(groq, /response_format: \{ type: "json_object" \}/);
-  assert.match(groq, /isGPTOSS \? \{ reasoning_format: "hidden" \} : \{\}/);
+  assert.match(groq, /isGPTOSS \? \{ include_reasoning: false \} : \{\}/);
+  assert.doesNotMatch(groq, /reasoning_format: "hidden"/);
   assert.match(groq, /parseStructuredJson<T>\(content\.text, "groq", input\.validate\)/);
   assert.match(groq, /temperature: input\.temperature \?\? \(isGPTOSS \? 0\.6 : 0\.2\)/);
 });
@@ -255,7 +256,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /buildWorkspaceAIProviderEnvironment\(process\.env, "byok", credentials\)/);
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
-  assert.match(route, /mapLimit\(cases, 4/);
+  assert.match(route, /mapLimit\(cases, 2/);
   assert.match(route, /cases\.slice\(0, 3\)/);
   assert.match(route, /generateWorkflow\(/);
   assert.match(route, /getExecutableNodeCatalog\(\)/);
