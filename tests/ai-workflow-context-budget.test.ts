@@ -70,7 +70,7 @@ for (const candidate of providers) {
         requestBudgets: Array<Record<string, unknown>>;
         fitsAtLeastOneModel: boolean;
       }> = [];
-      let selectedRequest: { systemPrompt: string; prompt: string } | undefined;
+      const selectedRequest: { value?: { systemPrompt: string; prompt: string } } = {};
 
       const result = await generateWorkflow({
         prompt: scenario.prompt,
@@ -102,7 +102,7 @@ for (const candidate of providers) {
           systemPrompt: string;
           prompt: string;
         }) => {
-          selectedRequest = { systemPrompt, prompt };
+          selectedRequest.value = { systemPrompt, prompt };
           return {
             parsed: planner,
             modelUsed: candidate.model,
@@ -112,10 +112,15 @@ for (const candidate of providers) {
         },
       });
 
-      assert.ok(selectedRequest, "the selected prompt must reach the provider gateway");
+      const capturedRequest = selectedRequest.value;
+      assert.ok(capturedRequest, "the selected prompt must reach the provider gateway");
       assert.equal(measurements.length, 4, "all planner compaction passes must be measured");
       assert.ok(measurements.every((measurement) => measurement.requestBudgets.length === 1));
-      const selectedBudget = result.promptContextBudget!;
+      const selectedBudget = result.promptContextBudget as unknown as {
+        pass: string;
+        systemPromptBytes: number;
+        requestBudgets: Array<Record<string, unknown>>;
+      };
       assert.equal(selectedBudget.pass, measurements.find((measurement) => measurement.fitsAtLeastOneModel)?.pass);
       assert.equal(result.saved, false);
       assert.equal(result.executed, false);
@@ -132,10 +137,10 @@ for (const candidate of providers) {
         assert.equal(result.requiresSchemaRepair, false);
       }
       if (scenario.starterType === "real_estate") {
-        assert.match(selectedRequest.systemPrompt, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
-        assert.match(selectedRequest.systemPrompt, /timestamped recorded consent/);
+        assert.match(capturedRequest.systemPrompt, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
+        assert.match(capturedRequest.systemPrompt, /timestamped recorded consent/);
         assert.match(
-          selectedRequest.systemPrompt,
+          capturedRequest.systemPrompt,
           new RegExp("selected CRM provider is " + scenario.crmProvider),
         );
         const crmNode = nodeCatalog.find((node) => node.id === scenario.crmProvider);
@@ -144,7 +149,7 @@ for (const candidate of providers) {
           const operation = crmNode.actions.find((item) => item.id === operationId);
           assert.ok(operation?.inputSchema, scenario.crmProvider + "." + operationId + " must have a schema");
           assert.ok(
-            selectedRequest.systemPrompt.includes('"id":"' + operationId + '"'),
+            capturedRequest.systemPrompt.includes('"id":"' + operationId + '"'),
             "the selected CRM operation ID must remain visible to the planner",
           );
           if (result.planningMode !== "two-stage") {
@@ -152,14 +157,14 @@ for (const candidate of providers) {
               (operation.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
             );
             assert.ok(
-              propertyNames.some((name) => selectedRequest.systemPrompt.includes('"'+name+'"')),
+              propertyNames.some((name) => capturedRequest.systemPrompt.includes('"'+name+'"')),
               "the selected CRM input shape must be included in the measured request",
             );
           }
         }
         if (result.planningMode === "two-stage") {
           assert.equal(result.requiresSchemaRepair, true);
-          assert.match(selectedRequest.systemPrompt, /TWO-STAGE PLANNING/);
+          assert.match(capturedRequest.systemPrompt, /TWO-STAGE PLANNING/);
         } else {
           assert.equal(result.requiresSchemaRepair, false);
         }
@@ -226,7 +231,9 @@ test("schema repair compacts its selected registered schemas against the same mo
         fitsContext: budgetCalls > 1,
       }];
     },
-    onPromptMeasure: (measurement: typeof measurements[number]) => measurements.push(measurement),
+    onPromptMeasure: (measurement: typeof measurements[number]) => {
+      measurements.push(measurement);
+    },
     gatewayGenerateStructured: async ({ task, stage, prompt }: {
       task: string; stage: string; prompt: string;
     }) => {
