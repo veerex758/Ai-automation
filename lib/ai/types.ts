@@ -53,6 +53,7 @@ export type AIProviderAttempt = {
   status: number;
   stage?: AIRequestStage;
   requestBytes?: number;
+  maxRequestBytes?: number;
   estimatedInputTokens?: number;
   contextWindowTokens?: number;
   maxSafeInputTokens?: number;
