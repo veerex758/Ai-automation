@@ -77,7 +77,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     context.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      if (requestBudget.contextWindowTokens !== undefined && !requestBudget.fitsContext) {
+      if (!requestBudget.fitsContext) {
         const error = new AIProviderError({
           provider: "groq",
           code: "AI_REQUEST_TOO_LARGE",
