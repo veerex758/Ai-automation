@@ -235,6 +235,8 @@ async function runBusinessOutcome(
           ...(attempt.stage ? { stage: attempt.stage } : {}),
           ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
           ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
+          ...(Number.isSafeInteger(attempt.retryAfterMs) ? { retryAfterMs: attempt.retryAfterMs } : {}),
+          ...(attempt.validationIssues?.length ? { validationIssues: attempt.validationIssues.slice(0, 8) } : {}),
         });
         if (providerFailures.length > 100) providerFailures.shift();
       }
