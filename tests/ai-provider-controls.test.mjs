@@ -209,6 +209,9 @@ test("four-mode Business outcome smoke test uses the real planner and always rel
   assert.match(route, /AI_CREDIT_RESERVATION_RELEASE_FAILED/);
   assert.doesNotMatch(route, /rpc\("consume_ai_generation_usage"/);
   assert.match(route, /generateWorkflow\(/);
+  assert.match(route, /WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA/);
+  assert.match(route, /schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA/);
+  assert.match(route, /getRequestBudgets\([\s\S]*schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA/);
   assert.match(route, /getExecutableNodeCatalog\(\)/);
   assert.match(route, /validateRegisteredSteps\(/);
   assert.match(route, /saved: false/);
@@ -287,6 +290,8 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /generateWorkflow\(/);
   assert.match(route, /getExecutableNodeCatalog\(\)/);
   assert.match(route, /validateWorkflowPlannerEnvelope/);
+  assert.match(route, /schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA/);
+  assert.match(route, /getRequestBudgets\([\s\S]*schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA/);
   assert.match(route, /validateRegisteredSteps\(/);
   assert.match(route, /assessAIModelQualification\("workflow_generation"/);
   assert.match(route, /recordEvaluation\(/);
