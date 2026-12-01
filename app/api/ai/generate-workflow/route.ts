@@ -329,6 +329,7 @@ export async function POST(request: NextRequest) {
         ...(attempt.providerRequestId ? { providerRequestId: attempt.providerRequestId } : {}),
         stage,
         ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
+        ...(Number.isSafeInteger(attempt.maxRequestBytes) ? { maxRequestBytes: attempt.maxRequestBytes } : {}),
         ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
         ...(Number.isSafeInteger(attempt.contextWindowTokens) ? { contextWindowTokens: attempt.contextWindowTokens } : {}),
         ...(Number.isSafeInteger(attempt.maxSafeInputTokens) ? { maxSafeInputTokens: attempt.maxSafeInputTokens } : {}),
