@@ -57,6 +57,11 @@ type TestResult = {
 type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
 type QualificationResult = {
   success?: boolean;
+  complete?: boolean;
+  status?: "queued" | "waiting" | "completed" | "blocked";
+  runId?: string;
+  waitMs?: number;
+  progress?: { samplesCompleted: number; totalSamples: number; recoveryCompleted: number; totalRecoverySamples: number; percent?: number };
   provider?: ProviderId;
   model?: string;
   sampleCount?: number;
@@ -75,6 +80,8 @@ type QualificationResult = {
     stage?: string;
     requestBytes?: number;
     estimatedInputTokens?: number;
+    retryAfterMs?: number;
+    validationIssues?: Array<{ path: string; code: string }>;
   }>;
   metrics?: {
     taskAccuracy: number;
@@ -205,16 +212,29 @@ export default function AIProviderHealthPage(){
   if(qualifying)return;
   const key=model?id+":"+model:id;
   setQualifying(key);setQualificationErrors(previous=>({...previous,[key]:""}));
+  let runId=qualificationResults[key]?.complete===false?qualificationResults[key]?.runId:undefined;
+  let payload:Record<string,string>={provider:id,...(model?{model}:{}),...(runId?{runId}:{})};
   try{
-   const r=await fetch("/api/operations/providers/qualify",{
-    method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({provider:id,...(model?{model}:{})}),
-   });
-   const d=await r.json() as QualificationResult;
-   setQualificationResults(previous=>({...previous,[key]:{...d,success:r.ok&&d.success===true}}));
-   if(!r.ok)setQualificationErrors(previous=>({...previous,[key]:d.error||d.errorCode||"Model qualification failed."}));
+   let completed:QualificationResult|undefined;
+   for(let requestIndex=0;requestIndex<30;requestIndex++){
+    const r=await fetch("/api/operations/providers/qualify",{
+     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),
+    });
+    const d=await r.json() as QualificationResult;
+    if(!r.ok)throw new Error(d.error||d.errorCode||"Model qualification failed.");
+    if(d.runId)runId=d.runId;
+    setQualificationResults(previous=>({...previous,[key]:{...d,success:false,complete:d.complete===true}}));
+    if(d.complete===true){completed=d;break;}
+    if(!runId)throw new Error("Qualification run did not return a resumable run ID.");
+    payload={provider:id,...(model?{model}:{}),runId};
+    const waitMs=Math.max(0,Math.min(600_000,Number(d.waitMs)||0));
+    if(waitMs>0)await new Promise(resolve=>setTimeout(resolve,waitMs));
+   }
+   if(!completed)throw new Error("Qualification is still resumable. Retry this model to continue from its saved progress.");
+   setQualificationResults(previous=>({...previous,[key]:{...completed,success:true,complete:true}}));
    await loadHealth();await loadConfig();
   }catch(e){
+   if(runId)setQualificationResults(previous=>({...previous,[key]:{...previous[key],runId,complete:false}}));
    setQualificationErrors(previous=>({...previous,[key]:e instanceof Error?e.message:"Could not complete model qualification."}));
   }finally{
    setQualifying(null);
@@ -417,6 +437,7 @@ export default function AIProviderHealthPage(){
         const result=qualificationResults[key];
         return <div key={key} className="ai-provider-qualification-model">
          <div><span>{model}</span><strong>{qualifying===key?"Running":result?.eligible?"Qualified":result?.success?"Not qualified":"Not tested"}</strong></div>
+         {result?.complete===false&&result.progress&&<small>Progress {result.progress.samplesCompleted}/{result.progress.totalSamples} samples · {result.progress.recoveryCompleted}/{result.progress.totalRecoverySamples} recovery probes{result.waitMs? " · next sample in "+Math.ceil(result.waitMs/1000)+"s":""}</small>}
          {result?.metrics&&<small>Accuracy {percent(result.metrics.taskAccuracy)} · Schema {percent(result.metrics.schemaValidRate)} · Graph {percent(result.metrics.workflowGraphCorrectness)} · Recovery {percent(result.metrics.recoveryRate)} · p95 {fmt(Math.round(result.metrics.p95LatencyMs))} ms · Cost {result.metrics.costPerSuccessfulOperationUsd===null?"unknown":"$"+result.metrics.costPerSuccessfulOperationUsd.toFixed(4)}</small>}
          {qualificationErrors[key]&&<p className="operations-error" role="alert">{qualificationErrors[key]}</p>}
          {result?.providerFailures?.slice(0,3).map((failure,index)=><small key={index}>{failure.model??model}{failure.status?" · HTTP "+failure.status:""}{failure.errorCode?" · "+failure.errorCode:""}</small>)}
@@ -439,6 +460,7 @@ export default function AIProviderHealthPage(){
        </span>
       </div>
       {qualificationErrors[id]&&<p className="operations-error" role="alert">{qualificationErrors[id]}</p>}
+      {result?.complete===false&&result.progress&&<p className="ai-provider-help">Qualification progress: {result.progress.samplesCompleted}/{result.progress.totalSamples} samples · {result.progress.recoveryCompleted}/{result.progress.totalRecoverySamples} recovery probes{result.waitMs? " · next sample in "+Math.ceil(result.waitMs/1000)+"s":""}. Progress is saved; retrying resumes this run.</p>}
       {result?.metrics&&<div className="ai-provider-facts">
        <div><span>Task accuracy</span><strong>{percent(result.metrics.taskAccuracy)}</strong></div>
        <div><span>Schema validity</span><strong>{percent(result.metrics.schemaValidRate)}</strong></div>
@@ -452,7 +474,8 @@ export default function AIProviderHealthPage(){
        {result.providerFailures.slice(0,5).map((failure,index)=><p key={index}>
         {failure.model??id}{failure.status?" · HTTP "+failure.status:""}{failure.providerParam?" · parameter "+failure.providerParam:""}
         {failure.providerMessageCode?" · "+failure.providerMessageCode:""}{failure.errorCode?" · "+failure.errorCode:""}
-        {failure.requestBytes?" · "+fmt(failure.requestBytes)+" bytes":""}
+        {failure.requestBytes?" · "+fmt(failure.requestBytes)+" bytes":""}{failure.retryAfterMs?" · retry after "+Math.ceil(failure.retryAfterMs/1000)+"s":""}
+        {failure.validationIssues?.length?" · "+failure.validationIssues.map(issue=>issue.path+":"+issue.code).join(", "):""}
        </p>)}
       </div>:null}
       {result?.reasons?.length? <p className="ai-provider-reasons">Qualification failed: {result.reasons.join(", ")}</p>:null}

@@ -160,21 +160,27 @@ function providerContext(
 
 function retryPolicyForProvider(provider: AIProviderId, qualificationProbe = false) {
   if (provider === "cloudflare") {
-    // Normal generation makes one bounded attempt, then immediately hands
-    // control to the next qualified provider. Qualification gets one retry
-    // only to test recovery from its deliberately injected transient failure.
+    // Production hands transient failures to a qualified alternate quickly.
+    // Qualification is isolated and may make one bounded recovery attempt.
     return {
       ...DEFAULT_AI_RETRY_POLICY,
       maxAttempts: qualificationProbe ? 2 : 1,
-      maxRateLimitRetries: 0,
-      baseDelayMs: 0,
-      maxInlineWaitMs: 0,
+      maxRateLimitRetries: qualificationProbe ? 1 : 0,
+      baseDelayMs: qualificationProbe ? 750 : 0,
+      maxInlineWaitMs: qualificationProbe ? 1_500 : 0,
     };
   }
   if (provider === "groq") {
-    // One short 429 retry at most. Respect Retry-After only when it fits inside
-    // this budget; otherwise hand control back to the gateway for safe routing.
-    return { ...DEFAULT_AI_RETRY_POLICY, maxAttempts: 2, maxRateLimitRetries: 1, baseDelayMs: 250, maxInlineWaitMs: 1_000 };
+    // Rate-limit retry is deliberately short. Longer Retry-After values are
+    // returned to the qualification scheduler; never sleep through the route
+    // deadline or fan out to another model on the same quota-limited key.
+    return {
+      ...DEFAULT_AI_RETRY_POLICY,
+      maxAttempts: 2,
+      maxRateLimitRetries: 1,
+      baseDelayMs: 1_000,
+      maxInlineWaitMs: 2_500,
+    };
   }
   return DEFAULT_AI_RETRY_POLICY;
 }

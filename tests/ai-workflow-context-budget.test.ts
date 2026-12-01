@@ -203,7 +203,7 @@ test("planner preserves AI_CONTEXT_TOO_LARGE when no real model budget fits any 
   assert.ok(error instanceof Error);
   assert.equal(error.message, "AI_CONTEXT_TOO_LARGE");
   assert.equal((error as Error & { code?: string }).code, "AI_CONTEXT_TOO_LARGE");
-  assert.equal((error as Error & { promptContextBudget?: { pass?: string } }).promptContextBudget?.pass, "two-stage");
+  assert.equal((error as Error & { promptContextBudget?: { pass?: string } }).promptContextBudget?.pass, "full");
 });
 
 test("schema repair compacts its selected registered schemas against the same model budgets", async () => {
@@ -385,8 +385,9 @@ test("ID-only planning is marked for mandatory schema completion", async () => {
     }),
   });
   assert.equal(measurements.length, 4);
-  assert.equal(measurements[3].pass, "two-stage");
-  assert.equal(measurements[3].fitsAtLeastOneModel, true);
+  const twoStageMeasurement = measurements.find((measurement) => measurement.pass === "two-stage");
+  assert.ok(twoStageMeasurement);
+  assert.equal(twoStageMeasurement.fitsAtLeastOneModel, true);
   assert.equal(result.planningMode, "two-stage");
   assert.equal(result.requiresSchemaRepair, true);
 });
@@ -867,11 +868,13 @@ test("planner compacts for the primary provider before accepting a larger fallba
     env: { NODE_ENV: "test" },
     getRequestBudgets: () => {
       budgetCall += 1;
-      const primaryFits = budgetCall > 1;
+      const groqBytesByPass = [100_000, 45_000, 60_000, 55_000];
+      const groqRequestBytes = groqBytesByPass[budgetCall - 1] ?? 100_000;
+      const primaryFits = groqRequestBytes <= GROQ_GPT_OSS_MAX_REQUEST_BYTES;
       return [
         {
           provider: "groq", model: "openai/gpt-oss-120b",
-          requestBytes: primaryFits ? 50_000 : 100_000,
+          requestBytes: groqRequestBytes,
           estimatedInputTokens: 20_000, outputTokenBudget: 2200,
           contextWindowTokens: 131_072, contextUtilizationLimit: 0.65,
           maxSafeInputTokens: 82_484, maxRequestBytes: 64_000,
@@ -904,15 +907,79 @@ test("planner compacts for the primary provider before accepting a larger fallba
   });
 
   assert.equal(budgetCall, 4, "all compaction candidates should be measured before choosing");
-  assert.equal(result.planningMode, "shape-only");
-  assert.match(chosenSystemPrompt, /Registered catalog/);
+  assert.equal(result.planningMode, "two-stage");
+  assert.match(chosenSystemPrompt, /TWO-STAGE PLANNING/);
   assert.ok(result.promptContextBudget, "selected planner must expose its request-budget diagnostics");
   const selectedBudget = result.promptContextBudget as unknown as {
     preferredProvider?: string;
     fitsPreferredProvider?: boolean;
-    requestBudgets: Array<{ provider: string; fitsContext: boolean }>;
+    requestBudgets: Array<{ provider: string; fitsContext: boolean; requestBytes?: number }>;
   };
   assert.equal(selectedBudget.preferredProvider, "groq");
   assert.equal(selectedBudget.fitsPreferredProvider, true);
   assert.equal(selectedBudget.requestBudgets.find((budget) => budget.provider === "groq")?.fitsContext, true);
+  assert.equal(selectedBudget.requestBudgets.find((budget) => budget.provider === "groq")?.requestBytes, 45_000,
+    "planner must choose the smallest candidate that fits Groq, not just the first fitting candidate");
+});
+
+
+test("workflow planner rejects disconnected nodes, cycles and invalid IF branch topology with exact issues", () => {
+  const validTrigger = {
+    id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {},
+  };
+  const validAction = {
+    id: "notify", nodeId: "email", operationId: "send_email", kind: "action",
+    input: { to: "ops@example.test", subject: "Lead", text: "New lead" },
+  };
+
+  const rejectedIssues = (value: unknown) => {
+    try {
+      validateWorkflowPlannerEnvelope(value, "registry", "cloudflare");
+      assert.fail("Expected the unsafe graph to be rejected");
+    } catch (error) {
+      assert.equal((error as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+      return (error as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+    }
+  };
+
+  const disconnected = rejectedIssues({
+    registrySteps: [validTrigger, validAction], edges: [],
+  });
+  assert.ok(disconnected.some((issue) => issue.code === "unreachable_step"));
+
+  const cyclic = rejectedIssues({
+    registrySteps: [validTrigger, validAction],
+    edges: [
+      { id: "e1", source: "start", target: "notify", label: "next" },
+      { id: "e2", source: "notify", target: "start", label: "next" },
+    ],
+  });
+  assert.ok(cyclic.some((issue) => issue.code === "cycle_detected"));
+
+  const invalidBranch = rejectedIssues({
+    registrySteps: [
+      validTrigger,
+      { id: "condition", nodeId: "if", operationId: "evaluate", kind: "action", input: {} },
+      validAction,
+    ],
+    edges: [
+      { id: "e1", source: "start", target: "condition", label: "next" },
+      { id: "e2", source: "condition", target: "notify", label: "next" },
+    ],
+  });
+  assert.ok(invalidBranch.some((issue) => issue.code === "if_requires_true_and_false_branches"));
+});
+
+test("workflow planner still accepts a minimal connected acyclic graph", () => {
+  const accepted = validateWorkflowPlannerEnvelope({
+    registrySteps: [
+      { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
+      {
+        id: "notify", nodeId: "email", operationId: "send_email", kind: "action",
+        input: { to: "ops@example.test", subject: "Lead", text: "New lead" },
+      },
+    ],
+    edges: [{ id: "next", source: "start", target: "notify", label: "next" }],
+  }, "registry", "cloudflare");
+  assert.ok(accepted && typeof accepted === "object");
 });

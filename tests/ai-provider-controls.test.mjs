@@ -234,7 +234,10 @@ test("Cloudflare receives one bounded attempt and cannot consume the workflow ge
   const gateway = read("lib/ai/gateway.ts");
   assert.match(gateway, /provider === "cloudflare"/);
   assert.match(gateway, /maxAttempts: qualificationProbe \? 2 : 1/);
-  assert.match(gateway, /maxRateLimitRetries: 0/);
+  assert.match(gateway, /maxRateLimitRetries: qualificationProbe \? 1 : 0/);
+  assert.match(gateway, /baseDelayMs: 1_000/);
+  assert.match(gateway, /maxInlineWaitMs: 2_500/);
+  assert.match(gateway, /maxRateLimitRetries: qualificationProbe \? 1 : 0/);
   assert.match(gateway, /context\.qualificationProbe \? 25_000 : 12_000/);
   assert.match(gateway, /qualificationProbe \? 25_000 : 12_000/);
   assert.match(gateway, /retryPolicyForProvider\(provider\.id, context\.qualificationProbe === true\)/);
@@ -259,6 +262,7 @@ test("Groq GPT-OSS structured output disables reasoning with the supported flag 
 test("full model qualification runs the 20 real Business outcome samples plus three recovery probes", () => {
   const route = read("app/api/operations/providers/qualify/route.ts");
   const page = read("app/dashboard/operations/providers/page.tsx");
+  const scheduler = read("lib/ai/quality/provider-scheduler.ts");
   assert.match(route, /const providers = new Set<AIProviderId>\(\["gemini", "groq", "cloudflare"\]\)/);
   assert.match(route, /getWorkspaceAIProviderCredentials/);
   assert.match(route, /credentials\.status\[providerId\]\.verified/);
@@ -278,12 +282,27 @@ test("full model qualification runs the 20 real Business outcome samples plus th
 
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
-  assert.match(route, /firstWaveJobs/);
-  assert.match(route, /mapLimit\(firstWaveJobs, 13/);
-  assert.match(route, /mapLimit\([\s\S]*cases\.slice\(10\)[\s\S]*10/);
-  assert.match(route, /cases\.slice\(0, 3\)/);
-  assert.doesNotMatch(route, /secondWaveJobs/);
-  assert.match(route, /new InMemoryCircuitBreakerStore\(\), providerFailures/);
+  assert.match(route, /AIProviderQualificationRunStore/);
+  assert.match(route, /runStore\.create\(/);
+  assert.match(route, /runStore\.claim\(/);
+  assert.match(route, /runStore\.append\(/);
+  assert.match(route, /getQualificationSchedule\(providerId, scheduleFailures, usageWindow, env\)/);
+  assert.match(route, /providerUsage\.push/);
+  assert.match(route, /requestExceedsSoftTokenLimit/);
+  assert.match(route, /AI_QUALIFICATION_SOFT_TPM_EXCEEDED/);
+  assert.match(route, /if \(nextSampleIndex < cases\.length\)/);
+  assert.match(route, /runSample\(cases\[nextSampleIndex\]!\)/);
+  assert.match(route, /runRecoveryProbe\(cases\[nextRecoveryCount\]!\)/);
+  assert.match(route, /retryAfterMs/);
+  assert.match(scheduler, /const prefix = "AI_QUALIFICATION_"/);
+  assert.match(scheduler, /prefix \+ "_MIN_INTERVAL_MS"/);
+  assert.match(scheduler, /prefix \+ "_429_BACKOFF_MS"/);
+  assert.match(scheduler, /prefix \+ "_SOFT_TOKENS_PER_MINUTE"/);
+  assert.match(scheduler, /prefix \+ "_SOFT_REQUESTS_PER_MINUTE"/);
+  assert.doesNotMatch(route, /mapLimit|firstWaveJobs|secondWaveJobs/);
+  assert.match(route, /providerFailures: combinedFailures/);
+  assert.match(route, /validationIssues/);
+  assert.match(route, /new InMemoryCircuitBreakerStore\(\), newProviderFailures/);
   assert.doesNotMatch(route, /SupabaseCircuitBreakerStore/);
   assert.match(route, /timeoutMs: 25_000/);
   assert.match(route, /qualificationProbe: true/);
@@ -300,7 +319,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /providerFailures\.push/);
   assert.match(route, /providerMessageCode/);
   assert.match(route, /providerParam/);
-  assert.match(route, /providerFailures: providerFailures\.slice\(0, 20\)/);
+  assert.match(route, /providerFailures: combinedFailures\.slice\(0, 40\)/);
   assert.doesNotMatch(route, /providerMessage: attempt|rawMessage|prompt: attempt/);
   assert.match(route, /costForUsage/);
   assert.match(route, /costForProviderAttempts/);
@@ -311,6 +330,10 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /customerCreditsCharged: 0/);
   assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
   assert.match(page, /Run 20-sample qualification/);
+  assert.match(page, /requestIndex<30/);
+  assert.match(page, /runId/);
+  assert.match(page, /complete===false/);
+  assert.match(page, /result\.progress\.samplesCompleted/);
   assert.match(page, /gemini-model-qualification/);
   assert.match(page, /gemini-3\.5-flash-lite/);
   assert.match(page, /runQualification\("gemini",model\)/);
@@ -337,4 +360,55 @@ test("only qualification requests can extend Cloudflare beyond the 12-second use
   );
   assert.equal((recoveryBlock.match(/runBusinessOutcome\(/g) ?? []).length, 1,
     "each recovery probe must be one bounded workflow-generation operation");
+});
+
+
+test("provider qualification runs are isolated, resumable and serialized per workspace/provider", () => {
+  const migration = read("supabase/migrations/20261201160000_rexnora_resumable_provider_qualification.sql");
+  const store = read("lib/ai/quality/qualification-runs.ts");
+  const route = read("app/api/operations/providers/qualify/route.ts");
+  const page = read("app/dashboard/operations/providers/page.tsx");
+
+  assert.match(migration, /ai_provider_qualification_runs/);
+  assert.match(migration, /enable row level security/i);
+  assert.match(migration, /revoke all on public\.ai_provider_qualification_runs from public, anon, authenticated/i);
+  assert.match(migration, /grant all on public\.ai_provider_qualification_runs to service_role/i);
+  assert.match(migration, /unique index if not exists ai_provider_qualification_runs_one_active_provider_idx/i);
+  assert.match(migration, /claim_ai_provider_qualification_run/);
+  assert.match(migration, /append_ai_provider_qualification_batch/);
+  assert.match(migration, /security invoker/gi);
+  assert.doesNotMatch(migration, /security definer/i);
+  assert.match(migration, /lease_token/);
+  assert.match(migration, /p_expected_sample_index/);
+  assert.match(migration, /p_next_sample_index between r\.next_sample_index and r\.next_sample_index \+ 1/);
+  assert.match(migration, /p_recovery_count between r\.recovery_count and r\.recovery_count \+ 1/);
+  assert.match(migration, /jsonb_array_length\(coalesce\(p_observations/);
+  assert.match(migration, /jsonb_array_length\(coalesce\(p_recovery_results/);
+  assert.match(store, /async findActive\(/);
+  assert.match(store, /async claim\(/);
+  assert.match(store, /async append\(/);
+  assert.match(route, /runStore\.findActive\(/);
+  assert.match(route, /runStore\.claim\(/);
+  assert.match(route, /nextSampleIndex = run\.next_sample_index/);
+  assert.match(route, /nextRecoveryCount = run\.recovery_count/);
+  assert.match(route, /AI_QUALIFICATION_RUN_ALREADY_ACTIVE/);
+  assert.match(page, /payload=\{provider:id/);
+  assert.match(page, /runId\?\{runId\}/);
+});
+
+
+test("qualification scheduler tracks TPM/RPM from actual provider attempts, not context tokens", () => {
+  const scheduler = read("lib/ai/quality/provider-scheduler.ts");
+  const route = read("app/api/operations/providers/qualify/route.ts");
+  assert.match(scheduler, /softTokensPerMinute/);
+  assert.match(scheduler, /softRequestsPerMinute/);
+  assert.match(scheduler, /observedTokensLastMinute/);
+  assert.match(scheduler, /observedRequestsLastMinute/);
+  assert.match(scheduler, /requestExceedsSoftTokenLimit/);
+  assert.match(route, /inputTokens: Number\.isSafeInteger\(attempt\.inputTokens\)/);
+  assert.match(route, /outputTokens: Number\.isSafeInteger\(attempt\.outputTokens\)/);
+  assert.match(route, /status: attempt\.status/);
+  assert.match(route, /retryAfterMs: attempt\.retryAfterMs/);
+  assert.match(route, /providerAttempts: recoveryUsage/);
+  assert.match(route, /providerAttempts: sampleUsage/);
 });

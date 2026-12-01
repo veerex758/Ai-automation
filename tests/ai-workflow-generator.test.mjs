@@ -557,9 +557,10 @@ test("real-estate prompt includes exact input contracts for each supported CRM",
     });
     const systemPrompt = requestBody.messages[0].content;
     assert.match(systemPrompt, /EXACT CRM INPUT CONTRACT/);
-    assert.match(systemPrompt, /Registered catalog \(all executable nodes, operations and input\/output shapes\)/);
+    assert.match(systemPrompt, /COMPLETE CAPABILITY INDEX/);
+    assert.match(systemPrompt, /SELECTED SCHEMA DETAILS/);
     assert.doesNotMatch(systemPrompt, /Selected CRM operation input schemas/);
-    assert.ok(systemPrompt.includes('"id":"' + provider + '"'));
+    assert.ok(systemPrompt.includes('["' + provider + '",'), "compact capability index must include the selected CRM node ID");
     assert.ok(systemPrompt.includes('"id":"search_contacts"'));
     assert.ok(systemPrompt.includes('"id":"execute"'));
     assert.ok(systemPrompt.includes('"additionalProperties":false'));
