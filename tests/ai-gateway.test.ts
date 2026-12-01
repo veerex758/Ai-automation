@@ -14,6 +14,7 @@ import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
 import { measureSerializedAIRequest } from "../lib/ai/context-budget";
 import { AI_QUALITY_BENCHMARK_VERSION, AI_QUALITY_THRESHOLDS } from "../lib/ai/quality/policy";
 import { getAIQualityDatasetSha256 } from "../lib/ai/quality/benchmark-dataset";
+import { getQualificationSchedule } from "../lib/ai/quality/provider-scheduler";
 import type { AIModelQualification, AIModelQualityStore } from "../lib/ai/quality/types";
 
 const env = {
@@ -1817,4 +1818,55 @@ test("Cloudflare HTTP 413 is not retried against the same oversized request", as
     (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE",
   );
   assert.equal(calls, 1);
+});
+
+
+test("qualification scheduler applies provider-specific pacing independently from context budgets", () => {
+  const groq = getQualificationSchedule("groq", [], {});
+  const cloudflare = getQualificationSchedule("cloudflare", [], {});
+  const gemini = getQualificationSchedule("gemini", [], {});
+
+  assert.equal(groq.minimumIntervalMs, 2_500);
+  assert.equal(groq.delayMs, 2_500);
+  assert.equal(cloudflare.minimumIntervalMs, 1_000);
+  assert.equal(cloudflare.delayMs, 1_000);
+  assert.equal(gemini.minimumIntervalMs, 500);
+  assert.equal(gemini.delayMs, 500);
+});
+
+test("qualification scheduler honors Retry-After even when it exceeds normal inline retry budgets", () => {
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 75_000 },
+  ], {});
+
+  assert.equal(schedule.retryAfterMs, 75_000);
+  assert.equal(schedule.rateLimitStreak, 1);
+  assert.equal(schedule.delayMs, 75_000);
+});
+
+test("qualification scheduler exponentially backs off repeated 429s and caps the wait", () => {
+  const twoRateLimits = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+  ], {});
+  assert.equal(twoRateLimits.rateLimitStreak, 2);
+  assert.equal(twoRateLimits.delayMs, 60_000);
+
+  const repeated = getQualificationSchedule("groq", Array.from({ length: 8 }, () => ({
+    status: 429, errorCode: "AI_RATE_LIMITED",
+  })), {});
+  assert.equal(repeated.delayMs, 120_000);
+});
+
+test("qualification scheduler accepts bounded provider-specific interval and 429 backoff overrides", () => {
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 4_000 },
+  ], {
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "5000",
+    AI_QUALIFICATION_GROQ_429_BACKOFF_MS: "7000",
+  });
+
+  assert.equal(schedule.minimumIntervalMs, 5_000);
+  assert.equal(schedule.retryAfterMs, 4_000);
+  assert.equal(schedule.delayMs, 7_000);
 });
