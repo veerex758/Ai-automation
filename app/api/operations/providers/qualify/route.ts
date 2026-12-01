@@ -623,6 +623,30 @@ export async function POST(request: NextRequest) {
     return json({ errorCode: "AI_QUALIFICATION_RUN_STORE_UNAVAILABLE", error: "Rexnora could not load the qualification run.", customerCreditsCharged: 0 }, 503);
   }
   if (!run) {
+    try {
+      const active = await runStore.findActive(workspaceId, providerId);
+      if (active?.id === requestedRunId && active.model === selectedModel) {
+        return json({
+          success: true,
+          complete: false,
+          status: "waiting",
+          runId: active.id,
+          provider: providerId,
+          model: selectedModel,
+          waitMs: 2_000,
+          progress: {
+            samplesCompleted: active.next_sample_index,
+            totalSamples: cases.length,
+            recoveryCompleted: active.recovery_count,
+            totalRecoverySamples: 3,
+          },
+          customerCreditsCharged: 0,
+          providerBilledBYOK: true,
+        });
+      }
+    } catch {
+      return json({ errorCode: "AI_QUALIFICATION_RUN_STORE_UNAVAILABLE", error: "Rexnora could not inspect the active qualification lease.", customerCreditsCharged: 0 }, 503);
+    }
     return json({
       errorCode: "AI_QUALIFICATION_RUN_BUSY",
       error: "This qualification run is already processing another sample or has expired.",
