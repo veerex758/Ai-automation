@@ -1366,8 +1366,13 @@ test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict loc
   assert.equal(sent?.temperature, 0.6);
   assert.deepEqual(sent?.response_format, { type: "json_object" });
   assert.equal(sent?.include_reasoning, false);
+  assert.equal(sent?.reasoning_effort, "medium");
   assert.equal(sent?.reasoning_format, undefined);
   const messages = sent?.messages as Array<{ role: string; content: string }>;
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].role, "user");
+  assert.match(messages[0].content, /Return a registry workflow plan/);
+  assert.match(messages[0].content, /Start manually/);
   assert.match(messages[0].content, /exactly one valid JSON object/i);
   assert.equal(result.output && typeof result.output, "object");
 });
@@ -1605,10 +1610,11 @@ test("provider measures the exact serialized body and blocks over-budget request
     max_completion_tokens: 2_200,
     response_format: { type: "json_object" },
     include_reasoning: false,
+    reasoning_effort: "medium",
     messages: [{
-      role: "system",
-      content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
-    }, { role: "user", content: prompt }],
+      role: "user",
+      content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.\n\n" + prompt,
+    }],
   });
   const exactBudget = measureSerializedAIRequest("groq", model, exactBody, 2_200);
   assert.equal(networkCalls, 0);
@@ -1654,13 +1660,17 @@ test("Groq GPT-OSS keeps JSON Object Mode and omits unsupported reasoning_format
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     },
   });
-  const result = await provider.generateStructured({ prompt: "Return JSON.", maxOutputTokens: 100 }, context);
+  const result = await provider.generateStructured({ prompt: "Return JSON." }, context);
   assert.deepEqual(result.output, { registrySteps: [], edges: [] });
   assert.deepEqual(requestBody?.response_format, { type: "json_object" });
   assert.equal(requestBody?.include_reasoning, false);
+  assert.equal(requestBody?.reasoning_effort, "medium");
   assert.equal(requestBody?.reasoning_format, undefined);
   assert.equal(requestBody?.temperature, 0.6);
+  assert.equal(requestBody?.max_completion_tokens, 4096);
   const messages = requestBody?.messages as Array<{ role: string; content: string }>;
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].role, "user");
   assert.match(messages[0].content, /Return exactly one valid JSON object/);
 });
 

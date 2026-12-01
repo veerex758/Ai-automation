@@ -170,7 +170,17 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     }
   }
 
-  function messages(request: AITextRequest, systemPrompt = request.systemPrompt): Array<Record<string, string>> {
+  function messages(
+    request: AITextRequest,
+    systemPrompt = request.systemPrompt,
+    mergeSystemIntoUser = false,
+  ): Array<Record<string, string>> {
+    if (mergeSystemIntoUser) {
+      return [{
+        role: "user",
+        content: [systemPrompt, request.prompt].filter((part) => Boolean(part?.trim())).join("\n\n"),
+      }];
+    }
     return [
       ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
       { role: "user", content: request.prompt },
@@ -261,11 +271,15 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
         // Groq recommends 0.5–0.7 for GPT-OSS reasoning. JSON parsing and
         // Rexnora's envelope/schema validation remain authoritative.
         temperature: input.temperature ?? (isGPTOSS ? 0.6 : 0.2),
-        max_completion_tokens: input.maxOutputTokens ?? 2200,
-        // GPT-OSS does not support reasoning_format; include_reasoning=false is its documented equivalent.
+        // GPT-OSS spends part of its completion budget reasoning. Give the
+        // business-outcome planner enough room for its final JSON payload.
+        max_completion_tokens: input.maxOutputTokens ?? (isGPTOSS ? 4096 : 2200),
+        // Groq supports JSON Object Mode for GPT-OSS. Do not send
+        // reasoning_format (unsupported by GPT-OSS); suppress the separate
+        // reasoning field with the documented include_reasoning flag.
         response_format: { type: "json_object" },
-        ...(isGPTOSS ? { include_reasoning: false } : {}),
-        messages: messages({ ...input, systemPrompt: structuredInstructions }),
+        ...(isGPTOSS ? { include_reasoning: false, reasoning_effort: "medium" } : {}),
+        messages: messages({ ...input, systemPrompt: structuredInstructions }, structuredInstructions, isGPTOSS),
       }, context, input.model);
       try {
         const content = contentFrom(result.payload);
