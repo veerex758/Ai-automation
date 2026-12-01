@@ -177,6 +177,23 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     ];
   }
 
+  /**
+   * GPT-OSS on Groq is optimized for user-message instructions. Keep the
+   * complete planning contract in one user message instead of sending a
+   * system role, while retaining ordinary chat roles for other Groq models.
+   */
+  function structuredMessages(
+    request: AIStructuredRequest,
+    systemPrompt: string,
+    isGPTOSS: boolean,
+  ): Array<Record<string, string>> {
+    if (!isGPTOSS) return messages({ ...request, systemPrompt });
+    return [{
+      role: "user",
+      content: [systemPrompt, request.prompt].filter((part) => part.trim().length > 0).join("\n\n"),
+    }];
+  }
+
   function contentFrom(payload: Record<string, unknown>): { text: string; finishReason?: string; toolCalls: AIToolCall[] } {
     const choices = Array.isArray(payload.choices) ? payload.choices : [];
     const first = choices[0] && typeof choices[0] === "object" ? choices[0] as Record<string, unknown> : {};
@@ -261,11 +278,15 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
         // Groq recommends 0.5–0.7 for GPT-OSS reasoning. JSON parsing and
         // Rexnora's envelope/schema validation remain authoritative.
         temperature: input.temperature ?? (isGPTOSS ? 0.6 : 0.2),
-        max_completion_tokens: input.maxOutputTokens ?? 2200,
-        // GPT-OSS does not support reasoning_format; include_reasoning=false is its documented equivalent.
+        // GPT-OSS spends part of its completion budget reasoning. Give the
+        // business-outcome planner enough room for its final JSON payload.
+        max_completion_tokens: input.maxOutputTokens ?? (isGPTOSS ? 4096 : 2200),
+        // Groq supports JSON Object Mode for GPT-OSS. Do not send
+        // reasoning_format (unsupported by GPT-OSS); suppress the separate
+        // reasoning field with the documented include_reasoning flag.
         response_format: { type: "json_object" },
-        ...(isGPTOSS ? { include_reasoning: false } : {}),
-        messages: messages({ ...input, systemPrompt: structuredInstructions }),
+        ...(isGPTOSS ? { include_reasoning: false, reasoning_effort: "medium" } : {}),
+        messages: structuredMessages(input, structuredInstructions, isGPTOSS),
       }, context, input.model);
       try {
         const content = contentFrom(result.payload);
