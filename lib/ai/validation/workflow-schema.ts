@@ -2,9 +2,24 @@ import { z } from "zod";
 import { AIProviderError } from "../errors";
 import type { AIProviderId } from "../types";
 
+const RegistryStepSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  nodeId: z.string().min(1),
+  operationId: z.string().min(1),
+  kind: z.enum(["trigger", "action"]),
+  input: z.record(z.string(), z.unknown()),
+}).strict();
+
+const RegistryEdgeSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  source: z.string().min(1),
+  target: z.string().min(1),
+  label: z.enum(["next", "true", "false"]),
+}).strict();
+
 const RegistryPlanSchema = z.object({
-  registrySteps: z.array(z.unknown()).min(1).max(30),
-  edges: z.array(z.unknown()).max(90),
+  registrySteps: z.array(RegistryStepSchema).min(1).max(30),
+  edges: z.array(RegistryEdgeSchema).max(90),
 }).strict();
 
 export const WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA = {
