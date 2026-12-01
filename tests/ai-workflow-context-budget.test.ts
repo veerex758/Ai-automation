@@ -316,3 +316,22 @@ test("ID-only planning is marked for mandatory schema completion", async () => {
   assert.equal(result.planningMode, "two-stage");
   assert.equal(result.requiresSchemaRepair, true);
 });
+
+
+test("unknown and custom model IDs fail closed during context preflight", () => {
+  const serialized = JSON.stringify({
+    model: "custom-model-with-unverified-context",
+    messages: [{ role: "user", content: "Create a safe workflow." }],
+  });
+  const budget = measureSerializedAIRequest(
+    "groq",
+    "custom-model-with-unverified-context",
+    serialized,
+    2200,
+  );
+  assert.ok(budget.requestBytes > 0);
+  assert.ok(budget.estimatedInputTokens > 0);
+  assert.equal(budget.contextWindowTokens, undefined);
+  assert.equal(budget.maxSafeInputTokens, undefined);
+  assert.equal(budget.fitsContext, false);
+});
