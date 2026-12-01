@@ -104,6 +104,34 @@ function costForUsage(
     outputTokens * price.outputUsdPer1MTokens / 1_000_000;
 }
 
+type ProviderModelUsage = {
+  provider: AIProviderId;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  reportedCostUsd: number;
+  hasReportedCost: boolean;
+  missingReportedCost: boolean;
+};
+
+function costForProviderAttempts(
+  usage: Map<string, ProviderModelUsage>,
+  fallback: { provider: AIProviderId; model: string; inputTokens: number; outputTokens: number },
+): number | null {
+  if (usage.size === 0) {
+    return costForUsage(fallback.provider, fallback.model, fallback.inputTokens, fallback.outputTokens);
+  }
+  let total = 0;
+  for (const entry of usage.values()) {
+    const cost = entry.hasReportedCost && !entry.missingReportedCost
+      ? entry.reportedCostUsd
+      : costForUsage(entry.provider, entry.model, entry.inputTokens, entry.outputTokens);
+    if (cost === null) return null;
+    total += cost;
+  }
+  return Number.isFinite(total) && total >= 0 ? total : null;
+}
+
 function contextFor(operationId: string, deadlineAt: number): AIRequestContext {
   return {
     task: "workflow_generation",
@@ -164,12 +192,34 @@ async function runBusinessOutcome(
   let inputTokens = 0;
   let outputTokens = 0;
   let requestCount = 0;
+  const usageByModel = new Map<string, ProviderModelUsage>();
   const result = await generateWorkflow({
     prompt: benchmarkCase.prompt,
     nodeCatalog: getExecutableNodeCatalog(),
     mode: "registry",
     onProviderAttempt: (attempt: AIProviderAttempt) => {
       requestCount += 1;
+      const hasInputUsage = Number.isSafeInteger(attempt.inputTokens) && (attempt.inputTokens ?? -1) >= 0;
+      const hasOutputUsage = Number.isSafeInteger(attempt.outputTokens) && (attempt.outputTokens ?? -1) >= 0;
+      const hasReportedCost = typeof attempt.providerCostUsd === "number" &&
+        Number.isFinite(attempt.providerCostUsd) && attempt.providerCostUsd >= 0;
+      if (attempt.model && (hasInputUsage || hasOutputUsage || hasReportedCost)) {
+        const usageProvider = attempt.provider ?? provider.id;
+        const key = usageProvider + "/" + attempt.model;
+        const current = usageByModel.get(key) ?? {
+          provider: usageProvider, model: attempt.model, inputTokens: 0, outputTokens: 0,
+          reportedCostUsd: 0, hasReportedCost: false, missingReportedCost: false,
+        };
+        if (hasInputUsage) current.inputTokens += attempt.inputTokens ?? 0;
+        if (hasOutputUsage) current.outputTokens += attempt.outputTokens ?? 0;
+        if (hasReportedCost) {
+          current.reportedCostUsd += attempt.providerCostUsd ?? 0;
+          current.hasReportedCost = true;
+        } else if ((attempt.inputTokens ?? 0) > 0 || (attempt.outputTokens ?? 0) > 0) {
+          current.missingReportedCost = true;
+        }
+        usageByModel.set(key, current);
+      }
       if (attempt.errorCode || (typeof attempt.status === "number" && attempt.status >= 400)) {
         providerFailures.push({
           ...(typeof attempt.model === "string" ? { model: attempt.model } : {}),
@@ -241,7 +291,12 @@ async function runBusinessOutcome(
     });
   }
   const graded = benchmarkCase.grade({ registrySteps: result.registrySteps, edges: result.edges });
-  const costUsd = costForUsage(provider.id, model || (env.GROQ_AI_MODEL || env.CLOUDFLARE_AI_MODEL || ""), inputTokens, outputTokens);
+  const costUsd = costForProviderAttempts(usageByModel, {
+    provider: provider.id,
+    model: model || (env.GROQ_AI_MODEL || env.CLOUDFLARE_AI_MODEL || ""),
+    inputTokens,
+    outputTokens,
+  });
   return {
     observation: {
       ...graded,
