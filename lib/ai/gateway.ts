@@ -9,7 +9,7 @@ import { routeAIRequests } from "./router";
 import type { AIRoute } from "./router";
 import { claimProviderAttempt, DEFAULT_AI_RETRY_POLICY, withProviderRetries } from "./retry";
 import { EMPTY_AI_USAGE } from "./usage";
-import { estimateInputTokenUpperBound, measureSerializedAIRequest, modelCanFitRequest } from "./context-budget";
+import { measureSerializedAIRequest } from "./context-budget";
 import type {
   AIRequestContext, AIResult, AITextRequest, AIStructuredRequest, AIToolRequest,
   AIToolOutput, AIProvider, AIProviderId,
@@ -257,7 +257,6 @@ export function createAIGateway(
         },
       };
     const operationBudget = context.attemptBudget!;
-    const inputTokenUpperBound = estimateInputTokenUpperBound(requestForSizing);
     const outputTokenBudget = requestForSizing.maxOutputTokens ?? 2200;
     operationBudget.maxProviderAttempts = Math.min(
       operationBudget.maxProviderAttempts ?? MAX_TOTAL_PROVIDER_ATTEMPTS,
@@ -420,7 +419,7 @@ export function createAIGateway(
             // and no alternate model on the same provider.
             const probeAttempt = claimProviderAttempt(provider.id, context);
             result = await invokeWithCircuit(
-              route.primaryModel,
+              selectedModel,
               providerContext({ ...context, providerAttempt: probeAttempt }, provider.id, providerFallback),
             );
           } else {
@@ -433,7 +432,8 @@ export function createAIGateway(
           }
         } catch (caught) {
           let error = normalizeProviderError(caught, provider.id, context.signal);
-          if (!admission.probe && route.fallbackModels.length > 0 && canUseSameProviderModelFallback(error)) {
+          const sameProviderFallback = eligibleModels.find((model) => model !== selectedModel);
+          if (!admission.probe && sameProviderFallback && canUseSameProviderModelFallback(error)) {
             try {
               const fallbackAttempt = claimProviderAttempt(provider.id, context);
               const fallbackContext = providerContext({
