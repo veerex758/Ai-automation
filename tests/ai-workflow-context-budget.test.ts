@@ -81,9 +81,9 @@ for (const candidate of providers) {
       });
 
       assert.ok(selectedRequest, "the selected prompt must reach the provider gateway");
-      assert.ok(measurements.length >= 1 && measurements.length <= 4);
-      assert.equal(measurements[measurements.length - 1]?.fitsAtLeastOneModel, true);
-      assert.equal(result.planningMode, measurements[measurements.length - 1]?.pass);
+      assert.equal(measurements.length, 4, "all planner compaction passes must be measured");
+      assert.ok(measurements.every((measurement) => measurement.requestBudgets.length === 1));
+      assert.equal(result.promptContextBudget.pass, measurements.find((measurement) => measurement.fitsAtLeastOneModel)?.pass);
       assert.equal(result.saved, false);
       assert.equal(result.executed, false);
       assert.ok(result.promptContextBudget.systemPromptBytes > 0);
