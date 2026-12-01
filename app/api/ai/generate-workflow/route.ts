@@ -10,7 +10,7 @@ import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
-import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
 import type { AIProviderAttempt, AIRequestStage } from "@/lib/ai/types";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
@@ -67,7 +67,10 @@ export async function POST(request: NextRequest) {
         prompt: args.prompt,
         maxOutputTokens: 2200,
         ...(args.task === "workflow_generation"
-          ? { validate: (value: unknown, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini") }
+          ? {
+              schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA,
+              validate: (value: unknown, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini"),
+            }
           : {}),
       },
       {
@@ -98,9 +101,13 @@ export async function POST(request: NextRequest) {
     task?: "workflow_generation" | "workflow_schema_repair";
   }) => {
     if (!gatewayForRequest) throw new Error("AI_PROVIDER_SETTINGS_UNAVAILABLE");
+    const task = args.task ?? "workflow_generation";
     return gatewayForRequest.getRequestBudgets(
-      args,
-      { task: args.task ?? "workflow_generation" },
+      {
+        ...args,
+        ...(task === "workflow_generation" ? { schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } : {}),
+      },
+      { task },
     );
   };
   const onPromptMeasure = (measurement: {
