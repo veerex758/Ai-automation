@@ -4,7 +4,7 @@ import { getAIProviderManagerAccess } from "@/lib/ai/provider-admin";
 import { buildWorkspaceAIProviderEnvironment, getWorkspaceAIProviderCredentials } from "@/lib/ai/workspace-provider-credentials";
 import { AIProviderRegistry, createDefaultAIProviderRegistry } from "@/lib/ai/registry";
 import { createAIGateway } from "@/lib/ai/gateway";
-import { InMemoryCircuitBreakerStore, SupabaseCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
+import { InMemoryCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
 import { AIProviderError } from "@/lib/ai/errors";
 import { generateWorkflow, repairRegistryStepInputs } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
@@ -137,13 +137,16 @@ function contextFor(operationId: string, deadlineAt: number): AIRequestContext {
     task: "workflow_generation",
     stage: "business_outcome",
     operationId,
-    timeoutMs: 12_000,
+    // Qualification is operator-triggered and isolated from normal user
+    // generation. Its longer timeout is still bounded by each sample deadline.
+    timeoutMs: 25_000,
+    qualificationProbe: true,
     deadlineAt,
     attemptBudget: {
-      remainingProviderAttempts: 4,
+      remainingProviderAttempts: 8,
       totalProviderAttempts: 0,
-      maxProviderAttempts: 4,
-      maxAttemptsPerProvider: 3,
+      maxProviderAttempts: 8,
+      maxAttemptsPerProvider: 8,
       deadlineAt,
     },
   };
@@ -158,6 +161,7 @@ async function runBusinessOutcome(
   providerFailures: SafeProviderFailure[],
   promptBudgetMeasurements: Array<Record<string, unknown>>,
   faultOnce = false,
+  qualificationDeadlineAt = Number.POSITIVE_INFINITY,
 ): Promise<{ observation: Observation; model: string; inputTokens: number; outputTokens: number; requestCount: number }> {
   const registry = new AIProviderRegistry();
   let shouldInject = faultOnce;
@@ -192,7 +196,7 @@ async function runBusinessOutcome(
   );
   const operationId = randomUUID();
   const startedAt = Date.now();
-  const deadlineAt = startedAt + 12_500;
+  const deadlineAt = Math.min(startedAt + 25_000, qualificationDeadlineAt);
   let model = "";
   let inputTokens = 0;
   let outputTokens = 0;
@@ -463,14 +467,32 @@ export async function POST(request: NextRequest) {
   if (cases.length !== 20) return json({ errorCode: "AI_QUALIFICATION_DATASET_INVALID", error: "The workflow-generation benchmark must contain exactly 20 cases." }, 500);
 
   const started = Date.now();
+  // Two phases of ten tasks keep the 20 samples and three recovery probes
+  // inside the 60s route budget. Reserve the final ~8s for durable persistence
+  // and response serialization.
+  const qualificationDeadlineAt = started + 52_000;
   const observations: Observation[] = [];
   const providerFailures: SafeProviderFailure[] = [];
   const promptBudgetMeasurements: Array<Record<string, unknown>> = [];
-  const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
-  const outcomes = await mapLimit(cases, 10, async (benchmarkCase) => {
+
+  type SampleResult = {
+    observation: Observation;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    requestCount: number;
+  };
+
+  const runSample = async (benchmarkCase: AIQualityCase): Promise<SampleResult> => {
     const sampleStartedAt = Date.now();
     try {
-      return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures, promptBudgetMeasurements);
+      // Each sample gets a private circuit state. One failed sample must not
+      // open a shared workspace circuit and invalidate the remaining dataset.
+      return await runBusinessOutcome(
+        provider, env, benchmarkCase, workspaceId,
+        new InMemoryCircuitBreakerStore(), providerFailures,
+        promptBudgetMeasurements, false, qualificationDeadlineAt,
+      );
     } catch (caught) {
       const rawCode = caught && typeof caught === "object" && "code" in caught
         ? (caught as { code?: unknown }).code : undefined;
@@ -491,27 +513,56 @@ export async function POST(request: NextRequest) {
         observation: {
           schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false,
           latencyMs: Math.max(0, Date.now() - sampleStartedAt), costUsd: null,
-        } as Observation,
+        },
         model: selectedModel, inputTokens: 0, outputTokens: 0, requestCount: 0,
       };
     }
-  });
-  observations.push(...outcomes.map((x) => x.observation));
+  };
 
-  const recoveryResults = await Promise.all(cases.slice(0, 3).map(async (benchmarkCase) => {
+  const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<boolean> => {
     const recoveryCircuit = new InMemoryCircuitBreakerStore();
     try {
-      await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, promptBudgetMeasurements, true);
+      await runBusinessOutcome(
+        provider, env, benchmarkCase, workspaceId, recoveryCircuit,
+        providerFailures, promptBudgetMeasurements, true, qualificationDeadlineAt,
+      );
       return true;
     } catch {
       try {
-        await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, recoveryCircuit, providerFailures, promptBudgetMeasurements, false);
+        await runBusinessOutcome(
+          provider, env, benchmarkCase, workspaceId, recoveryCircuit,
+          providerFailures, promptBudgetMeasurements, false, qualificationDeadlineAt,
+        );
         return true;
       } catch {
         return false;
       }
     }
-  }));
+  };
+
+  const firstWave = await mapLimit(cases.slice(0, 10), 10, runSample);
+  const secondWaveJobs: Array<
+    | { kind: "sample"; benchmarkCase: AIQualityCase }
+    | { kind: "recovery"; benchmarkCase: AIQualityCase }
+  > = [
+    ...cases.slice(10).map((benchmarkCase) => ({ kind: "sample" as const, benchmarkCase })),
+    ...cases.slice(0, 3).map((benchmarkCase) => ({ kind: "recovery" as const, benchmarkCase })),
+  ];
+  const secondWave = await mapLimit(secondWaveJobs, 10, async (job) => {
+    if (job.kind === "sample") {
+      return { kind: "sample" as const, result: await runSample(job.benchmarkCase) };
+    }
+    return { kind: "recovery" as const, result: await runRecoveryProbe(job.benchmarkCase) };
+  });
+
+  const outcomes = [
+    ...firstWave,
+    ...secondWave.filter((item) => item.kind === "sample").map((item) => item.result as SampleResult),
+  ];
+  observations.push(...outcomes.map((item) => item.observation));
+  const recoveryResults = secondWave
+    .filter((item) => item.kind === "recovery")
+    .map((item) => item.result as boolean);
   for (const succeeded of recoveryResults) {
     observations.push({
       schemaValid: null,
