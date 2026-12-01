@@ -28,6 +28,12 @@ create index if not exists ai_provider_qualification_runs_workspace_created_idx
 create index if not exists ai_provider_qualification_runs_expiry_idx
   on public.ai_provider_qualification_runs(expires_at);
 
+-- A workspace can qualify only one run per provider at a time. This prevents
+-- parallel browser tabs from defeating the provider-aware request scheduler.
+create unique index if not exists ai_provider_qualification_runs_one_active_provider_idx
+  on public.ai_provider_qualification_runs(workspace_id, provider)
+  where status in ('queued','running');
+
 alter table public.ai_provider_qualification_runs enable row level security;
 revoke all on public.ai_provider_qualification_runs from public, anon, authenticated;
 grant all on public.ai_provider_qualification_runs to service_role;
