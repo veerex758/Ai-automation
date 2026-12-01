@@ -289,7 +289,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /providerUsage\.push/);
   assert.match(route, /requestExceedsSoftTokenLimit/);
   assert.match(route, /AI_QUALIFICATION_SOFT_TPM_EXCEEDED/);
-  assert.match(route, /run\.next_sample_index < cases\.length/);
+  assert.match(route, /if \(nextSampleIndex < cases\.length\)/);
   assert.match(route, /runSample\(cases\[nextSampleIndex\]!\)/);
   assert.match(route, /runRecoveryProbe\(cases\[nextRecoveryCount\]!\)/);
   assert.match(route, /retryAfterMs/);
