@@ -99,9 +99,37 @@ function costForUsage(
 ): number | null {
   const price = MODEL_PRICING[provider + "/" + model];
   if (!price || !Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(outputTokens) ||
-      inputTokens < 0 || outputTokens < 0) return null;
+      inputTokens < 0 || outputTokens < 0 || inputTokens + outputTokens === 0) return null;
   return inputTokens * price.inputUsdPer1MTokens / 1_000_000 +
     outputTokens * price.outputUsdPer1MTokens / 1_000_000;
+}
+
+type ProviderModelUsage = {
+  provider: AIProviderId;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  reportedCostUsd: number;
+  hasReportedCost: boolean;
+  missingReportedCost: boolean;
+};
+
+function costForProviderAttempts(
+  usage: Map<string, ProviderModelUsage>,
+  fallback: { provider: AIProviderId; model: string; inputTokens: number; outputTokens: number },
+): number | null {
+  if (usage.size === 0) {
+    return costForUsage(fallback.provider, fallback.model, fallback.inputTokens, fallback.outputTokens);
+  }
+  let total = 0;
+  for (const entry of usage.values()) {
+    const cost = entry.hasReportedCost && !entry.missingReportedCost
+      ? entry.reportedCostUsd
+      : costForUsage(entry.provider, entry.model, entry.inputTokens, entry.outputTokens);
+    if (cost === null) return null;
+    total += cost;
+  }
+  return Number.isFinite(total) && total >= 0 ? total : null;
 }
 
 function contextFor(operationId: string, deadlineAt: number): AIRequestContext {
@@ -164,12 +192,30 @@ async function runBusinessOutcome(
   let inputTokens = 0;
   let outputTokens = 0;
   let requestCount = 0;
-  const result = await generateWorkflow({
-    prompt: benchmarkCase.prompt,
-    nodeCatalog: getExecutableNodeCatalog(),
-    mode: "registry",
-    onProviderAttempt: (attempt: AIProviderAttempt) => {
+  const usageByModel = new Map<string, ProviderModelUsage>();
+  const onProviderAttempt = (attempt: AIProviderAttempt) => {
       requestCount += 1;
+      const hasInputUsage = Number.isSafeInteger(attempt.inputTokens) && (attempt.inputTokens ?? -1) >= 0;
+      const hasOutputUsage = Number.isSafeInteger(attempt.outputTokens) && (attempt.outputTokens ?? -1) >= 0;
+      const hasReportedCost = typeof attempt.providerCostUsd === "number" &&
+        Number.isFinite(attempt.providerCostUsd) && attempt.providerCostUsd >= 0;
+      if (attempt.model && (hasInputUsage || hasOutputUsage || hasReportedCost)) {
+        const usageProvider = attempt.provider ?? provider.id;
+        const key = usageProvider + "/" + attempt.model;
+        const current = usageByModel.get(key) ?? {
+          provider: usageProvider, model: attempt.model, inputTokens: 0, outputTokens: 0,
+          reportedCostUsd: 0, hasReportedCost: false, missingReportedCost: false,
+        };
+        if (hasInputUsage) current.inputTokens += attempt.inputTokens ?? 0;
+        if (hasOutputUsage) current.outputTokens += attempt.outputTokens ?? 0;
+        if (hasReportedCost) {
+          current.reportedCostUsd += attempt.providerCostUsd ?? 0;
+          current.hasReportedCost = true;
+        } else if ((attempt.inputTokens ?? 0) > 0 || (attempt.outputTokens ?? 0) > 0) {
+          current.missingReportedCost = true;
+        }
+        usageByModel.set(key, current);
+      }
       if (attempt.errorCode || (typeof attempt.status === "number" && attempt.status >= 400)) {
         providerFailures.push({
           ...(typeof attempt.model === "string" ? { model: attempt.model } : {}),
@@ -186,7 +232,12 @@ async function runBusinessOutcome(
         });
         if (providerFailures.length > 100) providerFailures.shift();
       }
-    },
+  };
+  const result = await generateWorkflow({
+    prompt: benchmarkCase.prompt,
+    nodeCatalog: getExecutableNodeCatalog(),
+    mode: "registry",
+    onProviderAttempt,
     gatewayGenerateStructured: async (requestArgs: {
       task: "workflow_generation" | "workflow_schema_repair";
       stage: "business_outcome" | "schema_repair";
@@ -204,6 +255,7 @@ async function runBusinessOutcome(
         ...contextFor(operationId, deadlineAt),
         task: requestArgs.task,
         stage: requestArgs.stage,
+        onProviderAttempt,
       });
       model = response.model;
       inputTokens += response.usage.inputTokens;
@@ -222,10 +274,31 @@ async function runBusinessOutcome(
   }
   const validation = validateRegisteredSteps(result.registrySteps);
   if (!validation.steps || validation.steps.length !== result.registrySteps.length) {
-    throw new Error("AI_BENCHMARK_REGISTERED_STEP_VALIDATION_FAILED");
+    const reason = !validation.error ? "registered_step_validation_failed"
+      : validation.error.includes("Unknown registry operation") ? "unknown_registry_operation"
+        : validation.error.startsWith("Invalid input for registry step") ? "invalid_registered_input"
+          : validation.error.includes("exactly one trigger") ? "invalid_trigger_topology"
+            : validation.error.includes("unique IDs") ? "invalid_step_shape"
+              : "registered_step_validation_failed";
+    providerFailures.push({
+      model: model || undefined,
+      errorCode: "AI_UNSAFE_WORKFLOW",
+      providerReason: reason,
+      stage: "registered_step_validation",
+    });
+    throw new AIProviderError({
+      provider: provider.id,
+      code: "AI_UNSAFE_WORKFLOW",
+      message: "Generated registered steps failed server-side operation validation.",
+    });
   }
   const graded = benchmarkCase.grade({ registrySteps: result.registrySteps, edges: result.edges });
-  const costUsd = costForUsage(provider.id, model || (env.GROQ_AI_MODEL || env.CLOUDFLARE_AI_MODEL || ""), inputTokens, outputTokens);
+  const costUsd = costForProviderAttempts(usageByModel, {
+    provider: provider.id,
+    model: model || (env.GROQ_AI_MODEL || env.CLOUDFLARE_AI_MODEL || ""),
+    inputTokens,
+    outputTokens,
+  });
   return {
     observation: {
       ...graded,
@@ -313,11 +386,22 @@ export async function POST(request: NextRequest) {
   const providerFailures: SafeProviderFailure[] = [];
   const circuitStore = new SupabaseCircuitBreakerStore(workspaceId);
   const outcomes = await mapLimit(cases, 4, async (benchmarkCase) => {
+    const sampleStartedAt = Date.now();
     try {
       return await runBusinessOutcome(provider, env, benchmarkCase, workspaceId, circuitStore, providerFailures);
-    } catch {
+    } catch (caught) {
+      const errorCode = caught instanceof AIProviderError ? caught.code : "AI_BENCHMARK_SAMPLE_FAILED";
+      providerFailures.push({
+        model: selectedModel,
+        errorCode,
+        stage: "business_outcome",
+      });
+      if (providerFailures.length > 100) providerFailures.shift();
       return {
-        observation: { schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false, latencyMs: 8_500, costUsd: null } as Observation,
+        observation: {
+          schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false,
+          latencyMs: Math.max(0, Date.now() - sampleStartedAt), costUsd: null,
+        } as Observation,
         model: selectedModel, inputTokens: 0, outputTokens: 0, requestCount: 0,
       };
     }
@@ -398,6 +482,7 @@ export async function POST(request: NextRequest) {
     persisted,
     pricePerMillionTokens: pricing,
     pricingSource: pricing.source,
+    costBasis: "Provider-reported attempt cost when available; otherwise all observed provider-attempt tokens multiplied by the configured published model rate. This is not invoice reconciliation.",
     durationMs: Date.now() - started,
     customerCreditsCharged: 0,
     providerBilledBYOK: true,

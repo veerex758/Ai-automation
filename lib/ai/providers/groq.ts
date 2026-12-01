@@ -262,9 +262,9 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
         // Rexnora's envelope/schema validation remain authoritative.
         temperature: input.temperature ?? (isGPTOSS ? 0.6 : 0.2),
         max_completion_tokens: input.maxOutputTokens ?? 2200,
-        // Groq requires an explicit reasoning format when GPT-OSS uses JSON mode.
+        // GPT-OSS does not support reasoning_format; include_reasoning=false is its documented equivalent.
         response_format: { type: "json_object" },
-        ...(isGPTOSS ? { reasoning_format: "hidden" } : {}),
+        ...(isGPTOSS ? { include_reasoning: false } : {}),
         messages: messages({ ...input, systemPrompt: structuredInstructions }),
       }, context, input.model);
       try {

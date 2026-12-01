@@ -1365,7 +1365,8 @@ test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict loc
   }, context);
   assert.equal(sent?.temperature, 0.6);
   assert.deepEqual(sent?.response_format, { type: "json_object" });
-  assert.equal(sent?.reasoning_format, "hidden");
+  assert.equal(sent?.include_reasoning, false);
+  assert.equal(sent?.reasoning_format, undefined);
   const messages = sent?.messages as Array<{ role: string; content: string }>;
   assert.match(messages[0].content, /exactly one valid JSON object/i);
   assert.equal(result.output && typeof result.output, "object");
@@ -1603,7 +1604,7 @@ test("provider measures the exact serialized body and blocks over-budget request
     temperature: 0.6,
     max_completion_tokens: 2_200,
     response_format: { type: "json_object" },
-    reasoning_format: "hidden",
+    include_reasoning: false,
     messages: [{
       role: "system",
       content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
@@ -1639,4 +1640,151 @@ test("provider success telemetry includes exact request size, token estimate and
   assert.ok((attempt?.estimatedInputTokens ?? 0) > 0);
   assert.equal(attempt?.contextWindowTokens, 131_072);
   assert.ok((attempt?.maxSafeInputTokens ?? 0) < 131_072);
+});
+
+test("Groq GPT-OSS keeps JSON Object Mode and omits unsupported reasoning_format", async () => {
+  let requestBody: Record<string, unknown> | undefined;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"registrySteps":[],"edges":[]}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const result = await provider.generateStructured({ prompt: "Return JSON.", maxOutputTokens: 100 }, context);
+  assert.deepEqual(result.output, { registrySteps: [], edges: [] });
+  assert.deepEqual(requestBody?.response_format, { type: "json_object" });
+  assert.equal(requestBody?.include_reasoning, false);
+  assert.equal(requestBody?.reasoning_format, undefined);
+  assert.equal(requestBody?.temperature, 0.6);
+  const messages = requestBody?.messages as Array<{ role: string; content: string }>;
+  assert.match(messages[0].content, /Return exactly one valid JSON object/);
+});
+
+test("Groq retries one immediately retryable 429 once and then recovers", async () => {
+  let calls = 0;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return new Response(JSON.stringify({ error: { message: "rate limited", type: "rate_limit_error" } }), {
+        status: 429, headers: { "Retry-After": "0", "Content-Type": "application/json" },
+      });
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 9, completion_tokens: 2, total_tokens: 11 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const registry = new AIProviderRegistry();
+  registry.register(provider);
+  const gateway = createAIGateway(registry, {
+    NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b",
+    AI_PRIMARY_PROVIDER: "groq", AI_FAILOVER_ORDER: "",
+  }, new InMemoryCircuitBreakerStore());
+  const deadlineAt = Date.now() + 5_000;
+  const result = await gateway.generateStructured({ prompt: "Return JSON.", maxOutputTokens: 100 }, {
+    ...context,
+    attemptBudget: { remainingProviderAttempts: 3, totalProviderAttempts: 0, maxProviderAttempts: 3, maxAttemptsPerProvider: 2, deadlineAt },
+    deadlineAt,
+  });
+  assert.deepEqual(result.output, { ok: true });
+  assert.equal(calls, 2);
+});
+
+test("Groq does not sleep through a long Retry-After or issue repeated 429 requests", async () => {
+  let calls = 0;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "rate limited", type: "rate_limit_error" } }), {
+        status: 429, headers: { "Retry-After": "5", "Content-Type": "application/json" },
+      });
+    },
+  });
+  const registry = new AIProviderRegistry();
+  registry.register(provider);
+  const gateway = createAIGateway(registry, {
+    NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b",
+    AI_PRIMARY_PROVIDER: "groq", AI_FAILOVER_ORDER: "",
+  }, new InMemoryCircuitBreakerStore());
+  const deadlineAt = Date.now() + 5_000;
+  await assert.rejects(gateway.generateText({ prompt: "Test." }, {
+    ...context,
+    attemptBudget: { remainingProviderAttempts: 3, totalProviderAttempts: 0, maxProviderAttempts: 3, maxAttemptsPerProvider: 2, deadlineAt },
+    deadlineAt,
+  }), (error: unknown) => error instanceof AIProviderError && error.code === "AI_RATE_LIMITED");
+  assert.equal(calls, 1);
+});
+
+test("Cloudflare rejects an oversized business-outcome prompt before network I/O", async () => {
+  let calls = 0;
+  const diagnostics: Array<{ status?: number; errorCode?: string }> = [];
+  const provider = createCloudflareProvider({
+    env: {
+      NODE_ENV: "test",
+      CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+      CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+      CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    },
+    fetchImpl: async () => {
+      calls += 1;
+      return fakeFetch({ choices: [{ message: { content: '{"ok":true}' } }] })();
+    },
+  });
+  await assert.rejects(provider.generateStructured({
+    systemPrompt: "x".repeat(100_000), prompt: "Create the workflow.", maxOutputTokens: 1_000,
+  }, {
+    ...context,
+    onProviderAttempt: (attempt) => diagnostics.push({ status: attempt.status, errorCode: attempt.errorCode }),
+  }), (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE");
+  assert.equal(calls, 0);
+  assert.deepEqual(diagnostics, [{ status: 413, errorCode: "AI_REQUEST_TOO_LARGE" }]);
+});
+
+test("Cloudflare HTTP 413 is not retried against the same oversized request", async () => {
+  let calls = 0;
+  const cloudflareEnv = {
+    NODE_ENV: "test",
+    CLOUDFLARE_ACCOUNT_ID: "c".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+    CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  };
+  const registry = new AIProviderRegistry();
+  registry.register(createCloudflareProvider({
+    env: cloudflareEnv,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "request body too large" } }), {
+        status: 413, headers: { "Content-Type": "application/json" },
+      });
+    },
+  }));
+  const gateway = createAIGateway(registry, {
+    ...cloudflareEnv,
+    AI_PRIMARY_PROVIDER: "cloudflare",
+    AI_FAILOVER_ORDER: "",
+    AI_AUTO_FALLBACK_ENABLED: "false",
+  }, new InMemoryCircuitBreakerStore());
+  const deadlineAt = Date.now() + 5_000;
+  await assert.rejects(
+    gateway.generateStructured(
+      { systemPrompt: "Compact business outcome planner.", prompt: "Create a safe two-step plan.", maxOutputTokens: 100 },
+      {
+        ...context,
+        stage: "business_outcome",
+        attemptBudget: {
+          remainingProviderAttempts: 3, totalProviderAttempts: 0,
+          maxProviderAttempts: 3, maxAttemptsPerProvider: 3, deadlineAt,
+        },
+        deadlineAt,
+      },
+    ),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE",
+  );
+  assert.equal(calls, 1);
 });

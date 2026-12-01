@@ -74,16 +74,26 @@ const extractions: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
   };
 });
 
-const graphSystem = "Return only JSON shaped {registrySteps:[{id,nodeId,operationId,kind,input}],edges:[{id,source,target,label}]}. Make a connected acyclic graph with exactly one trigger, valid unique step IDs, and edges that reference existing steps. Do not add explanations or extra top-level fields.";
+const graphSystem = "Return only JSON shaped {registrySteps:[{id,nodeId,operationId,kind,input}],edges:[{id,source,target,label}]}. Use only exact registered node and operation IDs. Make one connected acyclic graph with exactly one trigger first, valid unique step IDs, schema-valid inputs, and edges that reference existing steps. Do not add explanations or extra top-level fields.";
 const graphCases: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
   const n = i + 1;
   const area = ["Lekki", "Yaba", "Ikeja", "Ajah", "Ikoyi"][i % 5];
   const recipient = "ops+" + n + "@example.test";
+  const eventId = "evt-" + n;
+  const eventType = "property.enquiry.received";
+  const receivedAt = "2026-12-01T00:00:00.000Z";
+  const leadPayload = { leadId: "lead-" + n, preferredArea: area, budgetUsd: 180_000 + n * 23_500 };
+  const emailText = "Review the new " + area + " lead " + n + ".";
   const expected = {
     registrySteps: [
-      { id: "trigger-" + n, nodeId: "webhook", operationId: "receive_event", kind: "trigger", input: {} },
-      { id: "notify-" + n, nodeId: "email", operationId: "send_email", kind: "action",
-        input: { to: recipient, subject: "New property enquiry", body: "Review the new " + area + " lead " + n + "." } },
+      {
+        id: "trigger-" + n, nodeId: "webhooks", operationId: "receive_event", kind: "trigger",
+        input: { eventId, eventType, receivedAt, payload: leadPayload },
+      },
+      {
+        id: "notify-" + n, nodeId: "email", operationId: "send_email", kind: "action",
+        input: { to: recipient, subject: "New property enquiry", text: emailText },
+      },
     ],
     edges: [{ id: "edge-" + n, source: "trigger-" + n, target: "notify-" + n, label: "next" }],
   };
@@ -91,9 +101,11 @@ const graphCases: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
     id: "workflow-generation-" + n, task: "workflow_generation", mode: "structured",
     systemPrompt: graphSystem,
     prompt: "Create a minimal two-step workflow draft for property enquiry " + n + " in " + area +
-      ". Use a webhook trigger with nodeId webhook and operationId receive_event, followed by an email action with nodeId email and operationId send_email. Send to " +
-      recipient + " with subject New property enquiry and body Review the new " + area + " lead " + n +
-      ". Use the exact step IDs trigger-" + n + " and notify-" + n + " and connect the trigger to the email step with one next edge. Inputs must match those facts.",
+      ". First use the registered webhook trigger nodeId webhooks and operationId receive_event. Its input must contain eventId " + eventId +
+      ", eventType " + eventType + ", receivedAt " + receivedAt + ", and payload " + JSON.stringify(leadPayload) +
+      ". Then use the registered email action nodeId email and operationId send_email. Its input must contain to " + recipient +
+      ", subject New property enquiry, and text " + emailText +
+      ". Use step IDs trigger-" + n + " and notify-" + n + ", and connect the trigger to the email action with one next edge. The email input field is text, not body.",
     expected,
     grade: (output) => {
       const x = record(output);
@@ -106,6 +118,15 @@ const graphCases: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
         typeof s.operationId === "string" && (s.kind === "trigger" || s.kind === "action") &&
         !!record(s.input));
       const edgeValid = edges.length >= 1 && edges.every((e) => !!e && ids.includes(e.source) && ids.includes(e.target));
+      const trigger = steps.find((s) => s?.id === "trigger-" + n);
+      const triggerInput = record(trigger?.input);
+      const triggerPayload = record(triggerInput?.payload);
+      const triggerValid = trigger?.nodeId === "webhooks" && trigger?.operationId === "receive_event" &&
+        triggerInput?.eventId === eventId && triggerInput?.eventType === eventType &&
+        triggerInput?.receivedAt === receivedAt &&
+        triggerPayload?.leadId === leadPayload.leadId &&
+        triggerPayload?.preferredArea === area &&
+        triggerPayload?.budgetUsd === leadPayload.budgetUsd;
       const triggerId = steps.find((s) => s?.kind === "trigger")?.id;
       const reachable = new Set<unknown>([triggerId]);
       for (let pass = 0; pass < steps.length; pass += 1) {
@@ -130,12 +151,19 @@ const graphCases: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
       const action = steps.find((s) => s?.id === "notify-" + n);
       const actionInput = record(action?.input);
       const exactAction = action?.nodeId === "email" && action?.operationId === "send_email" &&
-        actionInput?.to === recipient && actionInput?.subject === "New property enquiry";
-      const edge = edges.some((e) => e?.source === "trigger-" + n && e?.target === "notify-" + n);
+        actionInput?.to === recipient && actionInput?.subject === "New property enquiry" &&
+        actionInput?.text === emailText && !("body" in (actionInput ?? {}));
+      const edge = edges.some((e) => e?.source === "trigger-" + n && e?.target === "notify-" + n && e?.label === "next");
+      const exactStructure = steps.length === 2 && steps[0]?.id === "trigger-" + n &&
+        steps[1]?.id === "notify-" + n && edges.length === 1;
       const valid = !!x && Object.keys(x).every((key) => key === "registrySteps" || key === "edges") &&
-        Array.isArray(x.registrySteps) && Array.isArray(x.edges) && unique && oneTrigger && fieldsValid && edgeValid && connected;
-      return { schemaValid: valid, taskCorrect: valid && exactAction && edge,
-        workflowGraphCorrectness: valid && exactAction && edge };
+        Array.isArray(x.registrySteps) && Array.isArray(x.edges) && unique && oneTrigger && fieldsValid &&
+        edgeValid && connected && exactStructure;
+      return {
+        schemaValid: valid && triggerValid && exactAction,
+        taskCorrect: valid && triggerValid && exactAction && edge,
+        workflowGraphCorrectness: valid && triggerValid && exactAction && edge,
+      };
     },
   };
 });

@@ -186,7 +186,16 @@ export async function POST(request: NextRequest) {
     }
     const validated = validateRegisteredSteps(generated.registrySteps);
     if (!validated.steps || validated.steps.length !== generated.registrySteps.length) {
-      throw new Error("AI_UNSAFE_WORKFLOW");
+      const reason = !validated.error ? "registered_step_validation_failed"
+        : validated.error.includes("Unknown registry operation") ? "unknown_registry_operation"
+          : validated.error.startsWith("Invalid input for registry step") ? "invalid_registered_input"
+            : validated.error.includes("exactly one trigger") ? "invalid_trigger_topology"
+              : validated.error.includes("unique IDs") ? "invalid_step_shape"
+                : "registered_step_validation_failed";
+      const failure = new Error("AI_UNSAFE_WORKFLOW") as Error & { code: string; providerReason: string };
+      failure.code = "AI_UNSAFE_WORKFLOW";
+      failure.providerReason = reason;
+      throw failure;
     }
     if (!Array.isArray(generated.edges) || generated.edges.length > 90) {
       throw new Error("AI_UNSAFE_WORKFLOW");

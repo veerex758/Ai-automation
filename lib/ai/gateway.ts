@@ -160,6 +160,11 @@ function retryPolicyForProvider(provider: AIProviderId) {
     // next qualified provider. Never spend the operation deadline retrying it.
     return { ...DEFAULT_AI_RETRY_POLICY, maxAttempts: 1, maxRateLimitRetries: 0, baseDelayMs: 0, maxInlineWaitMs: 0 };
   }
+  if (provider === "groq") {
+    // One short 429 retry at most. Respect Retry-After only when it fits inside
+    // this budget; otherwise hand control back to the gateway for safe routing.
+    return { ...DEFAULT_AI_RETRY_POLICY, maxAttempts: 2, maxRateLimitRetries: 1, baseDelayMs: 250, maxInlineWaitMs: 1_000 };
+  }
   return DEFAULT_AI_RETRY_POLICY;
 }
 

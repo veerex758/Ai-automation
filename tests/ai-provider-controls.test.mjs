@@ -236,12 +236,13 @@ test("Cloudflare receives one bounded attempt and cannot consume the workflow ge
   assert.match(gateway, /retryPolicyForProvider\(provider\.id\)/);
 });
 
-test("Groq GPT-OSS structured output supplies hidden reasoning format and keeps local strict JSON validation", () => {
+test("Groq GPT-OSS structured output disables reasoning with the supported flag and keeps strict JSON validation", () => {
   const groq = read("lib/ai/providers/groq.ts");
   assert.match(groq, /gpt-oss-\(\?:20b\|120b\)/i);
   assert.match(groq, /Return exactly one valid JSON object/);
   assert.match(groq, /response_format: \{ type: "json_object" \}/);
-  assert.match(groq, /isGPTOSS \? \{ reasoning_format: "hidden" \} : \{\}/);
+  assert.match(groq, /isGPTOSS \? \{ include_reasoning: false \} : \{\}/);
+  assert.doesNotMatch(groq, /reasoning_format: "hidden"/);
   assert.match(groq, /parseStructuredJson<T>\(content\.text, "groq", input\.validate\)/);
   assert.match(groq, /temperature: input\.temperature \?\? \(isGPTOSS \? 0\.6 : 0\.2\)/);
 });
@@ -270,6 +271,11 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /providerFailures: providerFailures\.slice\(0, 20\)/);
   assert.doesNotMatch(route, /providerMessage: attempt|rawMessage|prompt: attempt/);
   assert.match(route, /costForUsage/);
+  assert.match(route, /costForProviderAttempts/);
+  assert.match(route, /usageByModel = new Map/);
+  assert.match(route, /attempt\.providerCostUsd/);
+  assert.match(route, /onProviderAttempt,\s*\}\);/);
+  assert.match(route, /costBasis: "Provider-reported attempt cost/);
   assert.match(route, /customerCreditsCharged: 0/);
   assert.doesNotMatch(route, /reserve_ai_generation_usage|consume_ai_generation_usage|release_ai_generation_usage/);
   assert.match(page, /Run 20-sample qualification/);
