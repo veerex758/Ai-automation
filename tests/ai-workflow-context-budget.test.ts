@@ -97,7 +97,6 @@ for (const candidate of providers) {
               candidate.model,
               serialized,
               maxOutputTokens,
-              candidate.provider === "groq" ? 131_072 : undefined,
             ),
           }];
         },
