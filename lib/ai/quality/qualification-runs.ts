@@ -46,6 +46,15 @@ export class AIProviderQualificationRunStore {
 
   async findActive(workspaceId: string, provider: AIProviderId): Promise<QualificationRunRow | null> {
     const client = await this.client();
+    const now = new Date().toISOString();
+    const { error: expiryError } = await client.from("ai_provider_qualification_runs")
+      .update({ status: "failed", lease_token: null, lease_until: null, updated_at: now, completed_at: now })
+      .eq("workspace_id", workspaceId)
+      .eq("provider", provider)
+      .in("status", ["queued", "running"])
+      .lte("expires_at", now);
+    if (expiryError) throw new Error("AI_QUALIFICATION_RUN_EXPIRY_CLEANUP_FAILED");
+
     const { data, error } = await client.from("ai_provider_qualification_runs")
       .select("*")
       .eq("workspace_id", workspaceId)
