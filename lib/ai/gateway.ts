@@ -157,11 +157,18 @@ function providerContext(
   };
 }
 
-function retryPolicyForProvider(provider: AIProviderId) {
+function retryPolicyForProvider(provider: AIProviderId, qualificationProbe = false) {
   if (provider === "cloudflare") {
-    // One bounded attempt, then immediately hand control to the next qualified
-    // provider. Normal generation is capped at 9s; qualification may opt into 25s.
-    return { ...DEFAULT_AI_RETRY_POLICY, maxAttempts: 1, maxRateLimitRetries: 0, baseDelayMs: 0, maxInlineWaitMs: 0 };
+    // Normal generation makes one bounded attempt, then immediately hands
+    // control to the next qualified provider. Qualification gets one retry
+    // only to test recovery from its deliberately injected transient failure.
+    return {
+      ...DEFAULT_AI_RETRY_POLICY,
+      maxAttempts: qualificationProbe ? 2 : 1,
+      maxRateLimitRetries: 0,
+      baseDelayMs: 0,
+      maxInlineWaitMs: 0,
+    };
   }
   if (provider === "groq") {
     // One short 429 retry at most. Respect Retry-After only when it fits inside
@@ -434,7 +441,7 @@ export function createAIGateway(
               provider.id,
               providerContext(context, provider.id, providerFallback),
               (attemptContext) => invokeWithCircuit(selectedModel, attemptContext),
-              retryPolicyForProvider(provider.id),
+              retryPolicyForProvider(provider.id, context.qualificationProbe === true),
             );
           }
         } catch (caught) {
