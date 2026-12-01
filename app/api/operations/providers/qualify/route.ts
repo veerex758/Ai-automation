@@ -72,6 +72,8 @@ type SafeProviderFailure = {
   stage?: string;
   requestBytes?: number;
   estimatedInputTokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
   retryAfterMs?: number;
   validationIssues?: Array<{ path: string; code: string }>;
 };
@@ -83,6 +85,12 @@ type Observation = {
   latencyMs: number;
   costUsd: number | null;
   recoveryProbeSucceeded?: boolean;
+  providerUsage?: {
+    observedAt: string;
+    inputTokens: number;
+    outputTokens: number;
+    requests: number;
+  };
 };
 
 function json(body: unknown, status = 200) {
@@ -237,6 +245,8 @@ async function runBusinessOutcome(
           ...(attempt.stage ? { stage: attempt.stage } : {}),
           ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
           ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
+          ...(Number.isSafeInteger(attempt.inputTokens) ? { inputTokens: attempt.inputTokens } : {}),
+          ...(Number.isSafeInteger(attempt.outputTokens) ? { outputTokens: attempt.outputTokens } : {}),
           ...(Number.isSafeInteger(attempt.retryAfterMs) ? { retryAfterMs: attempt.retryAfterMs } : {}),
           ...(attempt.validationIssues?.length ? { validationIssues: attempt.validationIssues.slice(0, 8) } : {}),
         });
@@ -736,7 +746,8 @@ export async function POST(request: NextRequest) {
         code?: unknown; message?: unknown; status?: unknown; providerStatus?: unknown;
         providerParam?: unknown; providerMessageCategory?: unknown; providerMessageCode?: unknown;
         providerReason?: unknown; providerRequestId?: unknown; providerModel?: unknown;
-        requestBytes?: unknown; estimatedInputTokens?: unknown; retryAfterMs?: unknown;
+        requestBytes?: unknown; estimatedInputTokens?: unknown;
+        inputTokens?: unknown; outputTokens?: unknown; retryAfterMs?: unknown;
         validationIssues?: unknown;
       }
       : {};
@@ -765,6 +776,8 @@ export async function POST(request: NextRequest) {
       ...(typeof value.providerRequestId === "string" ? { providerRequestId: value.providerRequestId } : {}),
       ...(Number.isSafeInteger(value.requestBytes) ? { requestBytes: Number(value.requestBytes) } : {}),
       ...(Number.isSafeInteger(value.estimatedInputTokens) ? { estimatedInputTokens: Number(value.estimatedInputTokens) } : {}),
+      ...(Number.isSafeInteger(value.inputTokens) ? { inputTokens: Number(value.inputTokens) } : {}),
+      ...(Number.isSafeInteger(value.outputTokens) ? { outputTokens: Number(value.outputTokens) } : {}),
       ...(Number.isSafeInteger(value.retryAfterMs) ? { retryAfterMs: Number(value.retryAfterMs) } : {}),
       ...(validationIssues?.length ? { validationIssues } : {}),
       stage,
@@ -775,6 +788,7 @@ export async function POST(request: NextRequest) {
 
   const runSample = async (benchmarkCase: AIQualityCase): Promise<SampleResult> => {
     const sampleStartedAt = Date.now();
+    const sampleFailureStart = newProviderFailures.length;
     try {
       return await runBusinessOutcome(
         provider, env, benchmarkCase, workspaceId,
@@ -782,27 +796,53 @@ export async function POST(request: NextRequest) {
         newPromptBudgetMeasurements, false, qualificationDeadlineAt,
       );
     } catch (caught) {
-      recordSafeFailure(caught, selectedModel, "business_outcome");
+      recordSafeFailure(caught, selectedModel, "sample_failure");
+      const attempts = newProviderFailures.slice(sampleFailureStart)
+        .filter((failure) => failure.stage === "business_outcome" || failure.stage === "schema_repair");
       return {
         observation: {
           schemaValid: false, taskCorrect: false, workflowGraphCorrectness: false,
           latencyMs: Math.max(0, Date.now() - sampleStartedAt), costUsd: null,
+          providerUsage: {
+            observedAt: new Date().toISOString(),
+            inputTokens: attempts.reduce((sum, failure) => sum + (failure.inputTokens ?? 0), 0),
+            outputTokens: attempts.reduce((sum, failure) => sum + (failure.outputTokens ?? 0), 0),
+            requests: attempts.length,
+          },
         },
-        model: selectedModel, inputTokens: 0, outputTokens: 0, requestCount: 0,
+        model: selectedModel,
+        inputTokens: attempts.reduce((sum, failure) => sum + (failure.inputTokens ?? 0), 0),
+        outputTokens: attempts.reduce((sum, failure) => sum + (failure.outputTokens ?? 0), 0),
+        requestCount: attempts.length,
       };
     }
   };
 
-  const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<boolean> => {
+  const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<{
+    success: boolean; inputTokens: number; outputTokens: number; requestCount: number;
+  }> => {
+    const recoveryFailureStart = newProviderFailures.length;
     try {
-      await runBusinessOutcome(
+      const result = await runBusinessOutcome(
         provider, env, benchmarkCase, workspaceId, new InMemoryCircuitBreakerStore(),
         newProviderFailures, newPromptBudgetMeasurements, true, qualificationDeadlineAt,
       );
-      return true;
+      return {
+        success: true,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        requestCount: result.requestCount,
+      };
     } catch (recoveryFailure) {
       recordSafeFailure(recoveryFailure, selectedModel, "recovery_probe");
-      return false;
+      const attempts = newProviderFailures.slice(recoveryFailureStart)
+        .filter((failure) => failure.stage === "business_outcome" || failure.stage === "schema_repair");
+      return {
+        success: false,
+        inputTokens: attempts.reduce((sum, failure) => sum + (failure.inputTokens ?? 0), 0),
+        outputTokens: attempts.reduce((sum, failure) => sum + (failure.outputTokens ?? 0), 0),
+        requestCount: attempts.length,
+      };
     }
   };
 
@@ -815,23 +855,39 @@ export async function POST(request: NextRequest) {
   // and three recovery probes are resumed by the authenticated dashboard.
   if (nextSampleIndex < cases.length) {
     const sample = await runSample(cases[nextSampleIndex]!);
-    addedObservations.push(sample.observation);
+    const providerUsage = sample.observation.providerUsage ?? {
+      observedAt: new Date().toISOString(),
+      inputTokens: sample.inputTokens,
+      outputTokens: sample.outputTokens,
+      requests: sample.requestCount,
+    };
+    addedObservations.push({ ...sample.observation, providerUsage });
     nextSampleIndex += 1;
   } else if (nextRecoveryCount < 3) {
-    const recoverySucceeded = await runRecoveryProbe(cases[nextRecoveryCount]!);
-    addedRecoveryResults.push(recoverySucceeded);
+    const recovery = await runRecoveryProbe(cases[nextRecoveryCount]!);
+    addedRecoveryResults.push(recovery.success);
     addedObservations.push({
       schemaValid: null,
       taskCorrect: false,
       latencyMs: 0,
       costUsd: null,
-      recoveryProbeSucceeded: recoverySucceeded,
+      recoveryProbeSucceeded: recovery.success,
+      providerUsage: {
+        observedAt: new Date().toISOString(),
+        inputTokens: recovery.inputTokens,
+        outputTokens: recovery.outputTokens,
+        requests: recovery.requestCount,
+      },
     });
     nextRecoveryCount += 1;
   }
 
   const allFailures = [...storedFailures, ...newProviderFailures];
-  const schedule = getQualificationSchedule(providerId, allFailures, env);
+  const combinedObservationsForScheduling = [...observations, ...addedObservations];
+  const usageWindow = combinedObservationsForScheduling.flatMap((observation) =>
+    observation.providerUsage ? [observation.providerUsage] : []
+  );
+  const schedule = getQualificationSchedule(providerId, allFailures, usageWindow, env);
   const complete = nextSampleIndex === cases.length && nextRecoveryCount === 3;
   const nextAllowedAt = complete ? null : new Date(Date.now() + schedule.delayMs).toISOString();
 
