@@ -95,11 +95,12 @@ export async function POST(request: NextRequest) {
     systemPrompt: string;
     prompt: string;
     maxOutputTokens: number;
+    task?: "workflow_generation" | "workflow_schema_repair";
   }) => {
     if (!gatewayForRequest) throw new Error("AI_PROVIDER_SETTINGS_UNAVAILABLE");
     return gatewayForRequest.getRequestBudgets(
       args,
-      { task: "workflow_generation" },
+      { task: args.task ?? "workflow_generation" },
     );
   };
   const onPromptMeasure = (measurement: {
@@ -423,6 +424,8 @@ export async function POST(request: NextRequest) {
           nodeCatalog,
           onProviderAttempt,
           gatewayGenerateStructured,
+          getRequestBudgets,
+          onPromptMeasure,
         }) as Array<{ id: string; input: Record<string, unknown> }>;
       } catch (repairError) {
         const status = repairError && typeof repairError === "object" && "providerStatus" in repairError
