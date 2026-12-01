@@ -145,6 +145,7 @@ for (const candidate of providers) {
       if (scenario.starterType === "real_estate") {
         assert.match(capturedRequest.systemPrompt, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
         assert.match(capturedRequest.systemPrompt, /timestamped recorded consent/);
+        assert.match(capturedRequest.systemPrompt, /WhatsApp is optional: include at most one/);
         assert.match(
           capturedRequest.systemPrompt,
           new RegExp("selected CRM provider is " + scenario.crmProvider),
@@ -762,4 +763,37 @@ test("workflow planner schema and validator agree on the strict registry envelop
   assert.equal((caught as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
   const issues = (caught as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
   assert.ok(issues.some((issue) => issue.path === "registrySteps" && issue.code === "too_small"));
+
+  let malformedStep: unknown;
+  try {
+    validateWorkflowPlannerEnvelope({
+      registrySteps: [{
+        id: "start", nodeId: "manual", operationId: "start",
+        kind: "trigger", input: {}, inventedField: true,
+      }],
+      edges: [],
+    }, "registry", "cloudflare");
+  } catch (error) {
+    malformedStep = error;
+  }
+  assert.ok(malformedStep instanceof Error);
+  assert.equal((malformedStep as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+  const malformedIssues = (malformedStep as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+  assert.ok(malformedIssues.some((issue) => issue.path === "registrySteps.0" && issue.code === "unrecognized_keys"));
+
+  let malformedEdge: unknown;
+  try {
+    validateWorkflowPlannerEnvelope({
+      registrySteps: [{
+        id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {},
+      }],
+      edges: [{ id: "bad", source: "start", target: "missing", label: "sideways" }],
+    }, "registry", "cloudflare");
+  } catch (error) {
+    malformedEdge = error;
+  }
+  assert.ok(malformedEdge instanceof Error);
+  assert.equal((malformedEdge as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+  const edgeIssues = (malformedEdge as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+  assert.ok(edgeIssues.some((issue) => issue.path === "edges.0.label" && issue.code === "invalid_value"));
 });
