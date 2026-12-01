@@ -15,6 +15,26 @@ const providers = [
   { provider: "cloudflare" as const, model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 ] as const;
 
+function serializeProviderRequest(
+  provider: typeof providers[number]["provider"],
+  model: string,
+  request: AIStructuredRequest<unknown>,
+): string {
+  const adapter = provider === "gemini"
+    ? createGeminiProvider({ env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" } })
+    : provider === "groq"
+      ? createGroqProvider({ env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" } })
+      : createCloudflareProvider({
+        env: {
+          NODE_ENV: "test",
+          CLOUDFLARE_API_TOKEN: "test-token",
+          CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+        },
+      });
+  assert.equal(typeof adapter.serializeStructuredRequest, "function");
+  return adapter.serializeStructuredRequest!(request, model);
+}
+
 const planner = {
   registrySteps: [
     { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
@@ -24,8 +44,22 @@ const planner = {
 
 for (const candidate of providers) {
   for (const scenario of [
-    { name: "normal", starterType: "", prompt: "When a new customer enquiry arrives, qualify it, route it for approval and notify the assigned team." },
-    { name: "real-estate starter", starterType: "real_estate", prompt: "Qualify new buyer enquiries, check WhatsApp consent, notify the agency and sync the verified contact to Pipedrive." },
+    {
+      name: "normal",
+      starterType: "",
+      crmProvider: "pipedrive",
+      prompt: "When a new customer enquiry arrives, qualify it, route it for approval and notify the assigned team.",
+    },
+    ...([
+      { crmProvider: "pipedrive", label: "Pipedrive" },
+      { crmProvider: "zoho_crm", label: "Zoho CRM" },
+      { crmProvider: "freshsales", label: "Freshsales" },
+    ] as const).map((crm) => ({
+      name: "real-estate starter (" + crm.label + ")",
+      starterType: "real_estate",
+      crmProvider: crm.crmProvider,
+      prompt: "Qualify new buyer enquiries, check WhatsApp consent, notify the agency and sync the verified contact to " + crm.label + ".",
+    })),
   ]) {
     test("real executable catalog fits " + candidate.provider + " for " + scenario.name, async () => {
       const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
@@ -43,19 +77,17 @@ for (const candidate of providers) {
         nodeCatalog,
         mode: "registry",
         starterType: scenario.starterType,
-        crmProvider: "pipedrive",
+        crmProvider: scenario.crmProvider,
         env: { NODE_ENV: "test" },
         getRequestBudgets: ({ systemPrompt, prompt, maxOutputTokens }: {
           systemPrompt: string;
           prompt: string;
           maxOutputTokens: number;
         }) => {
-          const serialized = JSON.stringify({
-            model: candidate.model,
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: prompt },
-            ],
+          const serialized = serializeProviderRequest(candidate.provider, candidate.model, {
+            systemPrompt,
+            prompt,
+            maxOutputTokens,
           });
           return [{
             provider: candidate.provider,
@@ -102,7 +134,18 @@ for (const candidate of providers) {
       if (scenario.starterType === "real_estate") {
         assert.match(selectedRequest.systemPrompt, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
         assert.match(selectedRequest.systemPrompt, /timestamped recorded consent/);
-        assert.match(selectedRequest.systemPrompt, /selected CRM provider is pipedrive/);
+        assert.match(
+          selectedRequest.systemPrompt,
+          new RegExp("selected CRM provider is " + scenario.crmProvider),
+        );
+        assert.ok(
+          selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"search_contacts"'),
+          "the selected CRM search schema must be included in the measured request",
+        );
+        assert.ok(
+          selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"execute"'),
+          "the selected CRM create schema must be included in the measured request",
+        );
       }
     });
   }
