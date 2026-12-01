@@ -218,6 +218,7 @@ async function runBusinessOutcome(
         inputTokens: Number.isSafeInteger(attempt.inputTokens) ? Math.max(0, attempt.inputTokens ?? 0) : 0,
         outputTokens: Number.isSafeInteger(attempt.outputTokens) ? Math.max(0, attempt.outputTokens ?? 0) : 0,
         requests: 1,
+        ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
         ...(typeof attempt.status === "number" ? { status: attempt.status } : {}),
         ...(attempt.errorCode ? { errorCode: attempt.errorCode } : {}),
         ...(Number.isSafeInteger(attempt.retryAfterMs) ? { retryAfterMs: attempt.retryAfterMs } : {}),
