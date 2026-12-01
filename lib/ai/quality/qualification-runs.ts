@@ -44,6 +44,21 @@ export class AIProviderQualificationRunStore {
     return data as QualificationRunRow;
   }
 
+  async findActive(workspaceId: string, provider: AIProviderId): Promise<QualificationRunRow | null> {
+    const client = await this.client();
+    const { data, error } = await client.from("ai_provider_qualification_runs")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("provider", provider)
+      .in("status", ["queued", "running"])
+      .gt("expires_at", new Date().toISOString())
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error("AI_QUALIFICATION_RUN_LOOKUP_FAILED");
+    return data ? data as QualificationRunRow : null;
+  }
+
   async claim(runId: string, workspaceId: string): Promise<QualificationRunRow | null> {
     const client = await this.client();
     const { data, error } = await client.rpc("claim_ai_provider_qualification_run", {
