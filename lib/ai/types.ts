@@ -105,6 +105,8 @@ export type AIRequestContext = {
   /** Gateway-managed attempt metadata; provider adapters must not change the operation ID. */
   providerAttempt?: number;
   fallbackUsed?: boolean;
+  /** Internal provider qualification probes may use a longer timeout; user generation remains tightly bounded. */
+  qualificationProbe?: boolean;
   /** Providers blocked by a shared circuit breaker for this request. */
   excludedProviders?: AIProviderId[];
   /** Receives provider/model/status and normalized usage counters only; never include prompts or response bodies. */
