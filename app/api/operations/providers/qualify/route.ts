@@ -377,7 +377,42 @@ async function runBusinessOutcome(
   if (!("registrySteps" in result) || !Array.isArray(result.registrySteps) || !Array.isArray(result.edges)) {
     throw new Error("AI_BENCHMARK_PLANNER_DID_NOT_RETURN_A_GRAPH");
   }
-  const validation = validateRegisteredSteps(result.registrySteps);
+  let validation = validateRegisteredSteps(result.registrySteps);
+  let schemaRepairAttempted = (result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true;
+  if (!validation.steps && !schemaRepairAttempted && validation.invalidStepIds?.length) {
+    schemaRepairAttempted = true;
+    const invalidIds = new Set(validation.invalidStepIds);
+    const invalidSteps = (result.registrySteps as Array<Record<string, unknown>>)
+      .filter((step) => typeof step.id === "string" && invalidIds.has(step.id))
+      .map((step) => ({ ...step, validationIssues: validation.validationIssues ?? [] }));
+    const repairs = await repairRegistryStepInputs({
+      prompt: benchmarkCase.prompt,
+      invalidSteps,
+      nodeCatalog,
+      onProviderAttempt,
+      gatewayGenerateStructured,
+      getRequestBudgets,
+      onPromptMeasure: (measurement: {
+        pass: string; systemPromptBytes: number;
+        requestBudgets: Array<Record<string, unknown>>;
+        fitsAtLeastOneModel: boolean;
+      }) => {
+        if (promptBudgetMeasurements.length < 200) promptBudgetMeasurements.push({
+          provider: provider.id, pass: measurement.pass,
+          systemPromptBytes: measurement.systemPromptBytes,
+          requestBudgets: measurement.requestBudgets,
+          fitsAtLeastOneModel: measurement.fitsAtLeastOneModel,
+        });
+      },
+    });
+    const repairsById = new Map((repairs as Array<{ id: string; input: Record<string, unknown> }>)
+      .map((repair) => [repair.id, repair.input] as const));
+    for (const step of result.registrySteps as Array<Record<string, unknown>>) {
+      const repaired = typeof step.id === "string" ? repairsById.get(step.id) : undefined;
+      if (repaired) step.input = repaired;
+    }
+    validation = validateRegisteredSteps(result.registrySteps);
+  }
   if (!validation.steps || validation.steps.length !== result.registrySteps.length) {
     const reason = !validation.error ? "registered_step_validation_failed"
       : validation.error.includes("Unknown registry operation") ? "unknown_registry_operation"
@@ -390,6 +425,7 @@ async function runBusinessOutcome(
       code: "AI_UNSAFE_WORKFLOW",
       providerModel: model || undefined,
       providerReason: reason,
+      validationIssues: validation.validationIssues,
       message: "Generated registered steps failed server-side operation validation.",
     });
   }
