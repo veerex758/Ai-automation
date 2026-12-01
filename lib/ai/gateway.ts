@@ -542,7 +542,6 @@ export function createAIGateway(
               model,
               serializedRequest,
               outputTokenBudget,
-              getProviderRateLimitTokens(route.provider.id, model, env),
             ),
           });
         }
