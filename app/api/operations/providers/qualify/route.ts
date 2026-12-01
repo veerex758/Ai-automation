@@ -6,7 +6,7 @@ import { AIProviderRegistry, createDefaultAIProviderRegistry } from "@/lib/ai/re
 import { createAIGateway } from "@/lib/ai/gateway";
 import { InMemoryCircuitBreakerStore, SupabaseCircuitBreakerStore, type ProviderCircuitBreakerStore } from "@/lib/ai/circuit-breaker";
 import { AIProviderError } from "@/lib/ai/errors";
-import { generateWorkflow } from "@/lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, repairRegistryStepInputs } from "@/lib/workflows/ai-workflow-generator.cjs";
 import { getExecutableNodeCatalog } from "@/nodes/registry";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
@@ -233,42 +233,77 @@ async function runBusinessOutcome(
         if (providerFailures.length > 100) providerFailures.shift();
       }
   };
+  const nodeCatalog = getExecutableNodeCatalog();
+  const sharedContext = contextFor(operationId, deadlineAt);
+  const gatewayGenerateStructured = async (requestArgs: {
+    task: "workflow_generation" | "workflow_schema_repair";
+    stage: "business_outcome" | "schema_repair";
+    systemPrompt: string;
+    prompt: string;
+  }) => {
+    const response = await gateway.generateStructured({
+      systemPrompt: requestArgs.systemPrompt,
+      prompt: requestArgs.prompt,
+      maxOutputTokens: 2_200,
+      ...(requestArgs.task === "workflow_generation"
+        ? { validate: (value: unknown, selectedProvider) => validateWorkflowPlannerEnvelope(value, "registry", selectedProvider || provider.id) }
+        : {}),
+    }, {
+      ...sharedContext,
+      task: requestArgs.task,
+      stage: requestArgs.stage,
+      onProviderAttempt,
+    });
+    model = response.model;
+    inputTokens += response.usage.inputTokens;
+    outputTokens += response.usage.outputTokens;
+    return {
+      parsed: response.output,
+      modelUsed: response.model,
+      fallbackUsed: response.fallbackUsed,
+      usage: response.usage,
+    };
+  };
+  const getRequestBudgets = (args: {
+    task?: "workflow_generation" | "workflow_schema_repair";
+    systemPrompt: string;
+    prompt: string;
+    maxOutputTokens: number;
+  }) => gateway.getRequestBudgets(
+    args,
+    { task: args.task ?? "workflow_generation" },
+  );
+
   const result = await generateWorkflow({
     prompt: benchmarkCase.prompt,
-    nodeCatalog: getExecutableNodeCatalog(),
+    nodeCatalog,
     mode: "registry",
     onProviderAttempt,
-    gatewayGenerateStructured: async (requestArgs: {
-      task: "workflow_generation" | "workflow_schema_repair";
-      stage: "business_outcome" | "schema_repair";
-      systemPrompt: string;
-      prompt: string;
-    }) => {
-      const response = await gateway.generateStructured({
-        systemPrompt: requestArgs.systemPrompt,
-        prompt: requestArgs.prompt,
-        maxOutputTokens: 2_200,
-        ...(requestArgs.task === "workflow_generation"
-          ? { validate: (value: unknown, selectedProvider) => validateWorkflowPlannerEnvelope(value, "registry", selectedProvider || provider.id) }
-          : {}),
-      }, {
-        ...contextFor(operationId, deadlineAt),
-        task: requestArgs.task,
-        stage: requestArgs.stage,
-        onProviderAttempt,
-      });
-      model = response.model;
-      inputTokens += response.usage.inputTokens;
-      outputTokens += response.usage.outputTokens;
-      return {
-        parsed: response.output,
-        modelUsed: response.model,
-        fallbackUsed: response.fallbackUsed,
-        usage: response.usage,
-      };
-    },
+    gatewayGenerateStructured,
+    getRequestBudgets,
   });
-
+  if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
+    const invalidSteps = result.registrySteps.map((step) => ({
+      ...step,
+      validationIssues: [{ path: "", code: "schema_completion_required" }],
+    }));
+    const repairs = await repairRegistryStepInputs({
+      prompt: benchmarkCase.prompt,
+      invalidSteps,
+      nodeCatalog,
+      onProviderAttempt,
+      gatewayGenerateStructured,
+      getRequestBudgets,
+    });
+    const repairsById = new Map(repairs.map((repair) => [repair.id, repair.input]));
+    if (repairsById.size !== result.registrySteps.length ||
+        result.registrySteps.some((step) => !repairsById.has(step.id))) {
+      throw new Error("AI_SCHEMA_REPAIR_INVALID_RESPONSE");
+    }
+    for (const step of result.registrySteps) {
+      step.input = repairsById.get(step.id);
+    }
+  }
   if (!("registrySteps" in result) || !Array.isArray(result.registrySteps) || !Array.isArray(result.edges)) {
     throw new Error("AI_BENCHMARK_PLANNER_DID_NOT_RETURN_A_GRAPH");
   }
