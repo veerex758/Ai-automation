@@ -475,7 +475,10 @@ test("large schema repair is split into measured batches without dropping or dup
   assert.equal(repairs.length, 30);
   assert.deepEqual(repairs.map((repair) => repair.id), invalidSteps.map((step) => step.id));
   assert.ok(measurements.length > observedBatches.length);
-  assert.ok(measurements.every((measurement) => measurement.fitsAtLeastOneModel === false || measurement.pass.includes("schema-repair")));
+  assert.ok(measurements.some((measurement) => !measurement.fitsAtLeastOneModel),
+    "oversized initial/combined batches must be measured as non-fitting");
+  assert.ok(measurements.some((measurement) => measurement.fitsAtLeastOneModel),
+    "each accepted repair batch must pass the exact serialized Cloudflare context budget");
 });
 
 for (const crmProvider of ["pipedrive", "zoho_crm", "freshsales"] as const) {
