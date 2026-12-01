@@ -265,12 +265,12 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /gemini\/gemini-3\.5-flash-lite/);
   assert.match(route, /inputUsdPer1MTokens: 0\.30/);
   assert.match(route, /outputUsdPer1MTokens: 2\.50/);
-  assert.match(route, /baseEnv\.GEMINI_AI_MODEL \|\| "gemini-3\.8-flash"/);
-  assert.match(route, /baseEnv\.GEMINI_FALLBACK_MODEL \|\| "gemini-3\.5-flash-lite"/);
-  assert.match(route, /AI_QUALIFICATION_MODEL_NOT_CONFIGURED/);
-  assert.match(route, /gemini\/gemini-3\.5-flash-lite/);
-  assert.match(route, /inputUsdPer1MTokens: 0\.30/);
-  assert.match(route, /outputUsdPer1MTokens: 2\.50/);
+  assert.match(route, /\[GEMINI_AI_MODEL\]: selectedModel/);
+  assert.match(route, /AI_QUALIFICATION_MODEL_MISMATCH/);
+  assert.match(route, /requestedModel \|\| configuredModels\[0\]/);
+  assert.match(route, /input\.model !== undefined/);
+  assert.match(read("app/api/operations/providers/config/route.ts"), /qualificationModelsFor/);
+
   assert.match(route, /getAIQualityCases\("workflow_generation"\)/);
   assert.match(route, /cases\.length !== 20/);
   assert.match(route, /firstWaveJobs/);
