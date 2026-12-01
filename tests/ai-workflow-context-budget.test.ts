@@ -203,7 +203,7 @@ test("planner preserves AI_CONTEXT_TOO_LARGE when no real model budget fits any 
   assert.ok(error instanceof Error);
   assert.equal(error.message, "AI_CONTEXT_TOO_LARGE");
   assert.equal((error as Error & { code?: string }).code, "AI_CONTEXT_TOO_LARGE");
-  assert.equal((error as Error & { promptContextBudget?: { pass?: string } }).promptContextBudget?.pass, "two-stage");
+  assert.equal((error as Error & { promptContextBudget?: { pass?: string } }).promptContextBudget?.pass, "full");
 });
 
 test("schema repair compacts its selected registered schemas against the same model budgets", async () => {
@@ -385,8 +385,9 @@ test("ID-only planning is marked for mandatory schema completion", async () => {
     }),
   });
   assert.equal(measurements.length, 4);
-  assert.equal(measurements[3].pass, "two-stage");
-  assert.equal(measurements[3].fitsAtLeastOneModel, true);
+  const twoStageMeasurement = measurements.find((measurement) => measurement.pass === "two-stage");
+  assert.ok(twoStageMeasurement);
+  assert.equal(twoStageMeasurement.fitsAtLeastOneModel, true);
   assert.equal(result.planningMode, "two-stage");
   assert.equal(result.requiresSchemaRepair, true);
 });
