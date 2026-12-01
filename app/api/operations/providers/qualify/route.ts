@@ -620,27 +620,6 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const modelSelectionEnv = providerId === "gemini"
-    ? { GEMINI_AI_MODEL: selectedModel }
-    : providerId === "groq"
-      ? { GROQ_AI_MODEL: selectedModel }
-      : { CLOUDFLARE_AI_MODEL: selectedModel };
-  const env = {
-    ...baseEnv,
-    ...modelSelectionEnv,
-    NODE_ENV: "production",
-    AI_PRIMARY_PROVIDER: providerId,
-    AI_AUTO_FALLBACK_ENABLED: "false",
-    AI_FAILOVER_ORDER: "",
-    AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION: "false",
-  };
-  const registry = createDefaultAIProviderRegistry(env);
-  const provider = registry.get(providerId);
-  if (!provider?.isConfigured()) {
-    try { await releaseClaim(run.next_allowed_at); } catch { /* preserve original configuration error */ }
-    return json({ errorCode: "AI_NOT_CONFIGURED", error: "The verified workspace provider key is not available.", customerCreditsCharged: 0 }, 409);
-  }
-
   type SampleResult = {
     observation: Observation;
     model: string;
