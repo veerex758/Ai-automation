@@ -80,6 +80,8 @@ type QualificationResult = {
     stage?: string;
     requestBytes?: number;
     estimatedInputTokens?: number;
+    retryAfterMs?: number;
+    validationIssues?: Array<{ path: string; code: string }>;
   }>;
   metrics?: {
     taskAccuracy: number;
@@ -435,6 +437,7 @@ export default function AIProviderHealthPage(){
         const result=qualificationResults[key];
         return <div key={key} className="ai-provider-qualification-model">
          <div><span>{model}</span><strong>{qualifying===key?"Running":result?.eligible?"Qualified":result?.success?"Not qualified":"Not tested"}</strong></div>
+         {result?.complete===false&&result.progress&&<small>Progress {result.progress.samplesCompleted}/{result.progress.totalSamples} samples · {result.progress.recoveryCompleted}/{result.progress.totalRecoverySamples} recovery probes{result.waitMs? " · next sample in "+Math.ceil(result.waitMs/1000)+"s":""}</small>}
          {result?.metrics&&<small>Accuracy {percent(result.metrics.taskAccuracy)} · Schema {percent(result.metrics.schemaValidRate)} · Graph {percent(result.metrics.workflowGraphCorrectness)} · Recovery {percent(result.metrics.recoveryRate)} · p95 {fmt(Math.round(result.metrics.p95LatencyMs))} ms · Cost {result.metrics.costPerSuccessfulOperationUsd===null?"unknown":"$"+result.metrics.costPerSuccessfulOperationUsd.toFixed(4)}</small>}
          {qualificationErrors[key]&&<p className="operations-error" role="alert">{qualificationErrors[key]}</p>}
          {result?.providerFailures?.slice(0,3).map((failure,index)=><small key={index}>{failure.model??model}{failure.status?" · HTTP "+failure.status:""}{failure.errorCode?" · "+failure.errorCode:""}</small>)}
@@ -457,6 +460,7 @@ export default function AIProviderHealthPage(){
        </span>
       </div>
       {qualificationErrors[id]&&<p className="operations-error" role="alert">{qualificationErrors[id]}</p>}
+      {result?.complete===false&&result.progress&&<p className="ai-provider-help">Qualification progress: {result.progress.samplesCompleted}/{result.progress.totalSamples} samples · {result.progress.recoveryCompleted}/{result.progress.totalRecoverySamples} recovery probes{result.waitMs? " · next sample in "+Math.ceil(result.waitMs/1000)+"s":""}. Progress is saved; retrying resumes this run.</p>}
       {result?.metrics&&<div className="ai-provider-facts">
        <div><span>Task accuracy</span><strong>{percent(result.metrics.taskAccuracy)}</strong></div>
        <div><span>Schema validity</span><strong>{percent(result.metrics.schemaValidRate)}</strong></div>
@@ -470,7 +474,8 @@ export default function AIProviderHealthPage(){
        {result.providerFailures.slice(0,5).map((failure,index)=><p key={index}>
         {failure.model??id}{failure.status?" · HTTP "+failure.status:""}{failure.providerParam?" · parameter "+failure.providerParam:""}
         {failure.providerMessageCode?" · "+failure.providerMessageCode:""}{failure.errorCode?" · "+failure.errorCode:""}
-        {failure.requestBytes?" · "+fmt(failure.requestBytes)+" bytes":""}
+        {failure.requestBytes?" · "+fmt(failure.requestBytes)+" bytes":""}{failure.retryAfterMs?" · retry after "+Math.ceil(failure.retryAfterMs/1000)+"s":""}
+        {failure.validationIssues?.length?" · "+failure.validationIssues.map(issue=>issue.path+":"+issue.code).join(", "):""}
        </p>)}
       </div>:null}
       {result?.reasons?.length? <p className="ai-provider-reasons">Qualification failed: {result.reasons.join(", ")}</p>:null}
