@@ -118,6 +118,16 @@ begin
     and r.lease_token = p_lease_token
     and r.status = 'running'
     and r.next_sample_index = p_expected_sample_index
+    and p_next_sample_index between r.next_sample_index and r.next_sample_index + 1
+    and p_recovery_count between r.recovery_count and r.recovery_count + 1
+    and (p_next_sample_index - r.next_sample_index) +
+        (p_recovery_count - r.recovery_count) <= 1
+    and jsonb_array_length(coalesce(p_observations, '[]'::jsonb)) =
+        (p_next_sample_index - r.next_sample_index) +
+        (p_recovery_count - r.recovery_count)
+    and jsonb_array_length(coalesce(p_recovery_results, '[]'::jsonb)) =
+        (p_recovery_count - r.recovery_count)
+    and (p_recovery_count = r.recovery_count or r.next_sample_index = 20)
     and r.expires_at > now()
   returning r.* into v_row;
 
