@@ -17,6 +17,7 @@ function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIReques
     estimatedInputTokens: budget.estimatedInputTokens,
     ...(budget.contextWindowTokens !== undefined ? { contextWindowTokens: budget.contextWindowTokens } : {}),
     ...(budget.maxSafeInputTokens !== undefined ? { maxSafeInputTokens: budget.maxSafeInputTokens } : {}),
+    ...(budget.contextUtilizationLimit !== undefined ? { contextUtilizationLimit: budget.contextUtilizationLimit } : {}),
   };
 }
 
@@ -68,7 +69,12 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     const fallbackUsed = context.fallbackUsed === true;
     const serializedBody = JSON.stringify({ model, ...body });
     const outputTokenBudget = typeof body.max_completion_tokens === "number" ? body.max_completion_tokens as number : 2200;
-    const requestBudget = measureSerializedAIRequest("groq", model, serializedBody, outputTokenBudget);
+    const requestBudget = measureSerializedAIRequest(
+      "groq",
+      model,
+      serializedBody,
+      outputTokenBudget,
+    );
     const sizingFields = requestBudgetFields(requestBudget);
     let timedOut = false;
     let attemptReported = false;
@@ -83,7 +89,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           code: "AI_REQUEST_TOO_LARGE",
           status: 413,
           providerModel: model,
-          message: "AI request exceeds the model safe context budget.",
+          message: "AI request exceeds the model's conservative safe input budget.",
         });
         reportAttempt(context, {
           provider: "groq", model, attempt, status: 413, stage: context.stage,

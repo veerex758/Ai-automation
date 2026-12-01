@@ -1186,8 +1186,9 @@ test("HTTP 200 malformed structured output does not open the provider availabili
 });
 
 
-test("Cloudflare gets one bounded 9-second attempt and leaves deadline for qualified failover", async () => {
+test("Cloudflare gets one bounded 12-second attempt and leaves deadline for qualified failover", async () => {
   let cloudflareCalls = 0;
+  let cloudflareTimeoutMs: number | undefined;
   let groqCalls = 0;
   const registry = new AIProviderRegistry();
   const cloudflare = createCloudflareProvider({
@@ -1211,7 +1212,16 @@ test("Cloudflare gets one bounded 9-second attempt and leaves deadline for quali
       return groq.generateStructured<T>(input, ctx);
     },
   };
-  registry.register(cloudflare);
+  registry.register({
+    ...cloudflare,
+    async generateStructured<T>(
+      input: import("../lib/ai/types").AIStructuredRequest<T>,
+      ctx: import("../lib/ai/types").AIRequestContext,
+    ): Promise<import("../lib/ai/types").AIResult<T>> {
+      cloudflareTimeoutMs = ctx.timeoutMs;
+      return cloudflare.generateStructured<T>(input, ctx);
+    },
+  });
   registry.register(wrappedGroq);
   const rows = qualifiedProviderRows([
     { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
@@ -1228,9 +1238,10 @@ test("Cloudflare gets one bounded 9-second attempt and leaves deadline for quali
     { ...context, timeoutMs: 20_000, stage: "business_outcome", attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 20_000 } },
   );
   assert.equal(cloudflareCalls, 1);
+  assert.equal(cloudflareTimeoutMs, 12_000);
   assert.equal(groqCalls, 1);
   assert.equal(result.provider, "groq");
-  assert.ok(Date.now() - started < 12_000);
+  assert.ok(Date.now() - started < 15_000);
 });
 
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
@@ -1533,7 +1544,13 @@ test("413 falls back only to a qualified alternate model whose known context can
 test("413 does not fan out when the alternate model's known context cannot fit the request", async () => {
   let groqCalls = 0;
   let cloudflareCalls = 0;
-  const groqEnv = { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" };
+  // This request fits Groq's conservative context budget but not Cloudflare's;
+  // the simulated upstream 413 must not fan out to the undersized alternate.
+  const groqEnv = {
+    NODE_ENV: "test",
+    GROQ_API_KEY: "test-groq-secret",
+    GROQ_AI_MODEL: "openai/gpt-oss-120b",
+  };
   const cloudflareEnv = {
     NODE_ENV: "test",
     CLOUDFLARE_ACCOUNT_ID: "b".repeat(32),

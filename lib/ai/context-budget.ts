@@ -18,13 +18,27 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
 };
 
 export const AI_CONTEXT_UTILIZATION_LIMIT = 0.82;
+export const GROQ_GPT_OSS_CONTEXT_UTILIZATION_LIMIT = 0.65;
 export const AI_CONTEXT_FIXED_SAFETY_TOKENS = 512;
+
+function getModelContextUtilizationLimit(provider: AIProviderId, model: string): number {
+  // Staging returned HTTP 413 for a 145KB GPT-OSS request estimated at ~102K
+  // input tokens despite the nominal 131K context window. Keep this model family
+  // below that observed failure point and let the planner select its compact
+  // or two-stage representation before dispatch.
+  if (provider === "groq" &&
+      (model === "openai/gpt-oss-120b" || model === "openai/gpt-oss-20b")) {
+    return GROQ_GPT_OSS_CONTEXT_UTILIZATION_LIMIT;
+  }
+  return AI_CONTEXT_UTILIZATION_LIMIT;
+}
 
 export type SerializedRequestBudget = {
   requestBytes: number;
   estimatedInputTokens: number;
   outputTokenBudget: number;
   contextWindowTokens?: number;
+  contextUtilizationLimit?: number;
   maxSafeInputTokens?: number;
   fitsContext: boolean;
 };
@@ -82,9 +96,10 @@ export function measureSerializedAIRequest(
     };
   }
 
+  const contextUtilizationLimit = getModelContextUtilizationLimit(provider, model);
   const maxSafeInputTokens = Math.max(
     0,
-    Math.floor(contextWindowTokens * AI_CONTEXT_UTILIZATION_LIMIT) -
+    Math.floor(contextWindowTokens * contextUtilizationLimit) -
       Math.max(0, outputTokenBudget) -
       AI_CONTEXT_FIXED_SAFETY_TOKENS,
   );
@@ -93,6 +108,7 @@ export function measureSerializedAIRequest(
     estimatedInputTokens,
     outputTokenBudget,
     contextWindowTokens,
+    contextUtilizationLimit,
     maxSafeInputTokens,
     fitsContext: estimatedInputTokens <= maxSafeInputTokens,
   };
@@ -111,9 +127,10 @@ export function modelCanFitRequest(
       !Number.isSafeInteger(maxOutputTokens) ||
       estimatedInputTokens < 0 ||
       maxOutputTokens < 0) return false;
+  const contextUtilizationLimit = getModelContextUtilizationLimit(provider, model);
   const maxSafeInputTokens = Math.max(
     0,
-    Math.floor(contextWindowTokens * AI_CONTEXT_UTILIZATION_LIMIT) -
+    Math.floor(contextWindowTokens * contextUtilizationLimit) -
       maxOutputTokens -
       AI_CONTEXT_FIXED_SAFETY_TOKENS,
   );

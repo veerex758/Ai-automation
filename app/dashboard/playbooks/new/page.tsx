@@ -135,13 +135,31 @@ export default function NewPlaybookPage() {
       const requiredActionsPresent =
         hasStep("gemini", "qualify_real_estate_lead", "action") &&
         hasStep("if", "evaluate", "action") &&
-        hasStep("email", "send_email", "action") &&
-        hasStep("whatsapp_business", "send_template", "action");
-      if (!hasIntake || !requiredActionsPresent || selectedCrmSteps.length !== 2 ||
-          crmSteps.length !== 2 || crmSearchIndex < 0 || crmCreateIndex <= crmSearchIndex) {
+        hasStep("email", "send_email", "action");
+      const whatsappSteps = generated.registrySteps.filter((step) => step.nodeId === "whatsapp_business");
+      const optionalWhatsAppValid = whatsappSteps.length === 0 ||
+        (whatsappSteps.length === 1 && whatsappSteps[0].kind === "action" &&
+          whatsappSteps[0].operationId === "send_template");
+      const missingRequirements: string[] = [];
+      if (!hasIntake) missingRequirements.push("an intake trigger");
+      if (!hasStep("gemini", "qualify_real_estate_lead", "action")) {
+        missingRequirements.push("Gemini real-estate qualification");
+      }
+      if (!hasStep("if", "evaluate", "action")) missingRequirements.push("an IF rule");
+      if (!hasStep("email", "send_email", "action")) missingRequirements.push("the approved agency email action");
+      if (!optionalWhatsAppValid) {
+        missingRequirements.push("at most one whatsapp_business.send_template action (or omit WhatsApp)");
+      }
+      if (selectedCrmSteps.length !== 2 || crmSteps.length !== 2 ||
+          crmSearchIndex < 0 || crmCreateIndex <= crmSearchIndex) {
+        missingRequirements.push(
+          selectedCrmProvider.replaceAll("_", " ") + " exact-email search followed by contact creation"
+        );
+      }
+      if (!requiredActionsPresent || missingRequirements.length > 0) {
         throw new Error(
-          "The real-estate starter is incomplete. It must include an intake trigger, Gemini qualification, an IF rule, approved agency email, an optional consent-gated WhatsApp template, and " +
-          selectedCrmProvider.replaceAll("_", " ") + " exact-email search followed by contact creation. No draft was saved; generate it again."
+          "The real-estate starter is incomplete. Missing or invalid: " + missingRequirements.join(", ") +
+          ". WhatsApp is optional; when included, it must use the approved consent-gated template action. No draft was saved."
         );
       }
       const generatedRules = generated.definition.nodes

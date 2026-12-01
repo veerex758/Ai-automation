@@ -92,7 +92,12 @@ for (const candidate of providers) {
           return [{
             provider: candidate.provider,
             model: candidate.model,
-            ...measureSerializedAIRequest(candidate.provider, candidate.model, serialized, maxOutputTokens),
+            ...measureSerializedAIRequest(
+              candidate.provider,
+              candidate.model,
+              serialized,
+              maxOutputTokens,
+            ),
           }];
         },
         onPromptMeasure: (measurement: typeof measurements[number]) => {
@@ -639,4 +644,53 @@ test("provider adapters reject unverified model IDs before network dispatch", as
     );
     assert.deepEqual(attempts, [{ errorCode: "AI_REQUEST_TOO_LARGE", status: 413 }]);
   }
+});
+
+
+test("Groq GPT-OSS uses a conservative context budget after the staging 413", () => {
+  const model = "openai/gpt-oss-120b";
+  const small = measureSerializedAIRequest(
+    "groq",
+    model,
+    JSON.stringify({ prompt: "Create a safe workflow." }),
+    2200,
+  );
+  assert.equal(small.contextWindowTokens, 131_072);
+  assert.equal(small.contextUtilizationLimit, 0.65);
+  assert.equal(small.maxSafeInputTokens, 82_484);
+  assert.equal(small.fitsContext, true);
+
+  const oversized = measureSerializedAIRequest(
+    "groq",
+    model,
+    JSON.stringify({ prompt: "x".repeat(245_000) }),
+    2200,
+  );
+  assert.ok(oversized.estimatedInputTokens > 82_484);
+  assert.equal(oversized.fitsContext, false,
+    "a prompt near the previous ~102K estimate must compact before Groq dispatch");
+});
+
+test("Groq adapter blocks prompts outside the conservative GPT-OSS budget before network dispatch", async () => {
+  let dispatched = false;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-key", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      dispatched = true;
+      throw new Error("Groq must not receive an over-budget planner request");
+    },
+  });
+  const error = await provider.generateStructured({
+    systemPrompt: "Safe workflow planner.",
+    prompt: "x".repeat(245_000),
+    maxOutputTokens: 2200,
+  }, {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "groq-context-preflight-test",
+  }).then(() => null).catch((caught: unknown) => caught);
+
+  assert.ok(error instanceof Error);
+  assert.equal((error as Error & { code?: string }).code, "AI_REQUEST_TOO_LARGE");
+  assert.equal(dispatched, false);
 });
