@@ -695,14 +695,6 @@ export async function POST(request: NextRequest) {
     }, 409);
   }
 
-  // Recheck persisted provider usage before dispatch. A single request larger
-  // than the configured soft TPM cannot be made safe by waiting for old calls
-  // to expire, so pause the run until its provider-specific soft budget changes.
-  const priorUsageWindow = observations.flatMap((observation) => observation.providerAttempts ?? []);
-  const priorScheduleFailures = storedFailures.filter((failure) =>
-    failure.stage !== "sample_failure" && failure.stage !== "recovery_probe"
-  );
-  const priorSchedule = getQualificationSchedule(providerId, priorScheduleFailures, priorUsageWindow, env);
   const releaseClaim = async (nextAllowedAt: string | null) => runStore.append({
     runId: run.id,
     workspaceId,
@@ -716,29 +708,6 @@ export async function POST(request: NextRequest) {
     promptBudgetMeasurements: [],
     nextAllowedAt,
   });
-
-  if (priorSchedule.requestExceedsSoftTokenLimit) {
-    try { await releaseClaim(null); } catch {
-      return json({ errorCode: "AI_QUALIFICATION_RUN_APPEND_FAILED", error: "Could not release the qualification lease after its soft TPM preflight.", runId: run.id, customerCreditsCharged: 0 }, 503);
-    }
-    return json({
-      errorCode: "AI_QUALIFICATION_SOFT_TPM_EXCEEDED",
-      error: "The recent provider-reported request size exceeds Rexnora's configured soft tokens-per-minute budget for this provider. No further provider request was dispatched. Adjust the provider-specific AI_QUALIFICATION_*_SOFT_TOKENS_PER_MINUTE setting to match the actual key tier, then resume this run.",
-      status: "blocked",
-      runId: run.id,
-      provider: providerId,
-      model: selectedModel,
-      scheduler: priorSchedule,
-      progress: {
-        samplesCompleted: run.next_sample_index,
-        totalSamples: 20,
-        recoveryCompleted: run.recovery_count,
-        totalRecoverySamples: 3,
-      },
-      customerCreditsCharged: 0,
-      providerBilledBYOK: true,
-    }, 409);
-  }
 
   const started = Date.now();
   const qualificationDeadlineAt = started + 52_000;
@@ -772,6 +741,37 @@ export async function POST(request: NextRequest) {
       customerCreditsCharged: 0,
       providerBilledBYOK: true,
     });
+  }
+
+  // Recheck persisted provider usage before dispatch. A single request larger
+  // than the configured soft TPM cannot be made safe by waiting for old calls
+  // to expire, so pause the run until its provider-specific soft budget changes.
+  const priorUsageWindow = observations.flatMap((observation) => observation.providerAttempts ?? []);
+  const priorScheduleFailures = storedFailures.filter((failure) =>
+    failure.stage !== "sample_failure" && failure.stage !== "recovery_probe"
+  );
+  const priorSchedule = getQualificationSchedule(providerId, priorScheduleFailures, priorUsageWindow, env);
+  if (priorSchedule.requestExceedsSoftTokenLimit) {
+    try { await releaseClaim(null); } catch {
+      return json({ errorCode: "AI_QUALIFICATION_RUN_APPEND_FAILED", error: "Could not release the qualification lease after its soft TPM preflight.", runId: run.id, customerCreditsCharged: 0 }, 503);
+    }
+    return json({
+      errorCode: "AI_QUALIFICATION_SOFT_TPM_EXCEEDED",
+      error: "The recent provider-reported request size exceeds Rexnora's configured soft tokens-per-minute budget for this provider. No further provider request was dispatched. Adjust the provider-specific AI_QUALIFICATION_*_SOFT_TOKENS_PER_MINUTE setting to match the actual key tier, then resume this run.",
+      status: "blocked",
+      runId: run.id,
+      provider: providerId,
+      model: selectedModel,
+      scheduler: priorSchedule,
+      progress: {
+        samplesCompleted: run.next_sample_index,
+        totalSamples: 20,
+        recoveryCompleted: run.recovery_count,
+        totalRecoverySamples: 3,
+      },
+      customerCreditsCharged: 0,
+      providerBilledBYOK: true,
+    }, 409);
   }
 
   type SampleResult = {
