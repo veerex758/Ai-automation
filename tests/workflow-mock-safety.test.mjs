@@ -23,6 +23,7 @@ test("connected checks use only registered credential probes, including Google r
   assert.match(panel, /\/api\/integrations\/workspace\/resend\/test/);
   assert.match(panel, /\/api\/integrations\/google\/connections/);
   assert.match(panel, /Rexnora has no registered read-only credential check/);
+  assert.match(panel, /node\.type === "trigger" \|\| node\.type === "action"/);
   assert.doesNotMatch(panel, /READ_ONLY_TEST_PROVIDERS[\s\S]{0,100}["']http["']/);
 });
 
