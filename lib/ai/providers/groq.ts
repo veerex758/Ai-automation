@@ -17,6 +17,7 @@ function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIReques
     estimatedInputTokens: budget.estimatedInputTokens,
     ...(budget.contextWindowTokens !== undefined ? { contextWindowTokens: budget.contextWindowTokens } : {}),
     ...(budget.maxSafeInputTokens !== undefined ? { maxSafeInputTokens: budget.maxSafeInputTokens } : {}),
+    ...(budget.providerRequestTokenLimit !== undefined ? { providerRequestTokenLimit: budget.providerRequestTokenLimit } : {}),
   };
 }
 
