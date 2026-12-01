@@ -90,7 +90,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           code: "AI_REQUEST_TOO_LARGE",
           status: 413,
           providerModel: model,
-          message: "AI request exceeds the model safe context budget.",
+          message: "AI request exceeds the model context or configured account TPM budget.",
         });
         reportAttempt(context, {
           provider: "groq", model, attempt, status: 413, stage: context.stage,
