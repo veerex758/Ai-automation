@@ -11,6 +11,7 @@ export type QualificationProviderUsage = {
   inputTokens: number;
   outputTokens: number;
   requests: number;
+  estimatedInputTokens?: number;
   status?: number;
   errorCode?: string;
   retryAfterMs?: number;
@@ -117,7 +118,13 @@ export function getQualificationSchedule(
     const inputTokens = Number.isSafeInteger(entry.inputTokens) ? Math.max(0, entry.inputTokens) : 0;
     const outputTokens = Number.isSafeInteger(entry.outputTokens) ? Math.max(0, entry.outputTokens) : 0;
     const requests = Number.isSafeInteger(entry.requests) ? Math.max(0, entry.requests) : 0;
-    return [{ observedAt, tokens: inputTokens + outputTokens, requests }];
+    const actualTokens = inputTokens + outputTokens;
+    const forecastTokens = actualTokens > 0
+      ? actualTokens
+      : Number.isSafeInteger(entry.estimatedInputTokens)
+        ? Math.max(0, entry.estimatedInputTokens ?? 0)
+        : 0;
+    return [{ observedAt, tokens: actualTokens, forecastTokens, requests }];
   }).sort((a, b) => a.observedAt - b.observedAt);
   const recentUsage = validUsage.filter((entry) => nowMs - entry.observedAt < 60_000);
 
@@ -128,7 +135,7 @@ export function getQualificationSchedule(
   // events age out of the rolling window. Waiting clears prior TPM/RPM use; it
   // cannot make a single request larger than the configured soft TPM fit.
   const forecastUsage = validUsage.slice(-5);
-  const forecastTokens = forecastUsage.reduce((sum, entry) => sum + entry.tokens, 0);
+  const forecastTokens = forecastUsage.reduce((sum, entry) => sum + entry.forecastTokens, 0);
   const forecastRequests = forecastUsage.reduce((sum, entry) => sum + entry.requests, 0);
   const projectedTokensNextRequest = forecastRequests > 0
     ? Math.ceil(forecastTokens / forecastRequests)
