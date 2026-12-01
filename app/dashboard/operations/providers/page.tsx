@@ -57,6 +57,11 @@ type TestResult = {
 type CredentialInput = { apiKey: string; accountId: string; apiToken: string };
 type QualificationResult = {
   success?: boolean;
+  complete?: boolean;
+  status?: "queued" | "waiting" | "completed";
+  runId?: string;
+  waitMs?: number;
+  progress?: { samplesCompleted: number; totalSamples: number; recoveryCompleted: number; totalRecoverySamples: number; percent?: number };
   provider?: ProviderId;
   model?: string;
   sampleCount?: number;
@@ -205,16 +210,29 @@ export default function AIProviderHealthPage(){
   if(qualifying)return;
   const key=model?id+":"+model:id;
   setQualifying(key);setQualificationErrors(previous=>({...previous,[key]:""}));
+  let runId=qualificationResults[key]?.complete===false?qualificationResults[key]?.runId:undefined;
+  let payload:Record<string,string>={provider:id,...(model?{model}:{}),...(runId?{runId}:{})};
   try{
-   const r=await fetch("/api/operations/providers/qualify",{
-    method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({provider:id,...(model?{model}:{})}),
-   });
-   const d=await r.json() as QualificationResult;
-   setQualificationResults(previous=>({...previous,[key]:{...d,success:r.ok&&d.success===true}}));
-   if(!r.ok)setQualificationErrors(previous=>({...previous,[key]:d.error||d.errorCode||"Model qualification failed."}));
+   let completed:QualificationResult|undefined;
+   for(let requestIndex=0;requestIndex<30;requestIndex++){
+    const r=await fetch("/api/operations/providers/qualify",{
+     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),
+    });
+    const d=await r.json() as QualificationResult;
+    if(!r.ok)throw new Error(d.error||d.errorCode||"Model qualification failed.");
+    if(d.runId)runId=d.runId;
+    setQualificationResults(previous=>({...previous,[key]:{...d,success:false,complete:d.complete===true}}));
+    if(d.complete===true){completed=d;break;}
+    if(!runId)throw new Error("Qualification run did not return a resumable run ID.");
+    payload={provider:id,...(model?{model}:{}),runId};
+    const waitMs=Math.max(0,Math.min(120_000,Number(d.waitMs)||0));
+    if(waitMs>0)await new Promise(resolve=>setTimeout(resolve,waitMs));
+   }
+   if(!completed)throw new Error("Qualification is still resumable. Retry this model to continue from its saved progress.");
+   setQualificationResults(previous=>({...previous,[key]:{...completed,success:true,complete:true}}));
    await loadHealth();await loadConfig();
   }catch(e){
+   if(runId)setQualificationResults(previous=>({...previous,[key]:{...previous[key],runId,complete:false}}));
    setQualificationErrors(previous=>({...previous,[key]:e instanceof Error?e.message:"Could not complete model qualification."}));
   }finally{
    setQualifying(null);
