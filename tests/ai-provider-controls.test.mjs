@@ -237,7 +237,7 @@ test("Cloudflare receives one bounded attempt and cannot consume the workflow ge
   assert.match(gateway, /maxRateLimitRetries: qualificationProbe \? 1 : 0/);
   assert.match(gateway, /baseDelayMs: 1_000/);
   assert.match(gateway, /maxInlineWaitMs: 2_500/);
-  assert.match(gateway, /maxRateLimitRetries: 0/);
+  assert.match(gateway, /maxRateLimitRetries: qualificationProbe \? 1 : 0/);
   assert.match(gateway, /context\.qualificationProbe \? 25_000 : 12_000/);
   assert.match(gateway, /qualificationProbe \? 25_000 : 12_000/);
   assert.match(gateway, /retryPolicyForProvider\(provider\.id, context\.qualificationProbe === true\)/);
@@ -286,7 +286,7 @@ test("full model qualification runs the 20 real Business outcome samples plus th
   assert.match(route, /runStore\.claim\(/);
   assert.match(route, /runStore\.append\(/);
   assert.match(route, /getQualificationSchedule\(providerId, scheduleFailures, usageWindow, env\)/);
-  assert.match(route, /providerAttempts\.push/);
+  assert.match(route, /providerUsage\.push/);
   assert.match(route, /requestExceedsSoftTokenLimit/);
   assert.match(route, /AI_QUALIFICATION_SOFT_TPM_EXCEEDED/);
   assert.match(route, /run\.next_sample_index < cases\.length/);
