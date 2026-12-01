@@ -9,7 +9,7 @@ import { routeAIRequests } from "./router";
 import type { AIRoute } from "./router";
 import { claimProviderAttempt, DEFAULT_AI_RETRY_POLICY, withProviderRetries } from "./retry";
 import { EMPTY_AI_USAGE } from "./usage";
-import { measureSerializedAIRequest } from "./context-budget";
+import { getProviderRateLimitTokens, measureSerializedAIRequest } from "./context-budget";
 import type {
   AIRequestContext, AIResult, AITextRequest, AIStructuredRequest, AIToolRequest,
   AIToolOutput, AIProvider, AIProviderId,
@@ -314,6 +314,7 @@ export function createAIGateway(
             model,
             serializedBody,
             outputTokenBudget,
+            getProviderRateLimitTokens(provider.id, model, env),
           ).fitsContext;
         });
       }
@@ -536,7 +537,13 @@ export function createAIGateway(
             provider: route.provider.id,
             model,
             serializationExact: typeof route.provider.serializeStructuredRequest === "function",
-            ...measureSerializedAIRequest(route.provider.id, model, serializedRequest, outputTokenBudget),
+            ...measureSerializedAIRequest(
+              route.provider.id,
+              model,
+              serializedRequest,
+              outputTokenBudget,
+              getProviderRateLimitTokens(route.provider.id, model, env),
+            ),
           });
         }
       }
