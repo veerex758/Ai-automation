@@ -317,6 +317,18 @@ async function runBusinessOutcome(
       }
     },
   });
+  const expectedModel = provider.id === "gemini"
+    ? env.GEMINI_AI_MODEL
+    : provider.id === "groq"
+      ? env.GROQ_AI_MODEL
+      : env.CLOUDFLARE_AI_MODEL;
+  if (!expectedModel || !model || model !== expectedModel) {
+    throw new AIProviderError({
+      provider: provider.id,
+      code: "AI_QUALIFICATION_MODEL_MISMATCH",
+      message: "The benchmark did not execute the exact model selected for qualification.",
+    });
+  }
   if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
     type QualificationRegistryStep = {
       id: string;
@@ -487,8 +499,14 @@ export async function POST(request: NextRequest) {
       provider: providerId, model: selectedModel, customerCreditsCharged: 0,
     }, 409);
   }
+  const modelSelectionEnv = providerId === "gemini"
+    ? { GEMINI_AI_MODEL: selectedModel }
+    : providerId === "groq"
+      ? { GROQ_AI_MODEL: selectedModel }
+      : { CLOUDFLARE_AI_MODEL: selectedModel };
   const env = {
     ...baseEnv,
+    ...modelSelectionEnv,
     NODE_ENV: "production",
     AI_PRIMARY_PROVIDER: providerId,
     AI_AUTO_FALLBACK_ENABLED: "false",
