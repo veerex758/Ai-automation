@@ -1858,6 +1858,16 @@ test("qualification scheduler exponentially backs off repeated 429s and caps the
   assert.equal(repeated.delayMs, 120_000);
 });
 
+test("qualification scheduler resets a 429 streak after a different provider failure", () => {
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+    { status: 200, errorCode: "AI_UNSAFE_WORKFLOW" },
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+  ], {});
+  assert.equal(schedule.rateLimitStreak, 1);
+  assert.equal(schedule.delayMs, 30_000);
+});
+
 test("qualification scheduler accepts bounded provider-specific interval and 429 backoff overrides", () => {
   const schedule = getQualificationSchedule("groq", [
     { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 4_000 },
