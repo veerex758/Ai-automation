@@ -324,7 +324,7 @@ export function createAIGateway(
           code: "AI_REQUEST_TOO_LARGE",
           status: 413,
           providerModel: route.primaryModel,
-          message: "No configured model for this provider can fit the serialized AI request within its safe context budget.",
+          message: "No configured model for this provider can fit the serialized AI request within its context or configured account token budget.",
         });
         continue;
       }
