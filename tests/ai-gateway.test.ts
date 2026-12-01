@@ -19,8 +19,8 @@ import type { AIModelQualification, AIModelQualityStore } from "../lib/ai/qualit
 const env = {
   NODE_ENV: "test",
   GEMINI_API_KEY: "test-gemini-secret",
-  GEMINI_AI_MODEL: "gemini-test-model",
-  GEMINI_FALLBACK_MODEL: "gemini-test-fallback",
+  GEMINI_AI_MODEL: "gemini-3.8-flash",
+  GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
 };
 
 const context = {
@@ -52,7 +52,7 @@ test("workflow generator delegates to the gateway without reading provider crede
           registrySteps: [{ id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} }],
           edges: [],
         },
-        modelUsed: "gemini-test-model",
+        modelUsed: "gemini-3.8-flash",
         fallbackUsed: false,
         usage: { inputTokens: 7, outputTokens: 4, totalTokens: 11 },
       };
@@ -60,7 +60,7 @@ test("workflow generator delegates to the gateway without reading provider crede
   });
 
   assert.equal(receivedTask, "workflow_generation");
-  assert.equal(result.providerModelUsed, "gemini-test-model");
+  assert.equal(result.providerModelUsed, "gemini-3.8-flash");
   assert.deepEqual(result.providerUsage, { inputTokens: 7, outputTokens: 4, totalTokens: 11 });
   assert.equal(result.saved, false);
   assert.equal(result.executed, false);
@@ -89,7 +89,7 @@ test("Gemini adapter implements structured generation and normalizes usage", asy
 
   assert.deepEqual(result.output, { registrySteps: [{ id: "start" }], edges: [] });
   assert.equal(result.provider, "gemini");
-  assert.equal(result.model, "gemini-test-model");
+  assert.equal(result.model, "gemini-3.8-flash");
   assert.equal(result.requestId, "gemini-test-request");
   assert.equal(requestOperationId, context.operationId);
   assert.deepEqual(result.usage, { inputTokens: 11, outputTokens: 9, totalTokens: 20 });
@@ -270,8 +270,8 @@ test("default routing prefers configured Gemini and retains Groq as an alternate
   const registry = createDefaultAIProviderRegistry(env);
   const route = routeAIRequest("workflow_generation", registry, env);
   assert.equal(route.provider.id, "gemini");
-  assert.equal(route.primaryModel, "gemini-test-model");
-  assert.deepEqual(route.fallbackModels, ["gemini-test-fallback"]);
+  assert.equal(route.primaryModel, "gemini-3.8-flash");
+  assert.deepEqual(route.fallbackModels, ["gemini-3.5-flash-lite"]);
   assert.deepEqual(registry.list().map((provider) => provider.id), ["gemini", "groq", "cloudflare"]);
 });
 
@@ -382,7 +382,7 @@ test("one Gemini 503 attempt falls back to qualified Groq on the same logical op
     evaluatedAt: new Date().toISOString(),
   });
   const qualifications = [
-    qualify("gemini", "gemini-test-model", goodMetrics),
+    qualify("gemini", "gemini-3.8-flash", goodMetrics),
     qualify("groq", "openai/gpt-oss-120b", fallbackMetrics),
   ];
   const qualityStore: AIModelQualityStore = {
@@ -475,14 +475,14 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
   registry.register(createGeminiProvider({
     env: {
       ...env,
-      GEMINI_AI_MODEL: "primary-model",
-      GEMINI_FALLBACK_MODEL: "fallback-model",
+      GEMINI_AI_MODEL: "gemini-3.8-flash",
+      GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
     },
     fetchImpl: async (_input, init) => {
       const request = JSON.parse(String(init?.body)) as { model: string };
       calls.push(request.model);
       operationIds.push(String((init?.headers as Record<string, string>)["X-Rexnora-Operation-Id"]));
-      if (request.model === "primary-model") {
+      if (request.model === "gemini-3.8-flash") {
         return new Response(JSON.stringify({ error: { status: "UNAVAILABLE" } }), { status: 503 });
       }
       return new Response(JSON.stringify({
@@ -493,8 +493,8 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
   }));
   const gateway = createAIGateway(registry, {
     ...env,
-    GEMINI_AI_MODEL: "primary-model",
-    GEMINI_FALLBACK_MODEL: "fallback-model",
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
+    GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
     AI_CIRCUIT_FAILURE_THRESHOLD: "4",
   });
   const budget = { remainingProviderAttempts: 5, totalProviderAttempts: 0, deadlineAt: Date.now() + 15_000 };
@@ -510,10 +510,10 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
     },
   );
 
-  assert.deepEqual(calls, ["primary-model", "primary-model", "primary-model", "fallback-model"]);
+  assert.deepEqual(calls, ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
   assert.deepEqual(operationIds, Array(4).fill(context.operationId));
   assert.equal(result.fallbackUsed, true);
-  assert.equal(result.model, "fallback-model");
+  assert.equal(result.model, "gemini-3.5-flash-lite");
   assert.equal(result.usage.totalTokens, 7);
   assert.equal(budget.totalProviderAttempts, 4);
   assert.equal(budget.remainingProviderAttempts, 1);
@@ -527,8 +527,8 @@ test("gateway never uses the Gemini model fallback after a rate-limit response",
   registry.register(createGeminiProvider({
     env: {
       ...env,
-      GEMINI_AI_MODEL: "primary-model",
-      GEMINI_FALLBACK_MODEL: "fallback-model",
+      GEMINI_AI_MODEL: "gemini-3.8-flash",
+      GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
     },
     fetchImpl: async (_input, init) => {
       const request = JSON.parse(String(init?.body)) as { model: string };
@@ -541,8 +541,8 @@ test("gateway never uses the Gemini model fallback after a rate-limit response",
   }));
   const gateway = createAIGateway(registry, {
     ...env,
-    GEMINI_AI_MODEL: "primary-model",
-    GEMINI_FALLBACK_MODEL: "fallback-model",
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
+    GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
   });
   await assert.rejects(
     gateway.generateText(
@@ -556,7 +556,7 @@ test("gateway never uses the Gemini model fallback after a rate-limit response",
     (error: unknown) => error instanceof AIProviderError &&
       error.code === "AI_RATE_LIMITED" && error.providerAttempts === 2,
   );
-  assert.deepEqual(calls, ["primary-model", "primary-model"]);
+  assert.deepEqual(calls, ["gemini-3.8-flash", "gemini-3.8-flash"]);
   assert.deepEqual(attemptNumbers, [1, 2]);
 });
 
@@ -805,8 +805,8 @@ test("long Retry-After prevents same-provider model fallback and routes to Groq"
   let geminiCalls = 0;
   const providerEnv = {
     ...env,
-    GEMINI_AI_MODEL: "gemini-primary",
-    GEMINI_FALLBACK_MODEL: "gemini-secondary",
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
+    GEMINI_FALLBACK_MODEL: "gemini-3.5-flash",
   };
   const registry = new AIProviderRegistry();
   registry.register(createGeminiProvider({
@@ -873,7 +873,7 @@ test("gateway retries provider timeouts within the shared deadline, then fails o
   const timeoutEnv = {
     NODE_ENV: "test",
     GEMINI_API_KEY: "test-gemini-secret",
-    GEMINI_AI_MODEL: "gemini-timeout-primary",
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
     AI_CIRCUIT_FAILURE_THRESHOLD: "5",
   };
   const groqEnv = { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret" };
