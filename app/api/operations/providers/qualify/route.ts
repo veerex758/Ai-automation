@@ -91,6 +91,7 @@ type Observation = {
     outputTokens: number;
     requests: number;
   };
+  providerAttempts?: QualificationProviderUsage[];
 };
 
 function json(body: unknown, status = 200) {
@@ -217,6 +218,9 @@ async function runBusinessOutcome(
         inputTokens: Number.isSafeInteger(attempt.inputTokens) ? Math.max(0, attempt.inputTokens ?? 0) : 0,
         outputTokens: Number.isSafeInteger(attempt.outputTokens) ? Math.max(0, attempt.outputTokens ?? 0) : 0,
         requests: 1,
+        ...(typeof attempt.status === "number" ? { status: attempt.status } : {}),
+        ...(attempt.errorCode ? { errorCode: attempt.errorCode } : {}),
+        ...(Number.isSafeInteger(attempt.retryAfterMs) ? { retryAfterMs: attempt.retryAfterMs } : {}),
       });
       const hasInputUsage = Number.isSafeInteger(attempt.inputTokens) && (attempt.inputTokens ?? -1) >= 0;
       const hasOutputUsage = Number.isSafeInteger(attempt.outputTokens) && (attempt.outputTokens ?? -1) >= 0;
@@ -745,6 +749,7 @@ export async function POST(request: NextRequest) {
     inputTokens: number;
     outputTokens: number;
     requestCount: number;
+    providerAttempts: QualificationProviderUsage[];
   };
 
   const recordSafeFailure = (caught: unknown, model: string, stage: string) => {
@@ -797,11 +802,12 @@ export async function POST(request: NextRequest) {
     const sampleStartedAt = Date.now();
     const sampleUsage: QualificationProviderUsage[] = [];
     try {
-      return await runBusinessOutcome(
+      const result = await runBusinessOutcome(
         provider, env, benchmarkCase, workspaceId,
         new InMemoryCircuitBreakerStore(), newProviderFailures,
         newPromptBudgetMeasurements, false, qualificationDeadlineAt, sampleUsage,
       );
+      return { ...result, providerAttempts: sampleUsage };
     } catch (caught) {
       recordSafeFailure(caught, selectedModel, "sample_failure");
       return {
@@ -814,17 +820,20 @@ export async function POST(request: NextRequest) {
             outputTokens: sampleUsage.reduce((sum, usage) => sum + usage.outputTokens, 0),
             requests: sampleUsage.reduce((sum, usage) => sum + usage.requests, 0),
           },
+          providerAttempts: sampleUsage,
         },
         model: selectedModel,
         inputTokens: sampleUsage.reduce((sum, usage) => sum + usage.inputTokens, 0),
         outputTokens: sampleUsage.reduce((sum, usage) => sum + usage.outputTokens, 0),
         requestCount: sampleUsage.reduce((sum, usage) => sum + usage.requests, 0),
+        providerAttempts: sampleUsage,
       };
     }
   };
 
   const runRecoveryProbe = async (benchmarkCase: AIQualityCase): Promise<{
     success: boolean; inputTokens: number; outputTokens: number; requestCount: number;
+    providerAttempts: QualificationProviderUsage[];
   }> => {
     const recoveryUsage: QualificationProviderUsage[] = [];
     try {
@@ -837,6 +846,7 @@ export async function POST(request: NextRequest) {
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
         requestCount: result.requestCount,
+        providerAttempts: recoveryUsage,
       };
     } catch (recoveryFailure) {
       recordSafeFailure(recoveryFailure, selectedModel, "recovery_probe");
@@ -845,6 +855,7 @@ export async function POST(request: NextRequest) {
         inputTokens: recoveryUsage.reduce((sum, usage) => sum + usage.inputTokens, 0),
         outputTokens: recoveryUsage.reduce((sum, usage) => sum + usage.outputTokens, 0),
         requestCount: recoveryUsage.reduce((sum, usage) => sum + usage.requests, 0),
+        providerAttempts: recoveryUsage,
       };
     }
   };
@@ -864,7 +875,7 @@ export async function POST(request: NextRequest) {
       outputTokens: sample.outputTokens,
       requests: sample.requestCount,
     };
-    addedObservations.push({ ...sample.observation, providerUsage });
+    addedObservations.push({ ...sample.observation, providerUsage, providerAttempts: sample.providerAttempts });
     nextSampleIndex += 1;
   } else if (nextRecoveryCount < 3) {
     const recovery = await runRecoveryProbe(cases[nextRecoveryCount]!);
@@ -881,6 +892,7 @@ export async function POST(request: NextRequest) {
         outputTokens: recovery.outputTokens,
         requests: recovery.requestCount,
       },
+      providerAttempts: recovery.providerAttempts,
     });
     nextRecoveryCount += 1;
   }
@@ -888,7 +900,7 @@ export async function POST(request: NextRequest) {
   const allFailures = [...storedFailures, ...newProviderFailures];
   const combinedObservationsForScheduling = [...observations, ...addedObservations];
   const usageWindow = combinedObservationsForScheduling.flatMap((observation) =>
-    observation.providerUsage ? [observation.providerUsage] : []
+    observation.providerAttempts ?? []
   );
   const scheduleFailures = allFailures.filter((failure) =>
     failure.stage !== "sample_failure" && failure.stage !== "recovery_probe"
