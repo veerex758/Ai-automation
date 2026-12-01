@@ -258,15 +258,21 @@ test("manual lead UI records the customer's actual words and never synthesizes c
   assert.doesNotMatch(realEstatePage, /Customer explicitly agreed to follow-up contact by/);
 });
 
-test("real-estate starter requires the complete configured action bundle and one selected CRM", () => {
+test("real-estate starter requires core actions and one selected CRM while keeping WhatsApp optional", () => {
   assert.match(playbookPage, /useState<"pipedrive" \| "zoho_crm" \| "freshsales">\("pipedrive"\)/);
   assert.match(playbookPage, /hasStep\("gemini", "qualify_real_estate_lead", "action"\)/);
   assert.match(playbookPage, /hasStep\("if", "evaluate", "action"\)/);
   assert.match(playbookPage, /hasStep\("email", "send_email", "action"\)/);
-  assert.match(playbookPage, /hasStep\("whatsapp_business", "send_template", "action"\)/);
+  const requiredStart = playbookPage.indexOf("const requiredActionsPresent =");
+  const requiredEnd = playbookPage.indexOf(";", requiredStart);
+  assert.ok(requiredStart >= 0 && requiredEnd > requiredStart);
+  assert.doesNotMatch(playbookPage.slice(requiredStart, requiredEnd), /whatsapp_business/);
+  assert.ok(playbookPage.includes("const optionalWhatsAppValid = whatsappSteps.length === 0"));
+  assert.ok(playbookPage.includes('whatsappSteps[0].operationId === "send_template"'));
   assert.match(playbookPage, /crmSteps\.length !== 2/);
   assert.match(playbookPage, /crmCreateIndex <= crmSearchIndex/);
-  assert.match(playbookPage, /No draft was saved; generate it again/);
+  assert.match(playbookPage, /WhatsApp is optional/);
+  assert.match(playbookPage, /No draft was saved/);
   assert.match(playbookPage, /Create full starter draft/);
   assert.match(playbookGenerator, /never activate or execute anything/i);
   assert.match(playbookGenerator, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
