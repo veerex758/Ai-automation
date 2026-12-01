@@ -916,3 +916,65 @@ test("planner compacts for the primary provider before accepting a larger fallba
   assert.equal(selectedBudget.fitsPreferredProvider, true);
   assert.equal(selectedBudget.requestBudgets.find((budget) => budget.provider === "groq")?.fitsContext, true);
 });
+
+
+test("workflow planner rejects disconnected nodes, cycles and invalid IF branch topology with exact issues", () => {
+  const validTrigger = {
+    id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {},
+  };
+  const validAction = {
+    id: "notify", nodeId: "email", operationId: "send_email", kind: "action",
+    input: { to: "ops@example.test", subject: "Lead", text: "New lead" },
+  };
+
+  const rejectedIssues = (value: unknown) => {
+    try {
+      validateWorkflowPlannerEnvelope(value, "registry", "cloudflare");
+      assert.fail("Expected the unsafe graph to be rejected");
+    } catch (error) {
+      assert.equal((error as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
+      return (error as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
+    }
+  };
+
+  const disconnected = rejectedIssues({
+    registrySteps: [validTrigger, validAction], edges: [],
+  });
+  assert.ok(disconnected.some((issue) => issue.code === "unreachable_step"));
+
+  const cyclic = rejectedIssues({
+    registrySteps: [validTrigger, validAction],
+    edges: [
+      { id: "e1", source: "start", target: "notify", label: "next" },
+      { id: "e2", source: "notify", target: "start", label: "next" },
+    ],
+  });
+  assert.ok(cyclic.some((issue) => issue.code === "cycle_detected"));
+
+  const invalidBranch = rejectedIssues({
+    registrySteps: [
+      validTrigger,
+      { id: "condition", nodeId: "if", operationId: "evaluate", kind: "action", input: {} },
+      validAction,
+    ],
+    edges: [
+      { id: "e1", source: "start", target: "condition", label: "next" },
+      { id: "e2", source: "condition", target: "notify", label: "next" },
+    ],
+  });
+  assert.ok(invalidBranch.some((issue) => issue.code === "if_requires_true_and_false_branches"));
+});
+
+test("workflow planner still accepts a minimal connected acyclic graph", () => {
+  const accepted = validateWorkflowPlannerEnvelope({
+    registrySteps: [
+      { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
+      {
+        id: "notify", nodeId: "email", operationId: "send_email", kind: "action",
+        input: { to: "ops@example.test", subject: "Lead", text: "New lead" },
+      },
+    ],
+    edges: [{ id: "next", source: "start", target: "notify", label: "next" }],
+  }, "registry", "cloudflare");
+  assert.ok(accepted && typeof accepted === "object");
+});
