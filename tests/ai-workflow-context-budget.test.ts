@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { getExecutableNodeCatalog } from "../nodes/registry";
 import { measureSerializedAIRequest } from "../lib/ai/context-budget";
 
+const nodeCatalog = getExecutableNodeCatalog();
+
 const providers = [
   { provider: "gemini" as const, model: "gemini-3.8-flash" },
   { provider: "groq" as const, model: "openai/gpt-oss-120b" },
@@ -23,7 +25,6 @@ for (const candidate of providers) {
   ]) {
     test("real executable catalog fits " + candidate.provider + " for " + scenario.name, async () => {
       const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
-      const nodeCatalog = getExecutableNodeCatalog();
       assert.ok(nodeCatalog.length > 0, "the real executable registry must not be empty");
       const measurements: Array<{
         pass: string;
@@ -106,7 +107,7 @@ test("planner preserves AI_CONTEXT_TOO_LARGE when no real model budget fits any 
   const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
   const error = await generateWorkflow({
     prompt: "Create a safe workflow.",
-    nodeCatalog: getExecutableNodeCatalog(),
+    nodeCatalog,
     mode: "registry",
     env: { NODE_ENV: "test" },
     getRequestBudgets: () => [{
