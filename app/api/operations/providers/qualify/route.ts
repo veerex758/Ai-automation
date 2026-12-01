@@ -556,21 +556,49 @@ export async function POST(request: NextRequest) {
   const requestedRunId = typeof input.runId === "string" ? input.runId : "";
   if (!requestedRunId) {
     try {
-      const created = await runStore.create({
-        workspaceId,
-        provider: providerId,
-        model: selectedModel,
-        benchmarkVersion: AI_QUALITY_BENCHMARK_VERSION,
-        datasetSha256,
-      });
+      let active = await runStore.findActive(workspaceId, providerId);
+      if (active && (active.model !== selectedModel ||
+          active.benchmark_version !== AI_QUALITY_BENCHMARK_VERSION ||
+          active.dataset_sha256 !== datasetSha256)) {
+        return json({
+          errorCode: "AI_QUALIFICATION_RUN_ALREADY_ACTIVE",
+          error: "A different model qualification is already active for this workspace/provider. Resume or finish it before starting another model.",
+          runId: active.id,
+          model: active.model,
+          customerCreditsCharged: 0,
+        }, 409);
+      }
+      if (!active) {
+        try {
+          active = await runStore.create({
+            workspaceId,
+            provider: providerId,
+            model: selectedModel,
+            benchmarkVersion: AI_QUALITY_BENCHMARK_VERSION,
+            datasetSha256,
+          });
+        } catch {
+          // Another tab may have won the unique active-run race. Re-read and
+          // resume it rather than starting a second provider stream.
+          active = await runStore.findActive(workspaceId, providerId);
+          if (!active || active.model !== selectedModel ||
+              active.benchmark_version !== AI_QUALITY_BENCHMARK_VERSION ||
+              active.dataset_sha256 !== datasetSha256) throw new Error("AI_QUALIFICATION_RUN_CREATE_FAILED");
+        }
+      }
       return json({
         success: true,
         complete: false,
         status: "queued",
-        runId: created.id,
+        runId: active.id,
         provider: providerId,
         model: selectedModel,
-        progress: { samplesCompleted: 0, totalSamples: cases.length, recoveryCompleted: 0, totalRecoverySamples: 3 },
+        progress: {
+          samplesCompleted: active.next_sample_index,
+          totalSamples: cases.length,
+          recoveryCompleted: active.recovery_count,
+          totalRecoverySamples: 3,
+        },
         customerCreditsCharged: 0,
         providerBilledBYOK: true,
         note: "Qualification is resumable and provider-paced. Rexnora runs one sample per request; no parallel request burst is started.",
@@ -578,7 +606,7 @@ export async function POST(request: NextRequest) {
     } catch {
       return json({
         errorCode: "AI_QUALIFICATION_RUN_CREATE_FAILED",
-        error: "Rexnora could not start a resumable provider qualification run.",
+        error: "Rexnora could not start or resume a provider-paced qualification run.",
         customerCreditsCharged: 0,
       }, 503);
     }
