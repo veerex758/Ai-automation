@@ -560,27 +560,36 @@ export async function POST(request: NextRequest) {
     }
   };
 
-  const firstWave = await mapLimit(cases.slice(0, 10), 10, runSample);
-  const secondWaveJobs: Array<
+  type QualificationJob =
     | { kind: "sample"; benchmarkCase: AIQualityCase }
-    | { kind: "recovery"; benchmarkCase: AIQualityCase }
-  > = [
-    ...cases.slice(10).map((benchmarkCase) => ({ kind: "sample" as const, benchmarkCase })),
+    | { kind: "recovery"; benchmarkCase: AIQualityCase };
+
+  // The three recovery probes share phase one with the first ten benchmark
+  // cases. Phase two contains only the remaining ten cases. This guarantees
+  // exactly two waves (13 and 10 tasks), not a hidden third wave of retries.
+  const firstWaveJobs: QualificationJob[] = [
+    ...cases.slice(0, 10).map((benchmarkCase) => ({ kind: "sample" as const, benchmarkCase })),
     ...cases.slice(0, 3).map((benchmarkCase) => ({ kind: "recovery" as const, benchmarkCase })),
   ];
-  const secondWave = await mapLimit(secondWaveJobs, 10, async (job) => {
+  const runQualificationJob = async (job: QualificationJob) => {
     if (job.kind === "sample") {
       return { kind: "sample" as const, result: await runSample(job.benchmarkCase) };
     }
     return { kind: "recovery" as const, result: await runRecoveryProbe(job.benchmarkCase) };
-  });
+  };
+  const firstWave = await mapLimit(firstWaveJobs, 13, runQualificationJob);
+  const secondWave = await mapLimit(
+    cases.slice(10),
+    10,
+    async (benchmarkCase) => ({ kind: "sample" as const, result: await runSample(benchmarkCase) }),
+  );
 
   const outcomes = [
-    ...firstWave,
-    ...secondWave.filter((item) => item.kind === "sample").map((item) => item.result as SampleResult),
+    ...firstWave.filter((item) => item.kind === "sample").map((item) => item.result as SampleResult),
+    ...secondWave.map((item) => item.result),
   ];
   observations.push(...outcomes.map((item) => item.observation));
-  const recoveryResults = secondWave
+  const recoveryResults = firstWave
     .filter((item) => item.kind === "recovery")
     .map((item) => item.result as boolean);
   for (const succeeded of recoveryResults) {
