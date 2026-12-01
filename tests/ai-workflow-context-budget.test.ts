@@ -5,7 +5,7 @@ import { measureSerializedAIRequest } from "../lib/ai/context-budget";
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
-import type { AIRequestContext, AIStructuredRequest, AIProvider } from "../lib/ai/types";
+import type { AIRequestContext, AIStructuredRequest } from "../lib/ai/types";
 
 const nodeCatalog = getExecutableNodeCatalog();
 
@@ -296,7 +296,7 @@ test("ID-only planning is marked for mandatory schema completion", async () => {
       fitsContext: systemPrompt.includes("TWO-STAGE PLANNING"),
     }],
     onPromptMeasure: (measurement: typeof measurements[number]) => measurements.push(measurement),
-    gatewayGenerateStructured: async ({ systemPrompt }: { systemPrompt: string }) => ({
+    gatewayGenerateStructured: async () => ({
       parsed: {
         registrySteps: [{
           id: "start", nodeId: "manual", operationId: "start",
