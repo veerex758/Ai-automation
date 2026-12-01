@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getExecutableNodeCatalog } from "../nodes/registry";
-import { measureSerializedAIRequest } from "../lib/ai/context-budget";
+import { GROQ_GPT_OSS_MAX_REQUEST_BYTES, measureSerializedAIRequest } from "../lib/ai/context-budget";
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
@@ -693,4 +693,43 @@ test("Groq adapter blocks prompts outside the conservative GPT-OSS budget before
   assert.ok(error instanceof Error);
   assert.equal((error as Error & { code?: string }).code, "AI_REQUEST_TOO_LARGE");
   assert.equal(dispatched, false);
+});
+
+
+test("Groq GPT-OSS rejects requests above its serialized-byte ceiling even when token budget fits", () => {
+  const model = "openai/gpt-oss-120b";
+  const withinByteCeiling = measureSerializedAIRequest(
+    "groq",
+    model,
+    "x".repeat(GROQ_GPT_OSS_MAX_REQUEST_BYTES),
+    2200,
+  );
+  assert.equal(withinByteCeiling.requestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.equal(withinByteCeiling.maxRequestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES);
+  assert.ok(withinByteCeiling.estimatedInputTokens < 82_484);
+  assert.equal(withinByteCeiling.fitsContext, true);
+
+  const overByteCeiling = measureSerializedAIRequest(
+    "groq",
+    model,
+    "x".repeat(GROQ_GPT_OSS_MAX_REQUEST_BYTES + 1),
+    2200,
+  );
+  assert.equal(overByteCeiling.requestBytes, GROQ_GPT_OSS_MAX_REQUEST_BYTES + 1);
+  assert.ok(overByteCeiling.estimatedInputTokens < 82_484,
+    "the test must isolate the byte constraint from the token constraint");
+  assert.equal(overByteCeiling.fitsContext, false);
+});
+
+test("Cloudflare request eligibility remains governed by its configured context budget", () => {
+  const request = "x".repeat(20_000);
+  const budget = measureSerializedAIRequest(
+    "cloudflare",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    request,
+    2200,
+  );
+  assert.equal(budget.requestBytes, 20_000);
+  assert.equal(budget.maxRequestBytes, undefined);
+  assert.equal(budget.fitsContext, true);
 });
