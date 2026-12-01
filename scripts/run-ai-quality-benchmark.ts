@@ -110,6 +110,15 @@ async function invokeActualBusinessOutcome(
 ) {
   const nodeCatalog = getExecutableNodeCatalog();
   let usage: import("../lib/ai/types").AIUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  const promptBudgetMeasurements: Array<Record<string, unknown>> = [];
+  const onPromptMeasure = (measurement: {
+    pass: string;
+    systemPromptBytes: number;
+    requestBudgets: Array<Record<string, unknown>>;
+    fitsAtLeastOneModel: boolean;
+  }) => {
+    if (promptBudgetMeasurements.length < 40) promptBudgetMeasurements.push(measurement);
+  };
   const deadlineAt = context.deadlineAt ?? Date.now() + 45_000;
   const sharedContext: AIRequestContext = {
     ...context,
@@ -167,6 +176,7 @@ async function invokeActualBusinessOutcome(
     onProviderAttempt: () => undefined,
     gatewayGenerateStructured,
     getRequestBudgets,
+    onPromptMeasure,
   });
   if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
     type BenchmarkRegistryStep = {
@@ -187,6 +197,7 @@ async function invokeActualBusinessOutcome(
       onProviderAttempt: () => undefined,
       gatewayGenerateStructured,
       getRequestBudgets,
+      onPromptMeasure,
     });
     const repairsById = new Map((repairs as Array<{ id: string; input: Record<string, unknown> }>)
       .map((repair) => [repair.id, repair.input] as const));
@@ -214,6 +225,7 @@ async function invokeActualBusinessOutcome(
     },
     model: result.providerModelUsed,
     fallbackUsed: result.providerFallbackUsed,
+    promptBudgetMeasurements,
   };
 }
 
