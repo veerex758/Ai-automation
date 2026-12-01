@@ -826,3 +826,48 @@ test("Business outcome planner keeps every registered capability and compacts un
   assert.equal(result.saved, false);
   assert.equal(result.executed, false);
 });
+
+test("registry planning prompt stays under the compact byte ceiling without dropping registered operation IDs", async () => {
+  const nodeCatalog = Array.from({ length: 48 }, (_, i) => ({
+    id: "provider_" + i,
+    name: "Provider " + i,
+    triggers: [],
+    actions: Array.from({ length: 4 }, (_, j) => ({
+      id: "operation_" + i + "_" + j,
+      name: "Operation " + i + " " + j,
+      description: "Long non-enforcing provider description ".repeat(24),
+      inputSchema: {
+        type: "object",
+        properties: {
+          payload: { type: "string", description: "Large field description ".repeat(18) },
+        },
+        required: ["payload"],
+        additionalProperties: false,
+      },
+      outputSchema: { type: "object", properties: { result: { type: "string" } } },
+    })),
+  }));
+  let capturedSystemPrompt = "";
+  await generateWorkflow({
+    prompt: "Create a simple workflow using a registered action.",
+    nodeCatalog,
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    gatewayGenerateStructured: async (request) => {
+      capturedSystemPrompt = request.systemPrompt;
+      return {
+        parsed: {
+          registrySteps: [{ id: "start", nodeId: "provider_0", operationId: "operation_0_0", kind: "action", input: { payload: "test" } }],
+          edges: [],
+        },
+        modelUsed: "test-model",
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+  assert.ok(new TextEncoder().encode(capturedSystemPrompt).length <= MAX_REGISTRY_SYSTEM_PROMPT_BYTES);
+  assert.match(capturedSystemPrompt, /COMPLETE CAPABILITY INDEX/);
+  assert.match(capturedSystemPrompt, /operation_0_0/);
+  assert.match(capturedSystemPrompt, /operation_47_3/);
+});
