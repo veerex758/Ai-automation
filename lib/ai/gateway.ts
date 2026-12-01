@@ -8,7 +8,7 @@ import { applyQualityAwareRouting } from "./quality/routing";
 import { routeAIRequests } from "./router";
 import { claimProviderAttempt, DEFAULT_AI_RETRY_POLICY, withProviderRetries } from "./retry";
 import { EMPTY_AI_USAGE } from "./usage";
-import { estimateInputTokenUpperBound, modelCanFitRequest } from "./context-budget";
+import { estimateInputTokenUpperBound, measureSerializedAIRequest, modelCanFitRequest } from "./context-budget";
 import type {
   AIRequestContext, AIResult, AITextRequest, AIStructuredRequest, AIToolRequest,
   AIToolOutput, AIProvider, AIProviderId,
@@ -204,6 +204,23 @@ export function createAIGateway(
       : new SupabaseCircuitBreakerStore(circuitScopeKey)
   );
   const policy = circuitPolicy(env);
+  const qualityStore = suppliedQualityStore ?? (
+    env.NODE_ENV === "test" ? undefined : new SupabaseAIModelQualityStore()
+  );
+
+  async function resolveRoutes(task: AIRequestContext["task"], excludedProviders: AIProviderId[] = []) {
+    const baseRoutes = routeAIRequests(task, registry, env, excludedProviders);
+    // Production applies persistent qualification before choosing any fallback.
+    return qualityStore
+      ? applyQualityAwareRouting(
+        baseRoutes,
+        task,
+        qualityStore,
+        env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true",
+        (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase() as AIProviderId,
+      )
+      : baseRoutes;
+  }
 
   async function execute<T>(
     inputContext: AIRequestContext,
@@ -251,21 +268,7 @@ export function createAIGateway(
         )
         .map((provider) => provider.id),
     ];
-    const baseRoutes = routeAIRequests(context.task, registry, env, [...new Set(excludedProviders)]);
-    const qualityStore = suppliedQualityStore ?? (
-      env.NODE_ENV === "test" ? undefined : new SupabaseAIModelQualityStore()
-    );
-    // Existing gateway tests exercise provider/circuit failover independently.
-    // Production always applies persistent qualification before choosing alternatives.
-    const routes = qualityStore
-      ? await applyQualityAwareRouting(
-        baseRoutes,
-        context.task,
-        qualityStore,
-        env.AI_QUALITY_REQUIRE_PRIMARY_QUALIFICATION === "true",
-        (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase() as AIProviderId,
-      )
-      : baseRoutes;
+    const routes = await resolveRoutes(context.task, [...new Set(excludedProviders)]);
     let lastError: AIProviderError | undefined;
     const configuredPrimaryProvider = (env.AI_PRIMARY_PROVIDER || "gemini").trim().toLowerCase();
 
@@ -444,6 +447,37 @@ export function createAIGateway(
     },
     generateWithTools(request: AIToolRequest, context: AIRequestContext) {
       return execute<AIToolOutput>(context, request, (provider, model, attemptContext) => provider.generateWithTools({ ...request, model }, attemptContext));
+    },
+    async getRequestBudgets(
+      request: AITextRequest & { schema?: unknown; tools?: unknown },
+      context: Pick<AIRequestContext, "task" | "excludedProviders">,
+    ) {
+      const routes = await resolveRoutes(context.task, context.excludedProviders ?? []);
+      const outputTokenBudget = request.maxOutputTokens ?? 2200;
+      const budgets = [];
+      for (const route of routes) {
+        const models = [route.primaryModel, ...route.fallbackModels];
+        for (const model of models) {
+          // This canonical request envelope makes preflight comparable across
+          // models. Each adapter separately reports the exact serialized body
+          // that is actually sent to its provider.
+          const serializedRequest = JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: request.systemPrompt ?? "" },
+              { role: "user", content: request.prompt ?? "" },
+            ],
+            schema: request.schema,
+            tools: request.tools,
+          });
+          budgets.push({
+            provider: route.provider.id,
+            model,
+            ...measureSerializedAIRequest(route.provider.id, model, serializedRequest, outputTokenBudget),
+          });
+        }
+      }
+      return budgets;
     },
     listProviders() {
       return registry.list().map((provider) => ({
