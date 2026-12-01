@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getExecutableNodeCatalog } from "../nodes/registry";
 import { measureSerializedAIRequest } from "../lib/ai/context-budget";
+import { createGeminiProvider } from "../lib/ai/providers/gemini";
+import { createGroqProvider } from "../lib/ai/providers/groq";
+import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
+import type { AIRequestContext, AIStructuredRequest, AIProvider } from "../lib/ai/types";
 
 const nodeCatalog = getExecutableNodeCatalog();
 
@@ -188,4 +192,114 @@ test("schema repair compacts its selected registered schemas against the same mo
   assert.ok(Number(measurements[0].requestBudgets[0].preflightSerializedBytes) > 0);
   assert.ok(Number(measurements[0].requestBudgets[0].estimatedInputTokens) > 0);
   assert.deepEqual(repairs, [{ id: "start", input: {} }]);
+});
+
+test("provider preflight serializers exactly match dispatched structured request bodies", async () => {
+  const request: AIStructuredRequest<{ ok: boolean }> = {
+    systemPrompt: "You are a safe Rexnora workflow planner.",
+    prompt: "Return a minimal valid graph.",
+    schema: {
+      type: "object",
+      properties: { ok: { type: "boolean" } },
+      required: ["ok"],
+      additionalProperties: false,
+    },
+    maxOutputTokens: 1800,
+  };
+  const context: AIRequestContext = {
+    task: "workflow_generation",
+    stage: "business_outcome",
+    operationId: "context-budget-serializer-test",
+    timeoutMs: 2_000,
+  };
+  const responseBody = JSON.stringify({
+    choices: [{
+      message: { content: JSON.stringify({ ok: true }) },
+      finish_reason: "stop",
+    }],
+    usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },
+  });
+
+  const candidates: Array<{
+    name: string;
+    provider: AIProvider;
+    model: string;
+  }> = [
+    {
+      name: "Gemini",
+      provider: createGeminiProvider({
+        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" },
+        fetchImpl: (async () => new Response(responseBody, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as typeof fetch,
+      }),
+      model: "gemini-3.8-flash",
+    },
+    {
+      name: "Groq GPT-OSS",
+      provider: createGroqProvider({
+        env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" },
+        fetchImpl: (async () => new Response(responseBody, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as typeof fetch,
+      }),
+      model: "openai/gpt-oss-120b",
+    },
+    {
+      name: "Cloudflare Workers AI",
+      provider: createCloudflareProvider({
+        env: {
+          NODE_ENV: "test",
+          CLOUDFLARE_API_TOKEN: "test-token",
+          CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+        },
+        fetchImpl: (async () => new Response(responseBody, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as typeof fetch,
+      }),
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    },
+  ];
+
+  for (const candidate of candidates) {
+    let dispatchedBody = "";
+    const provider = candidate.provider;
+    const capturedProvider = candidate.name === "Gemini"
+      ? createGeminiProvider({
+        env: { NODE_ENV: "test", GEMINI_API_KEY: "test-key" },
+        fetchImpl: (async (_input, init) => {
+          dispatchedBody = String(init?.body ?? "");
+          return new Response(responseBody, { status: 200, headers: { "content-type": "application/json" } });
+        }) as typeof fetch,
+      })
+      : candidate.name === "Groq GPT-OSS"
+        ? createGroqProvider({
+          env: { NODE_ENV: "test", GROQ_API_KEY: "test-key" },
+          fetchImpl: (async (_input, init) => {
+            dispatchedBody = String(init?.body ?? "");
+            return new Response(responseBody, { status: 200, headers: { "content-type": "application/json" } });
+          }) as typeof fetch,
+        })
+        : createCloudflareProvider({
+          env: {
+            NODE_ENV: "test",
+            CLOUDFLARE_API_TOKEN: "test-token",
+            CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+          },
+          fetchImpl: (async (_input, init) => {
+            dispatchedBody = String(init?.body ?? "");
+            return new Response(responseBody, { status: 200, headers: { "content-type": "application/json" } });
+          }) as typeof fetch,
+        });
+    const modelRequest = { ...request, model: candidate.model };
+    const preflightBody = provider.serializeStructuredRequest!(modelRequest, candidate.model);
+    const budget = measureSerializedAIRequest("cloudflare" as never, candidate.model, preflightBody, request.maxOutputTokens);
+    assert.ok(budget.requestBytes > 0, candidate.name + " should report serialized bytes");
+    assert.ok(budget.estimatedInputTokens > 0, candidate.name + " should report estimated input tokens");
+    await capturedProvider.generateStructured(modelRequest, context);
+    assert.equal(dispatchedBody, preflightBody, candidate.name + " preflight must equal the actual HTTP body");
+  }
 });
