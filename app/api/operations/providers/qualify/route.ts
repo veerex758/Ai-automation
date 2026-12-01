@@ -387,15 +387,11 @@ async function runBusinessOutcome(
           : validation.error.includes("exactly one trigger") ? "invalid_trigger_topology"
             : validation.error.includes("unique IDs") ? "invalid_step_shape"
               : "registered_step_validation_failed";
-    providerFailures.push({
-      model: model || undefined,
-      errorCode: "AI_UNSAFE_WORKFLOW",
-      providerReason: reason,
-      stage: "registered_step_validation",
-    });
     throw new AIProviderError({
       provider: provider.id,
       code: "AI_UNSAFE_WORKFLOW",
+      providerModel: model || undefined,
+      providerReason: reason,
       message: "Generated registered steps failed server-side operation validation.",
     });
   }
