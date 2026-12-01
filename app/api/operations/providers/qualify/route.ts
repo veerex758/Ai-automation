@@ -887,7 +887,10 @@ export async function POST(request: NextRequest) {
   const usageWindow = combinedObservationsForScheduling.flatMap((observation) =>
     observation.providerUsage ? [observation.providerUsage] : []
   );
-  const schedule = getQualificationSchedule(providerId, allFailures, usageWindow, env);
+  const scheduleFailures = allFailures.filter((failure) =>
+    failure.stage !== "sample_failure" && failure.stage !== "recovery_probe"
+  );
+  const schedule = getQualificationSchedule(providerId, scheduleFailures, usageWindow, env);
   const complete = nextSampleIndex === cases.length && nextRecoveryCount === 3;
   const nextAllowedAt = complete ? null : new Date(Date.now() + schedule.delayMs).toISOString();
 
