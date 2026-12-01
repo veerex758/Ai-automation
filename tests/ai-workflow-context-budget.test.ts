@@ -138,18 +138,30 @@ for (const candidate of providers) {
           selectedRequest.systemPrompt,
           new RegExp("selected CRM provider is " + scenario.crmProvider),
         );
+        const crmNode = nodeCatalog.find((node) => node.id === scenario.crmProvider);
+        assert.ok(crmNode, "the selected CRM must exist in the executable catalog");
+        for (const operationId of ["search_contacts", "execute"]) {
+          const operation = crmNode.actions.find((item) => item.id === operationId);
+          assert.ok(operation?.inputSchema, scenario.crmProvider + "." + operationId + " must have a schema");
+          assert.ok(
+            selectedRequest.systemPrompt.includes('"id":"' + operationId + '"'),
+            "the selected CRM operation ID must remain visible to the planner",
+          );
+          if (result.planningMode !== "two-stage") {
+            const propertyNames = Object.keys(
+              (operation.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
+            );
+            assert.ok(
+              propertyNames.some((name) => selectedRequest.systemPrompt.includes('"'+name+'"')),
+              "the selected CRM input shape must be included in the measured request",
+            );
+          }
+        }
         if (result.planningMode === "two-stage") {
           assert.equal(result.requiresSchemaRepair, true);
           assert.match(selectedRequest.systemPrompt, /TWO-STAGE PLANNING/);
         } else {
-          assert.ok(
-            selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"search_contacts"'),
-            "the selected CRM search schema must be included in the measured request",
-          );
-          assert.ok(
-            selectedRequest.systemPrompt.includes('"nodeId":"' + scenario.crmProvider + '","kind":"action","id":"execute"'),
-            "the selected CRM create schema must be included in the measured request",
-          );
+          assert.equal(result.requiresSchemaRepair, false);
         }
       }
     });
