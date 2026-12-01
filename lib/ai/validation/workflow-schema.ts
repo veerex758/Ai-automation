@@ -7,6 +7,46 @@ const RegistryPlanSchema = z.object({
   edges: z.array(z.unknown()).max(90),
 }).strict();
 
+export const WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    registrySteps: {
+      type: "array",
+      minItems: 1,
+      maxItems: 30,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          id: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,64}$" },
+          nodeId: { type: "string", minLength: 1 },
+          operationId: { type: "string", minLength: 1 },
+          kind: { type: "string", enum: ["trigger", "action"] },
+          input: { type: "object", additionalProperties: true },
+        },
+        required: ["id", "nodeId", "operationId", "kind", "input"],
+      },
+    },
+    edges: {
+      type: "array",
+      maxItems: 90,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          id: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,64}$" },
+          source: { type: "string", minLength: 1 },
+          target: { type: "string", minLength: 1 },
+          label: { type: "string", enum: ["next", "true", "false"] },
+        },
+        required: ["id", "source", "target", "label"],
+      },
+    },
+  },
+  required: ["registrySteps", "edges"],
+} as const;
+
 const LegacyDraftSchema = z.object({
   version: z.number().int(),
   nodes: z.array(z.unknown()),
