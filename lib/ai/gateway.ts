@@ -159,8 +159,8 @@ function providerContext(
 
 function retryPolicyForProvider(provider: AIProviderId) {
   if (provider === "cloudflare") {
-    // One bounded attempt (max 9s), then immediately hand control to the
-    // next qualified provider. Never spend the operation deadline retrying it.
+    // One bounded attempt, then immediately hand control to the next qualified
+    // provider. Normal generation is capped at 9s; qualification may opt into 25s.
     return { ...DEFAULT_AI_RETRY_POLICY, maxAttempts: 1, maxRateLimitRetries: 0, baseDelayMs: 0, maxInlineWaitMs: 0 };
   }
   if (provider === "groq") {
