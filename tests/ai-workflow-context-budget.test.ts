@@ -904,8 +904,8 @@ test("planner compacts for the primary provider before accepting a larger fallba
   });
 
   assert.equal(budgetCall, 4, "all compaction candidates should be measured before choosing");
-  assert.equal(result.planningMode, "shape-only");
-  assert.match(chosenSystemPrompt, /Registered catalog/);
+  assert.equal(result.planningMode, "two-stage");
+  assert.match(chosenSystemPrompt, /TWO-STAGE PLANNING/);
   assert.ok(result.promptContextBudget, "selected planner must expose its request-budget diagnostics");
   const selectedBudget = result.promptContextBudget as unknown as {
     preferredProvider?: string;
