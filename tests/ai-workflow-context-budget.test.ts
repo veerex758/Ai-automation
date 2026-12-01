@@ -913,7 +913,7 @@ test("planner compacts for the primary provider before accepting a larger fallba
   const selectedBudget = result.promptContextBudget as unknown as {
     preferredProvider?: string;
     fitsPreferredProvider?: boolean;
-    requestBudgets: Array<{ provider: string; fitsContext: boolean }>;
+    requestBudgets: Array<{ provider: string; fitsContext: boolean; requestBytes?: number }>;
   };
   assert.equal(selectedBudget.preferredProvider, "groq");
   assert.equal(selectedBudget.fitsPreferredProvider, true);
