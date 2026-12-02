@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateWorkflow, extractJson } from "../lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, extractJson, sanitizeProviderMessage } from "../lib/workflows/ai-workflow-generator.cjs";
 const validDefinition = { version: 1, edges: [], nodes: [{ id: "trigger-1", type: "trigger", title: "Start manually", description: "Start event", settings: { event: "manual" } }] };
 const env = { GEMINI_API_KEY: "test-secret", GEMINI_API_BASE_URL: "https://ai.example.test/v1", GEMINI_AI_MODEL: "gemini-test-model", NODE_ENV: "test" };
 const fakeFetch = (payload, status = 200) => async (_url, options) => {
@@ -53,7 +53,7 @@ test("classifies provider authorization, throttling, and generic errors safely",
     json: async () => ({ error: { code: 400, status: "INVALID_ARGUMENT", type: "invalid_request" , message: "must never be logged" } }),
   }) }), error => error.message === "AI_PROVIDER_ERROR" && error.providerStatus === 400 &&
     error.providerReason === "INVALID_ARGUMENT" && error.providerType === "invalid_request" &&
-    error.providerRequestId === "gemini-req-123");
+    error.providerRequestId === "gemini-req-123" && error.providerMessage === "must never be logged");
   await assert.rejects(generateWorkflow({ prompt: "Create a task", env, fetchImpl: async () => ({
     ok: false, status: 400, json: async () => ({ error: { status: "INVALID_ARGUMENT;token=secret" } }),
   }) }), error => error.providerReason === undefined);
@@ -326,4 +326,23 @@ test("provider honors a three-second Retry-After header within the bounded retry
   assert.equal(calls, 2);
   assert.deepEqual(delays, [3000]);
   assert.equal(result.providerFallbackUsed, false);
+});
+
+
+test("provider diagnostics redact credentials and suppress echoed prompt content", () => {
+  assert.equal(
+    sanitizeProviderMessage("The request failed with API key test-secret", { prompt: "Create a task", apiKey: "test-secret" }),
+    "The request failed with API key [REDACTED]"
+  );
+  assert.equal(
+    sanitizeProviderMessage("Invalid request: Find all customers with overdue invoices today", {
+      prompt: "Find all customers with overdue invoices today",
+      apiKey: "test-secret",
+    }),
+    "Provider message withheld because it may contain request content."
+  );
+  assert.equal(
+    sanitizeProviderMessage("Authorization failed: Bearer abc.def.ghi", { prompt: "Create a task" }),
+    "Authorization failed: Bearer [REDACTED]"
+  );
 });
