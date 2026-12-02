@@ -295,9 +295,41 @@ export async function POST(request: NextRequest) {
         providerRequestId: error && typeof error === "object" && "providerRequestId" in error ? (error as { providerRequestId?: unknown }).providerRequestId : undefined,
       }, console.error);
     }
+    const errorRecord = error && typeof error === "object" ? error as Record<string, unknown> : {};
+    const configuredModel = (process.env.GEMINI_AI_MODEL || "gemini-3.8-flash").trim();
+    const safeModel = /^[a-zA-Z0-9._:/-]{1,100}$/.test(String(errorRecord.providerModel || configuredModel))
+      ? String(errorRecord.providerModel || configuredModel)
+      : undefined;
+    const safeReasons = new Set([
+      "INVALID_ARGUMENT", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "PERMISSION_DENIED",
+      "UNAUTHENTICATED", "FAILED_PRECONDITION", "INTERNAL", "DEADLINE_EXCEEDED",
+      "NOT_FOUND", "ALREADY_EXISTS", "OUT_OF_RANGE", "CANCELLED", "UNKNOWN",
+      "DATA_LOSS", "ABORTED",
+    ]);
+    const safeTypes = new Set([
+      "invalid_request", "authentication_error", "permission_error", "rate_limit_error",
+      "overloaded_error", "api_error", "internal_error", "not_found_error",
+    ]);
+    const responseErrorCode = Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR";
+    const diagnostics = {
+      requestId,
+      errorCode: responseErrorCode,
+      provider: "gemini",
+      ...(safeModel ? { model: safeModel } : {}),
+      ...(Number.isSafeInteger(errorRecord.providerStatus) && Number(errorRecord.providerStatus) >= 100 && Number(errorRecord.providerStatus) <= 599
+        ? { providerStatus: Number(errorRecord.providerStatus) } : {}),
+      ...(typeof errorRecord.providerReason === "string" && safeReasons.has(errorRecord.providerReason)
+        ? { providerReason: errorRecord.providerReason } : {}),
+      ...(typeof errorRecord.providerType === "string" && safeTypes.has(errorRecord.providerType)
+        ? { providerType: errorRecord.providerType } : {}),
+      ...(typeof errorRecord.providerRequestId === "string" && /^[a-zA-Z0-9._:-]{1,100}$/.test(errorRecord.providerRequestId)
+        ? { providerRequestId: errorRecord.providerRequestId } : {}),
+      ...(typeof errorRecord.providerMessage === "string" ? { providerMessage: errorRecord.providerMessage.slice(0, 500) } : {}),
+    };
     return jsonResponse({
       error: mapped.message,
-      errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR",
+      errorCode: responseErrorCode,
+      diagnostics,
     }, { status: mapped.status });
   }
 }
