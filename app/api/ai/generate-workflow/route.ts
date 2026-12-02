@@ -310,8 +310,10 @@ export async function POST(request: NextRequest) {
       "invalid_request", "authentication_error", "permission_error", "rate_limit_error",
       "overloaded_error", "api_error", "internal_error", "not_found_error",
     ]);
+    const responseErrorCode = Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR";
     const diagnostics = {
       requestId,
+      errorCode: responseErrorCode,
       provider: "gemini",
       ...(safeModel ? { model: safeModel } : {}),
       ...(Number.isSafeInteger(errorRecord.providerStatus) && Number(errorRecord.providerStatus) >= 100 && Number(errorRecord.providerStatus) <= 599
@@ -326,7 +328,7 @@ export async function POST(request: NextRequest) {
     };
     return jsonResponse({
       error: mapped.message,
-      errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR",
+      errorCode: responseErrorCode,
       diagnostics,
     }, { status: mapped.status });
   }
