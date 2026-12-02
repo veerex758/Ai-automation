@@ -173,6 +173,13 @@ export async function POST(request: NextRequest) {
       ...(Array.isArray(rawDefinition.edges) ? { edges: rawDefinition.edges } : {}),
     };
 
+    if (Object.prototype.hasOwnProperty.call(rawDefinition, "playbook") && status !== "draft") {
+      return NextResponse.json(
+        { error: "New Playbooks must be saved as inactive drafts. Activation is a separate reviewed operation." },
+        { status: 422, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+
     let registryStepsForPlaybook: RegisteredWorkflowStep[] | null = null;
     if ("registrySteps" in body) {
       if (!Array.isArray(body.registrySteps) || body.registrySteps.length < 1 || body.registrySteps.length > 30) {
@@ -249,20 +256,15 @@ export async function POST(request: NextRequest) {
     if (status === "active" && !(await hasWorkspacePermission(supabase, workspace.id, user.id, "workflows.execute"))) {
       return NextResponse.json({ error: "Workspace workflows.execute permission required to create an active workflow." }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
     }
-    // The database guard intentionally allows workflow creation only with an
-    // empty definition. Persist the validated graph through the audited RPC so
-    // version history and audit events are written atomically with the definition.
-    const { data: createdWorkflow, error: createError } = await supabase
-      .from("workflows")
-      .insert({
-        workspace_id: workspace.id,
-        name,
-        description,
-        status,
-        created_by: user.id,
-      })
-      .select("id, name, description, status, updated_at")
-      .single();
+    // Create the workflow row and save its validated definition in one database
+    // transaction. Any insert, version-history or audit failure rolls back the row.
+    const { data: createdRows, error: createError } = await supabase.rpc("create_workflow_with_definition", {
+      p_workspace_id: workspace.id,
+      p_name: name,
+      p_description: description,
+      p_status: status,
+      p_definition: definitionToSave,
+    });
 
     if (createError?.code === "P0001" && createError.message === "AIVANTA_WORKFLOW_LIMIT_REACHED") {
       return NextResponse.json({ error: "Workspace active-workflow limit reached. Upgrade your plan to activate more workflows." }, { status: 402, headers: { "Cache-Control": "private, no-store" } });
@@ -273,35 +275,28 @@ export async function POST(request: NextRequest) {
     if (createError?.code === "P0001" && createError.message === "AIVANTA_SUBSCRIPTION_INACTIVE") {
       return NextResponse.json({ error: "This workspace subscription is inactive. Update billing before activating workflows." }, { status: 402, headers: { "Cache-Control": "private, no-store" } });
     }
+    if (createError?.code === "P0002") {
+      return NextResponse.json({ error: "Workflow not found or you do not have access to it." }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+    }
     if (createError) throw createError;
 
-    const { data: savedRows, error: saveError } = await supabase.rpc("save_workflow_definition", {
-      p_workflow_id: createdWorkflow.id,
-      p_definition: definitionToSave,
-    });
-    if (saveError) {
-      // Do not leave an empty orphan if the validated save fails. Scope cleanup
-      // to the row just created by this authenticated user in this workspace.
-      const { error: cleanupError } = await supabase
-        .from("workflows")
-        .delete()
-        .eq("id", createdWorkflow.id)
-        .eq("workspace_id", workspace.id)
-        .eq("created_by", user.id);
-      if (cleanupError) console.error("Failed to clean up an unsaved workflow draft:", cleanupError);
-      if (saveError.code === "P0002") {
-        return NextResponse.json({ error: "Workflow not found or you do not have access to it." }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
-      }
-      throw saveError;
-    }
-
-    const saved = Array.isArray(savedRows) ? savedRows[0] : savedRows;
-    if (!saved || saved.saved_workflow_id !== createdWorkflow.id) {
-      throw new Error("The database did not confirm that the workflow definition was saved.");
+    const created = Array.isArray(createdRows) ? createdRows[0] : createdRows;
+    if (!created || !created.workflow_id || typeof created.saved_version !== "number") {
+      throw new Error("The database did not confirm that the workflow and definition were saved atomically.");
     }
 
     return NextResponse.json(
-      { workflow: presentWorkflow(createdWorkflow), version: saved.saved_version },
+      {
+        workflow: presentWorkflow({
+          id: created.workflow_id,
+          name: created.workflow_name,
+          description: created.workflow_description,
+          status: created.workflow_status,
+          updated_at: created.workflow_updated_at,
+          definition: created.workflow_definition,
+        }),
+        version: created.saved_version,
+      },
       { status: 201, headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
