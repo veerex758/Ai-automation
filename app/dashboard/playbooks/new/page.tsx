@@ -26,6 +26,10 @@ type GeneratedDraft = {
   error?: string;
   errorCode?: string;
 };
+type GenerationValidationIssue = {
+  path: string;
+  code: string;
+};
 type GenerationDiagnostics = {
   requestId: string;
   errorCode: string;
@@ -34,8 +38,12 @@ type GenerationDiagnostics = {
   providerStatus?: number;
   providerReason?: string;
   providerType?: string;
+  providerParam?: string;
+  providerMessageCategory?: string;
+  providerMessageCode?: string;
   providerRequestId?: string;
   providerMessage?: string;
+  validationIssues?: GenerationValidationIssue[];
 };
 type RetryRequest = {
   prompt: string;
@@ -111,13 +119,25 @@ export default function NewPlaybookPage() {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         const failure = payload && typeof payload === "object"
-          ? payload as { error?: unknown; errorCode?: unknown; diagnostics?: unknown } : {};
+          ? payload as { error?: unknown; errorCode?: unknown; diagnostics?: unknown; validationIssues?: unknown } : {};
         const errorCode = typeof failure.errorCode === "string" ? failure.errorCode : "";
         const details = failure.diagnostics;
+        const validationIssues = Array.isArray(failure.validationIssues)
+          ? failure.validationIssues.slice(0, 8).flatMap((candidate) => {
+              if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return [];
+              const issue = candidate as Record<string, unknown>;
+              if (typeof issue.path !== "string" || !/^[A-Za-z0-9_.-]{1,120}$/.test(issue.path)) return [];
+              if (typeof issue.code !== "string" || !/^[A-Za-z0-9_]{1,60}$/.test(issue.code)) return [];
+              return [{ path: issue.path, code: issue.code }];
+            })
+          : [];
         if (details && typeof details === "object" &&
             "requestId" in details && typeof (details as { requestId?: unknown }).requestId === "string" &&
             "provider" in details && typeof (details as { provider?: unknown }).provider === "string") {
-          setDiagnostics(details as GenerationDiagnostics);
+          setDiagnostics({
+            ...(details as GenerationDiagnostics),
+            ...(validationIssues.length ? { validationIssues } : {}),
+          });
         }
         const retryAfterHeader = Number(response.headers.get("Retry-After") || 0);
         if (RETRYABLE_GATEWAY_ERRORS.has(errorCode)) {
@@ -295,8 +315,17 @@ export default function NewPlaybookPage() {
               {diagnostics.providerStatus !== undefined && <><dt>HTTP status</dt><dd>{diagnostics.providerStatus}</dd></>}
               {diagnostics.providerReason && <><dt>Provider reason</dt><dd>{diagnostics.providerReason}</dd></>}
               {diagnostics.providerType && <><dt>Provider error type</dt><dd>{diagnostics.providerType}</dd></>}
+              {diagnostics.providerParam && <><dt>Rejected parameter</dt><dd>{diagnostics.providerParam}</dd></>}
+              {diagnostics.providerMessageCategory && <><dt>Provider rejection category</dt><dd>{diagnostics.providerMessageCategory}</dd></>}
+              {diagnostics.providerMessageCode && <><dt>Provider rejection code</dt><dd>{diagnostics.providerMessageCode}</dd></>}
               {diagnostics.providerRequestId && <><dt>Provider request ID</dt><dd>{diagnostics.providerRequestId}</dd></>}
               {diagnostics.providerMessage && <><dt>Provider message</dt><dd>{diagnostics.providerMessage}</dd></>}
+              {diagnostics.validationIssues && diagnostics.validationIssues.length > 0 && <>
+                <dt>Workflow validation findings</dt>
+                <dd><ul>{diagnostics.validationIssues.map((issue, index) => (
+                  <li key={issue.path + ":" + issue.code + ":" + index}>{issue.path}: {issue.code}</li>
+                ))}</ul></dd>
+              </>}
             </dl>
           </details>}
         </div>}
