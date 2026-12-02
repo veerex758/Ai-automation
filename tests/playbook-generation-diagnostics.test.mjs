@@ -17,7 +17,7 @@ test("Playbook generation diagnostics validate and bound response validation iss
   assert.match(page, /failure\.validationIssues\.slice\(0, 8\)/);
   assert.match(page, /issue\.path !== "string" \|\| !\/\^\[A-Za-z0-9_\.\-\]\{1,120\}\$\//);
   assert.match(page, /issue\.code !== "string" \|\| !\/\^\[A-Za-z0-9_\]\{1,60\}\$\//);
-  assert.match(page, /validationIssues\\?:\\s*GenerationValidationIssue\\[\\]/);
+  assert.match(page, /validationIssues\?:\s*GenerationValidationIssue\[\]/);
 });
 
 test("Playbook error UI renders provider parameter and workflow validator findings", () => {
