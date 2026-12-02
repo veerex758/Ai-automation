@@ -9,13 +9,6 @@ type BuilderNode = {
 type BuilderEdge = { id: string; source: string; target: string; label: "true" | "false" | "next" };
 type BuilderDefinition = { nodes: BuilderNode[]; edges?: BuilderEdge[] };
 
-const conditionOperators: Record<string, string> = {
-  equals: "equals", not_equals: "not_equals", contains: "contains",
-  greater_than: "greater_than", greater_or_equal: "greater_or_equal",
-  less_than: "less_than", less_or_equal: "less_or_equal",
-  is_set: "exists", exists: "exists", is_empty: "is_empty",
-};
-
 function actionFor(node: BuilderNode) {
   const provider = node.settings.provider ?? "internal";
   const nodeId = node.registryNodeId ?? (provider === "email" ? "email" : provider === "slack" ? "slack" : provider === "openai" ? "openai" : provider === "gemini" ? "gemini" : "slack");
