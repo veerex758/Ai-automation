@@ -26,6 +26,17 @@ type GeneratedDraft = {
   error?: string;
   errorCode?: string;
 };
+type GenerationDiagnostics = {
+  requestId: string;
+  provider: string;
+  model?: string;
+  providerStatus?: number;
+  providerReason?: string;
+  providerType?: string;
+  providerRequestId?: string;
+  providerMessage?: string;
+};
+type ResponseError = Error & { diagnostics?: GenerationDiagnostics; errorCode?: string };
 type Rule = { id: string; nodeId: string; name: string; rationale: string };
 type ActionPolicy = {
   stepId: string;
@@ -38,7 +49,18 @@ async function responseJson<T>(response: Response): Promise<T> {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = result && typeof result === "object" && "error" in result ? String(result.error) : "The request could not be completed.";
-    throw new Error(message);
+    const failure = new Error(message) as ResponseError;
+    if (result && typeof result === "object" && "diagnostics" in result) {
+      const details = (result as { diagnostics?: unknown }).diagnostics;
+      if (details && typeof details === "object" && "requestId" in details &&
+          typeof (details as { requestId?: unknown }).requestId === "string") {
+        failure.diagnostics = details as GenerationDiagnostics;
+      }
+    }
+    if (result && typeof result === "object" && "errorCode" in result && typeof (result as { errorCode?: unknown }).errorCode === "string") {
+      failure.errorCode = (result as { errorCode: string }).errorCode;
+    }
+    throw failure;
   }
   return result as T;
 }
@@ -55,6 +77,7 @@ export default function NewPlaybookPage() {
   const [reviewUnmatchedRules, setReviewUnmatchedRules] = useState(true);
   const [reviewProviderFailures, setReviewProviderFailures] = useState(true);
   const [error, setError] = useState("");
+  const [diagnostics, setDiagnostics] = useState<GenerationDiagnostics | null>(null);
   const [notice, setNotice] = useState("");
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -64,6 +87,7 @@ export default function NewPlaybookPage() {
     if (!outcome.trim() || generating) return;
     setGenerating(true);
     setError("");
+    setDiagnostics(null);
     setNotice("");
     setDraft(null);
     try {
@@ -138,6 +162,9 @@ export default function NewPlaybookPage() {
       setNotice("Draft generated. Review every rule and action permission before saving.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Playbook generation failed safely.");
+      setDiagnostics(cause && typeof cause === "object" && "diagnostics" in cause
+        ? (cause as ResponseError).diagnostics || null
+        : null);
     } finally {
       setGenerating(false);
     }
@@ -204,7 +231,21 @@ export default function NewPlaybookPage() {
           <div className="playbook-step"><span>3</span><div><strong>Save a draft</strong><small>Nothing is activated or executed.</small></div></div>
         </div>
 
-        {error && <div className="playbook-alert error" role="alert">{error}</div>}
+        {error && <div className="playbook-alert error" role="alert">
+          <p>{error}</p>
+          {diagnostics && <details className="playbook-generation-diagnostics">
+            <summary>Technical diagnostics · {diagnostics.requestId}</summary>
+            <dl>
+              <dt>Provider</dt><dd>{diagnostics.provider}</dd>
+              {diagnostics.model && <><dt>Model</dt><dd>{diagnostics.model}</dd></>}
+              {diagnostics.providerStatus !== undefined && <><dt>HTTP status</dt><dd>{diagnostics.providerStatus}</dd></>}
+              {diagnostics.providerReason && <><dt>Provider reason</dt><dd>{diagnostics.providerReason}</dd></>}
+              {diagnostics.providerType && <><dt>Provider error type</dt><dd>{diagnostics.providerType}</dd></>}
+              {diagnostics.providerRequestId && <><dt>Provider request ID</dt><dd>{diagnostics.providerRequestId}</dd></>}
+              {diagnostics.providerMessage && <><dt>Provider message</dt><dd>{diagnostics.providerMessage}</dd></>}
+            </dl>
+          </details>}
+        </div>}
         {notice && <div className="playbook-alert" role="status">{notice}</div>}
 
         <section className="playbook-panel">
