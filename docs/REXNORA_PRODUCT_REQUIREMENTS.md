@@ -72,6 +72,17 @@ A generated draft is never activated or executed automatically.
 
 A provider appearing in the catalog does not mean it is configured, connected, tested, approved or customer-accepted. Provider readiness must be recorded separately at each level: registered, mapped, executable, configured, connected, sandbox-tested, live-tested and customer-accepted.
 
+### Broader real-estate template roadmap
+
+The first commercial acceptance gate is one complete enquiry-qualification path. The broader real-estate product plan remains four built-in Playbook templates; their existence in the product catalogue or generated draft does not imply that every channel is already live-ready.
+
+1. **Instant Speed-to-Lead and Qualification:** web-form/webhook intake, lead validation, Gemini qualification, deterministic routing, agency email notification and (after separate acceptance) consent-gated WhatsApp templates.
+2. **Property Inspection and Calendar Booking:** agent availability, inspection scheduling, calendar creation, confirmation and rescheduling, with conflict checks and explicit Calendar connection/approval gates.
+3. **Long-Term Buyer and Investor Drip:** scheduled email/WhatsApp nurture based on buyer intent, with recorded consent, unsubscribe handling, send windows, frequency caps, and stop-on-response or agent-takeover rules.
+4. **Back-Office Automation:** approved agent tasks, lead/status updates and CRM synchronization, with exact workspace connection selection, operation approval and idempotent write behavior.
+
+These templates are staged product scope, not a claim that all integrations are implemented or approved for live use. The first customer-facing acceptance remains the smallest end-to-end path in this document. Add WhatsApp, Calendar and CRM live actions only after their schemas, permissions, connections, provider tests, failure recovery and customer acceptance have passed the relevant roadmap gates.
+
 ## 4. Functional requirements and acceptance criteria
 
 | ID | Requirement | Acceptance condition |
