@@ -44,13 +44,17 @@ test("shared sidebar opens the saved Playbooks library and exposes no competing 
   assert.match(layout, /import "\.\/dashboard\.css"/);
 });
 
-test("legacy authoring URLs redirect to the canonical Playbook setup", async () => {
-  const [builder, assistant] = await Promise.all([
+test("conversational drafting is available as a Playbooks subflow, not a competing navigation entry", async () => {
+  const [builder, assistant, playbookSetup] = await Promise.all([
     readFile(path("../app/dashboard/builder/page.tsx"), "utf8"),
     readFile(path("../app/dashboard/ai-assistant/page.tsx"), "utf8"),
+    readFile(path("../app/dashboard/playbooks/new/page.tsx"), "utf8"),
   ]);
   assert.match(builder, /redirect\("\/dashboard\/playbooks\/new"\)/);
-  assert.match(assistant, /redirect\("\/dashboard\/playbooks\/new"\)/);
+  assert.match(assistant, /generateWorkflow/);
+  assert.match(assistant, /createDraftSavePayload/);
+  assert.match(assistant, /DashboardSidebar activePage="playbooks"/);
+  assert.match(playbookSetup, /href="\/dashboard\/ai-assistant"/);
 });
 
 test("section pages retain consistent shared navigation", () => {

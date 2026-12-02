@@ -1,12 +1,77 @@
 import { findOperation } from "./registry";
 import type { RegisteredWorkflowStep } from "./workflow-runner";
 
+const VARIABLE_PATTERN = /\{\{([a-zA-Z0-9_-]{1,64}(?:\.[a-zA-Z0-9_-]{1,64})*)\}\}/g;
+const EXACT_VARIABLE_PATTERN = /^\{\{[a-zA-Z0-9_-]{1,64}(?:\.[a-zA-Z0-9_-]{1,64})*\}\}$/;
+const FORBIDDEN_VARIABLE_SEGMENTS = new Set(["__proto__", "prototype", "constructor"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function visitStrings(value: unknown, visit: (value: string) => void): void {
+  if (typeof value === "string") {
+    visit(value);
+  } else if (Array.isArray(value)) {
+    value.forEach((item) => visitStrings(item, visit));
+  } else if (isRecord(value)) {
+    Object.values(value).forEach((item) => visitStrings(item, visit));
+  }
+}
+
+function validateVariableReferences(value: unknown, earlierStepIds: ReadonlySet<string>): boolean {
+  let valid = true;
+  visitStrings(value, (raw) => {
+    const matches = [...raw.matchAll(VARIABLE_PATTERN)];
+    if (raw.includes("{{") && matches.length === 0) {
+      valid = false;
+      return;
+    }
+    for (const match of matches) {
+      const parts = match[1].split(".");
+      if (parts.length < 2 || parts.some((part) => FORBIDDEN_VARIABLE_SEGMENTS.has(part)) ||
+          !earlierStepIds.has(parts[0])) {
+        valid = false;
+      }
+    }
+  });
+  return valid;
+}
+
+function substituteVariableValues(value: unknown, schema: unknown): unknown {
+  const schemaRecord = isRecord(schema) ? schema : {};
+  if (typeof value === "string") {
+    if (!/\{\{[^{}]+\}\}/.test(value)) return value;
+    const replacement = schemaRecord.type === "number" || schemaRecord.type === "integer" ? 1
+      : schemaRecord.type === "boolean" ? true
+        : schemaRecord.type === "object" ? {}
+          : schemaRecord.type === "array" ? []
+            : schemaRecord.format === "email" && EXACT_VARIABLE_PATTERN.test(value) ? "mock@example.test"
+              : "mock";
+    if (EXACT_VARIABLE_PATTERN.test(value)) return replacement;
+    return value.replace(VARIABLE_PATTERN, () => String(replacement));
+  }
+  if (Array.isArray(value)) {
+    const itemSchema = schemaRecord.items;
+    return value.map((item) => substituteVariableValues(item, itemSchema));
+  }
+  if (isRecord(value)) {
+    const properties = isRecord(schemaRecord.properties) ? schemaRecord.properties : {};
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key,
+      substituteVariableValues(item, properties[key] ?? schemaRecord.additionalProperties),
+    ]));
+  }
+  return value;
+}
+
 export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWorkflowStep[]; error?: string; validationIssues?: Array<{ path: string; code: string }>; invalidStepIds?: string[] } {
   if (!Array.isArray(value) || value.length < 1 || value.length > 30) return { error: "Registry workflows require between 1 and 30 steps." };
   const steps: RegisteredWorkflowStep[] = [];
   const seen = new Set<string>();
   const invalidStepIds: string[] = [];
   const validationIssues: Array<{ path: string; code: string }> = [];
+  let invalidVariableReference = false;
   for (const candidate of value) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return { error: "Each registry step must be an object." };
     const step = candidate as Record<string, unknown>;
@@ -42,17 +107,16 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
     }
     const operation = findOperation(step.nodeId, step.operationId, step.kind);
     if (!operation) return { error: "Unknown registry operation: " + step.nodeId + "." + step.operationId + ".", validationIssues: [{ path: `registrySteps.${steps.length}.operationId`, code: "unknown_registry_operation" }] };
-    const parsed = operation.inputSchema.safeParse(step.input);
-    if (!parsed.success) {
+    const earlierStepIds = new Set(steps.map((item) => item.id));
+    if (!validateVariableReferences(step.input, earlierStepIds)) {
+      invalidVariableReference = true;
       invalidStepIds.push(step.id as string);
-      for (const issue of parsed.error.issues.slice(0, Math.max(1, 8 - validationIssues.length))) {
+      if (validationIssues.length < 8) {
         validationIssues.push({
-          path: `registrySteps.${steps.length}.input.${issue.path.map(String).join(".")}`.replace(/\\.$/, ""),
-          code: issue.code,
+          path: `registrySteps.${steps.length}.input`,
+          code: "invalid_variable_reference",
         });
       }
-      // Keep a structural placeholder only for earlier-step branch/loop checks.
-      // The caller receives no accepted steps while validation issues remain.
       steps.push({
         id: step.id as string,
         nodeId: step.nodeId,
@@ -64,14 +128,66 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
         ...(branchPaths ? { branchPaths } : {}),
         ...(loop ? { loop } : {}),
       });
-    } else {
-      steps.push({ id: step.id, nodeId: step.nodeId, operationId: step.operationId, kind: step.kind, input: parsed.data, ...(typeof connectionId === "string" ? { connectionId } : {}), ...(branch ? { branch } : {}), ...(branchPaths ? { branchPaths } : {}), ...(loop ? { loop } : {}) });
+      seen.add(step.id as string);
+      continue;
     }
+
+    const parsed = operation.inputSchema.safeParse(step.input);
+    let validatedInput: unknown;
+    if (parsed.success) {
+      validatedInput = parsed.data;
+    } else {
+      // Validate variable templates against the expected field types without
+      // replacing the original expressions persisted for runtime resolution.
+      const schema = operation.inputSchema.toJSONSchema();
+      const templateInput = substituteVariableValues(step.input, schema);
+      const templateParsed = operation.inputSchema.safeParse(templateInput);
+      if (templateParsed.success && JSON.stringify(step.input).includes("{{")) {
+        validatedInput = step.input;
+      } else {
+        invalidStepIds.push(step.id as string);
+        const issues = templateParsed.success ? parsed.error.issues : templateParsed.error.issues;
+        for (const issue of issues.slice(0, Math.max(1, 8 - validationIssues.length))) {
+          validationIssues.push({
+            path: `registrySteps.${steps.length}.input.${issue.path.map(String).join(".")}`.replace(/\\.$/, ""),
+            code: issue.code,
+          });
+        }
+        // Keep a structural placeholder only for earlier-step branch/loop checks.
+        // The caller receives no accepted steps while validation issues remain.
+        steps.push({
+          id: step.id as string,
+          nodeId: step.nodeId,
+          operationId: step.operationId,
+          kind: step.kind,
+          input: step.input as Record<string, unknown>,
+          ...(typeof connectionId === "string" ? { connectionId } : {}),
+          ...(branch ? { branch } : {}),
+          ...(branchPaths ? { branchPaths } : {}),
+          ...(loop ? { loop } : {}),
+        });
+        seen.add(step.id as string);
+        continue;
+      }
+    }
+    steps.push({
+      id: step.id,
+      nodeId: step.nodeId,
+      operationId: step.operationId,
+      kind: step.kind,
+      input: validatedInput as Record<string, unknown>,
+      ...(typeof connectionId === "string" ? { connectionId } : {}),
+      ...(branch ? { branch } : {}),
+      ...(branchPaths ? { branchPaths } : {}),
+      ...(loop ? { loop } : {}),
+    });
     seen.add(step.id as string);
   }
   if (invalidStepIds.length) {
     return {
-      error: "Invalid input for registered workflow steps.",
+      error: invalidVariableReference
+        ? "Invalid or unresolved variable reference in registered workflow steps."
+        : "Invalid input for registered workflow steps.",
       invalidStepIds,
       validationIssues,
     };

@@ -495,3 +495,83 @@
   .workflow-builder-main .builder-mobile-edit-shortcut button:disabled{opacity:.45}
   .workflow-builder-main .graph-viewport-controls{z-index:12}
 }
+
+
+/* Connected mock test: clear preflight, connection and zero-side-effect reporting. */
+.workflow-builder-main .mock-test-toolbar,
+.workflow-builder-main .mock-test-actions,
+.workflow-builder-main .mock-email-previews .panel-add-heading{
+  display:flex;align-items:center;justify-content:space-between;gap:12px
+}
+.workflow-builder-main .mock-test-toolbar{
+  margin:14px 0 10px;padding:12px;border:1px solid #354052;border-radius:10px;background:#111722
+}
+.workflow-builder-main .mock-test-toolbar>div{min-width:0}
+.workflow-builder-main .mock-test-toolbar strong{color:#E2E8F0;font-size:12px}
+.workflow-builder-main .mock-test-toolbar p{margin:4px 0 0;color:#94A3B8;font-size:10px;line-height:1.5}
+.workflow-builder-main .mock-generate-button{
+  flex:0 0 auto;border:1px solid #45638B;border-radius:8px;padding:9px 11px;
+  background:#172846;color:#DBEAFE;font:700 10px 'DM Sans',sans-serif
+}
+.workflow-builder-main .mock-generate-button:disabled{opacity:.45}
+.workflow-builder-main .mock-test-actions{align-items:flex-start;margin-top:10px}
+.workflow-builder-main .mock-test-actions>span{max-width:230px;color:#94A3B8;font-size:9px;line-height:1.55}
+.workflow-builder-main .mock-validation-errors{
+  margin:10px 0;padding:12px;border:1px solid #8A4B35;border-radius:9px;background:#281913;color:#FECACA
+}
+.workflow-builder-main .mock-validation-errors>strong{font-size:11px}
+.workflow-builder-main .mock-validation-errors ul{display:grid;gap:8px;margin:9px 0 0;padding-left:17px}
+.workflow-builder-main .mock-validation-errors li{font-size:10px;line-height:1.45}
+.workflow-builder-main .mock-validation-errors li b{display:block;color:#FCA5A5;font-size:9px}
+.workflow-builder-main .mock-integration-results,
+.workflow-builder-main .mock-email-previews{
+  margin-top:14px;padding:12px;border:1px solid #354052;border-radius:10px;background:#111722
+}
+.workflow-builder-main .mock-integration-results>ul{display:grid;gap:8px;margin:10px 0 0;padding:0;list-style:none}
+.workflow-builder-main .mock-integration-results>ul>li{
+  display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:8px;
+  border-bottom:1px solid #283343;padding:8px 0
+}
+.workflow-builder-main .mock-integration-results>ul>li:last-child{border-bottom:0}
+.workflow-builder-main .mock-integration-mark{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#273449;color:#CBD5E1;font-size:11px;font-weight:800}
+.workflow-builder-main .mock-integration-connected .mock-integration-mark{background:#123126;color:#86EFAC}
+.workflow-builder-main .mock-integration-failed .mock-integration-mark,
+.workflow-builder-main .mock-integration-missing .mock-integration-mark{background:#3A211E;color:#FCA5A5}
+.workflow-builder-main .mock-integration-results li>span:nth-child(2){min-width:0}
+.workflow-builder-main .mock-integration-results li b{display:block;color:#E2E8F0;font-size:10px}
+.workflow-builder-main .mock-integration-results li small{display:block;margin-top:3px;color:#94A3B8;font-size:9px;line-height:1.45}
+.workflow-builder-main .mock-integration-results li em{color:#94A3B8;font-size:8px;font-style:normal;font-weight:800;letter-spacing:.06em}
+.workflow-builder-main .mock-integration-connected em{color:#86EFAC}
+.workflow-builder-main .mock-email-previews article{
+  margin-top:10px;padding:10px;border:1px solid #2B3748;border-radius:8px;background:#0D1420
+}
+.workflow-builder-main .mock-email-previews article>div{
+  display:grid;grid-template-columns:55px minmax(0,1fr);gap:8px;margin-bottom:7px;font-size:10px
+}
+.workflow-builder-main .mock-email-previews article>div b{color:#94A3B8}
+.workflow-builder-main .mock-email-previews article>div span{color:#E2E8F0;overflow-wrap:anywhere}
+.workflow-builder-main .mock-email-previews pre{
+  white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;padding:9px;
+  border-radius:7px;background:#111A28;color:#CBD5E1;font:10px/1.55 'DM Sans',sans-serif
+}
+.workflow-builder-main .mock-run-summary{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:11px 0
+}
+.workflow-builder-main .mock-run-summary>div{
+  display:flex;flex-direction:column;gap:3px;min-width:0;padding:9px;
+  border:1px solid #354052;border-radius:8px;background:#111722
+}
+.workflow-builder-main .mock-run-summary b{color:#F8FAFC;font-size:17px;font-variant-numeric:tabular-nums}
+.workflow-builder-main .mock-run-summary span{color:#94A3B8;font-size:8px;line-height:1.35}
+.workflow-builder-main .mock-side-effect-proof{
+  margin-top:12px;padding:12px;border:1px solid #276749;border-radius:9px;background:#10251F
+}
+.workflow-builder-main .mock-side-effect-proof strong{color:#86EFAC;font-size:11px;letter-spacing:.04em}
+.workflow-builder-main .mock-side-effect-proof p{margin:6px 0 0;color:#C7DCCF;font-size:10px;line-height:1.55}
+@media(max-width:520px){
+  .workflow-builder-main .mock-test-toolbar{align-items:flex-start;flex-direction:column}
+  .workflow-builder-main .mock-generate-button{width:100%}
+  .workflow-builder-main .mock-test-actions{flex-direction:column}
+  .workflow-builder-main .mock-test-actions>span{max-width:none}
+  .workflow-builder-main .mock-run-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

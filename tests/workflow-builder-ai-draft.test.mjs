@@ -79,9 +79,12 @@ test("workflow builder preserves generated step order as explicit editable graph
   assert.match(page, /label: "next" as const/);
 });
 
-test("legacy AI Assistant authoring redirects into outcome-first Playbook setup", () => {
-  assert.match(assistant, /redirect\("\/dashboard\/playbooks\/new"\)/);
-  assert.doesNotMatch(assistant, /Generate on visual canvas|REXNORA AI WORKFLOW DESIGNER/);
+test("conversational assistant creates registered inactive drafts without executing actions", () => {
+  assert.match(assistant, /generateWorkflow/);
+  assert.match(assistant, /generated\.saved !== false \|\| generated\.executed !== false/);
+  assert.match(assistant, /createDraftSavePayload/);
+  assert.match(assistant, /Draft generated in memory/);
+  assert.doesNotMatch(assistant, /\/dispatch|activateWorkflow/);
 });
 
 test("AI-generated graph drafts remain review-only and are not auto-executed", () => {

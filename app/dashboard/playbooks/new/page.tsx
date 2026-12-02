@@ -255,6 +255,7 @@ export default function NewPlaybookPage() {
           <div className="playbook-eyebrow">REXNORA PLAYBOOKS · REAL ESTATE</div>
           <h1>What outcome should Rexnora handle?</h1>
           <p>Describe the business result. Rexnora will propose a process, then let you review the rules and every action before saving.</p>
+          <p className="playbook-footnote"><Link href="/dashboard/ai-assistant">Prefer a conversation? Describe the automation to Rexnora and review its registered draft ↗</Link></p>
         </div>
 
         <div className="playbook-steps" aria-label="Setup steps">
