@@ -551,9 +551,14 @@ test("generated IF settings round-trip typed comparison values through the regis
           type: "trigger" as const,
           title: "Manual trigger",
           settings: { event: "manual" },
-          registryNodeId: "manual",
-          registryOperationId: "start",
-          registryInput: {},
+          registryNodeId: "webhooks",
+          registryOperationId: "receive_event",
+          registryInput: {
+            eventId: "evt_condition_roundtrip",
+            eventType: "lead.received",
+            receivedAt: "2026-12-02T19:50:00.000Z",
+            payload: { leadValue: 42 },
+          },
         },
         {
           id: "check",
@@ -577,4 +582,33 @@ test("generated IF settings round-trip typed comparison values through the regis
     const validated = validateRegisteredSteps(steps);
     assert.ok(validated.steps, item.settingOperator + ": " + validated.error);
   }
+});
+
+
+test("shared condition mappings exactly match the executable IF operation schema", async () => {
+  const { conditionOperators, normalizeConditionOperator } = await import("../lib/workflows/condition-operators.cjs");
+  const { ifNode } = await import("../nodes/core-logic");
+
+  const runtimeOperators = [
+    "equals",
+    "not_equals",
+    "contains",
+    "greater_than",
+    "greater_or_equal",
+    "less_than",
+    "less_or_equal",
+    "exists",
+    "is_empty",
+  ];
+  assert.deepEqual([...new Set(Object.values(conditionOperators))].sort(), [...runtimeOperators].sort());
+
+  for (const operator of runtimeOperators) {
+    const parsed = ifNode.actions[0].inputSchema.safeParse({
+      value: "candidate",
+      operator,
+    });
+    assert.equal(parsed.success, true, operator);
+  }
+  assert.equal(normalizeConditionOperator("is_set"), "exists");
+  assert.equal(normalizeConditionOperator("regex_match"), null);
 });
