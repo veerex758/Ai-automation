@@ -151,8 +151,11 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
     expect(dryRunBody.sideEffectsPerformed).toBe(false);
 
     const activation = await api.patch(`/api/workflows/${workflowId}`, { data: { status: "active" }, headers: trustedHeaders });
-    expect(activation.status()).toBe(422);
+    expect(activation.status()).toBe(503);
+    const activationBody = await activation.json();
+    expect(activationBody.error).toBe("Live execution is disabled by the server. The workflow was not activated.");
     const stillDraft = await api.get(`/api/workflows/${workflowId}/definition`, { headers: trustedHeaders });
+    expect(stillDraft.status()).toBe(200);
     expect((await stillDraft.json()).workflow.status).toBe("draft");
   } finally {
     try {
