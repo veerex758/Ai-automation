@@ -8,6 +8,7 @@ import { buildRegistrySteps } from "@/lib/workflows/build-registry-steps";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-capability-guard.cjs";
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
+import { conditionOperatorToSetting, conditionValueToSetting } from "@/lib/workflows/condition-operators.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { sanitizeProviderMessage } from "@/lib/ai/errors";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
@@ -545,11 +546,11 @@ export async function POST(request: NextRequest) {
         const provider = nodeCatalog.find((item) => item.id === step.nodeId);
         const operation = (step.kind === "trigger" ? provider?.triggers : provider?.actions)?.find((item) => item.id === step.operationId);
         const isCondition = step.nodeId === "if" && step.operationId === "evaluate";
-        const conditionOperator = step.input.operator === "exists" ? "is_set" : String(step.input.operator ?? "equals");
+        const conditionOperator = conditionOperatorToSetting(step.input.operator);
         const settings: Record<string, string> = step.kind === "trigger"
           ? { event: step.nodeId === "schedule" ? "schedule" : step.nodeId === "webhooks" ? "webhook" : "manual" }
           : isCondition
-            ? { field: String(step.input.value ?? ""), operator: conditionOperator, value: step.input.compareTo === undefined ? "" : String(step.input.compareTo) }
+            ? { field: String(step.input.value ?? ""), operator: String(conditionOperator ?? ""), value: Object.prototype.hasOwnProperty.call(step.input, "compareTo") ? conditionValueToSetting(step.input.compareTo) : "" }
             : { provider: "internal", operation: "create_task" };
         const position = graphPositions.get(step.id) ?? { x: 160, y: 330 };
         return {

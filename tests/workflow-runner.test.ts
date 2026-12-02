@@ -524,3 +524,91 @@ test("builder graph rejects fan-out from regular nodes and enforces exactly two 
     ],
   }), /exactly one true path and one false path/);
 });
+
+
+test("generated IF settings round-trip typed comparison values through the registered execution plan", async () => {
+  const { buildRegistrySteps } = await import("../lib/workflows/build-registry-steps");
+  const { validateRegisteredSteps } = await import("../nodes/validate-steps");
+
+  const cases = [
+    { settingOperator: "equals", operator: "equals", compareTo: 42, display: "42" },
+    { settingOperator: "not_equals", operator: "not_equals", compareTo: false, display: "false" },
+    { settingOperator: "greater_or_equal", operator: "greater_or_equal", compareTo: 10, display: "10" },
+    { settingOperator: "is_set", operator: "exists" },
+    { settingOperator: "is_empty", operator: "is_empty" },
+  ];
+
+  for (const item of cases) {
+    const conditionInput = {
+      value: "{{start.payload.leadValue}}",
+      operator: item.operator,
+      ...("compareTo" in item ? { compareTo: item.compareTo } : {}),
+    };
+    const definition = {
+      nodes: [
+        {
+          id: "start",
+          type: "trigger" as const,
+          title: "Manual trigger",
+          settings: { event: "manual" },
+          registryNodeId: "webhooks",
+          registryOperationId: "receive_event",
+          registryInput: {
+            eventId: "evt_condition_roundtrip",
+            eventType: "lead",
+            receivedAt: "2026-12-02T19:50:00.000Z",
+            payload: { leadValue: 42 },
+          },
+        },
+        {
+          id: "check",
+          type: "condition" as const,
+          title: "Evaluate condition",
+          settings: {
+            field: "{{start.payload.leadValue}}",
+            operator: item.settingOperator,
+            value: item.display ?? "",
+          },
+          registryNodeId: "if",
+          registryOperationId: "evaluate",
+          registryInput: conditionInput,
+        },
+      ],
+      edges: [{ id: "start-check", source: "start", target: "check", label: "next" as const }],
+    };
+
+    const steps = buildRegistrySteps(definition);
+    assert.deepEqual(steps[1].input, conditionInput, item.settingOperator);
+    const validated = validateRegisteredSteps(steps);
+    assert.ok(validated.steps, item.settingOperator + ": " + validated.error);
+  }
+});
+
+
+test("shared condition mappings exactly match the executable IF operation schema", async () => {
+  const { conditionOperators, normalizeConditionOperator } = await import("../lib/workflows/condition-operators.cjs");
+  const { ifNode } = await import("../nodes/core-logic");
+
+  const runtimeOperators = [
+    "equals",
+    "not_equals",
+    "contains",
+    "greater_than",
+    "greater_or_equal",
+    "less_than",
+    "less_or_equal",
+    "exists",
+    "is_empty",
+  ];
+  assert.deepEqual([...new Set(Object.values(conditionOperators))].sort(), [...runtimeOperators].sort());
+
+  for (const operator of runtimeOperators) {
+    const parsed = ifNode.actions[0].inputSchema.safeParse({
+      value: "candidate",
+      operator,
+    });
+    assert.equal(parsed.success, true, operator);
+  }
+  assert.equal(normalizeConditionOperator("is_set"), "exists");
+  assert.equal(normalizeConditionOperator("regex_match"), null);
+});
