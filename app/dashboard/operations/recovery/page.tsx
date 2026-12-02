@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import DashboardSidebar from "../../dashboard-sidebar";
 import "./recovery.css";
 
 type Recovery = {
@@ -71,7 +72,10 @@ export default function DeadLetterRecoveryPage() {
   }
 
   return (
-    <main className="dead-recovery-shell">
+    <div className="app-shell">
+      <DashboardSidebar activePage="recovery" />
+      <section className="dashboard-main">
+      <main className="dead-recovery-shell">
       <header className="dead-recovery-header">
         <div>
           <Link href="/dashboard/operations" className="dead-recovery-back">← Operational monitoring</Link>
@@ -133,6 +137,8 @@ export default function DeadLetterRecoveryPage() {
         </section>
       }
       <p className="dead-recovery-footnote">Access is limited to the active workspace owner or administrator. Recovery requests are idempotent and recorded separately from the original dead-letter event.</p>
-    </main>
+      </main>
+      </section>
+    </div>
   );
 }

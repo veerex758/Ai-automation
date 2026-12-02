@@ -1,4 +1,5 @@
 import type { RegisteredWorkflowStep } from "../../nodes/workflow-runner";
+import { conditionValueToSetting, conditionRequiresComparisonValue, normalizeConditionOperator } from "./condition-operators.cjs";
 
 type BuilderNode = {
   id: string; type: "trigger" | "action" | "condition"; title: string;
@@ -7,10 +8,6 @@ type BuilderNode = {
 };
 type BuilderEdge = { id: string; source: string; target: string; label: "true" | "false" | "next" };
 type BuilderDefinition = { nodes: BuilderNode[]; edges?: BuilderEdge[] };
-
-const conditionOperators: Record<string, string> = {
-  equals: "equals", contains: "contains", greater_than: "greater_than", less_than: "less_than", is_set: "exists",
-};
 
 function actionFor(node: BuilderNode) {
   const provider = node.settings.provider ?? "internal";
@@ -89,10 +86,18 @@ export function buildRegistrySteps(definition: BuilderDefinition): RegisteredWor
 
   for (const node of nodes) {
     const nodeEdges = outgoing.get(node.id) ?? [];
-    if (nodeEdges.length && node.type === "condition") {
-      if (!nodeEdges.some((edge) => edge.label === "true") || !nodeEdges.some((edge) => edge.label === "false")) {
-        throw new Error("Every IF or Switch node with downstream work needs true and false paths.");
+    if (node.type === "condition") {
+      if (nodeEdges.length && (
+        nodeEdges.length !== 2 ||
+        nodeEdges.filter((edge) => edge.label === "true").length !== 1 ||
+        nodeEdges.filter((edge) => edge.label === "false").length !== 1
+      )) {
+        throw new Error("Every IF or Switch node with downstream work needs exactly one true path and one false path.");
       }
+    } else if (nodeEdges.length > 1) {
+      throw new Error("Only IF or Switch nodes can have multiple outgoing connections: " + node.title + ".");
+    } else if (nodeEdges.some((edge) => edge.label !== "next")) {
+      throw new Error("Only IF or Switch nodes can create true/false connections.");
     }
   }
 
@@ -125,12 +130,32 @@ export function buildRegistrySteps(definition: BuilderDefinition): RegisteredWor
       const reference = field.startsWith("{{") && field.endsWith("}}") ? field : field.startsWith(trigger.id + ".") ? "{{" + field + "}}" : "{{" + trigger.id + "." + (field.startsWith("payload.") ? field : "payload." + field) + "}}";
       if (!/^\{\{[a-zA-Z0-9_-]{1,64}(?:\.[a-zA-Z0-9_-]{1,64})+\}\}$/.test(reference)) throw new Error("Use a valid field path or step expression for condition: " + node.title);
       const rawOperator = node.settings.operator ?? "equals";
-      const operator = conditionOperators[rawOperator];
+      const operator = normalizeConditionOperator(rawOperator);
       if (!operator) throw new Error("Choose a supported condition operator for: " + node.title);
       const rawValue = node.settings.value ?? "";
-      const compareTo = ["greater_than", "less_than"].includes(operator) && rawValue.trim() !== "" && Number.isFinite(Number(rawValue)) ? Number(rawValue) : rawValue;
+      const registeredInput = node.registryInput;
+      const registeredInputMatchesSettings = Boolean(
+        registeredInput &&
+        typeof registeredInput === "object" &&
+        !Array.isArray(registeredInput) &&
+        registeredInput.value === reference &&
+        registeredInput.operator === operator &&
+        (!conditionRequiresComparisonValue(rawOperator) ||
+          (Object.prototype.hasOwnProperty.call(registeredInput, "compareTo") &&
+            conditionValueToSetting(registeredInput.compareTo) === rawValue))
+      );
+      if (registeredInputMatchesSettings) {
+        // Keep the planner's typed comparison value (number, boolean, array,
+        // object, or string) when its visible graph settings still match it.
+        input = registeredInput;
+      } else {
+        // An edited canvas condition is rebuilt from its visible settings.
+        // Numeric ordering remains numeric; other text values remain strings.
+        const numericComparison = ["greater_than", "greater_or_equal", "less_than", "less_or_equal"].includes(operator);
+        const compareTo = numericComparison && rawValue.trim() !== "" && Number.isFinite(Number(rawValue)) ? Number(rawValue) : rawValue;
+        input = { value: reference, operator, ...(conditionRequiresComparisonValue(rawOperator) ? { compareTo } : {}) };
+      }
       nodeId = "if"; operationId = "evaluate"; kind = "action";
-      input = { value: reference, operator, ...(operator === "exists" ? {} : { compareTo }) };
     } else {
       const action = actionFor(node);
       nodeId = action.nodeId; operationId = action.operationId; kind = "action"; input = action.input;
