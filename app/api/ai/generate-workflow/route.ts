@@ -7,11 +7,13 @@ import { findOperation, getExecutableNodeCatalog } from "@/nodes/registry";
 import { buildRegistrySteps } from "@/lib/workflows/build-registry-steps";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-capability-guard.cjs";
-import { assessWorkflowFeasibility } from "@/lib/workflows/conversational-builder.cjs";
+import conversationalBuilder from "@/lib/workflows/conversational-builder.cjs";
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { conditionOperatorToSetting, conditionValueToSetting } from "@/lib/workflows/condition-operators.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { sanitizeProviderMessage } from "@/lib/ai/errors";
+
+const { assessWorkflowFeasibility } = conversationalBuilder;
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
 import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
 import type { AIProviderAttempt, AIRequestStage } from "@/lib/ai/types";
