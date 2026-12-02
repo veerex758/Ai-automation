@@ -1,5 +1,5 @@
 begin;
-select plan(10);
+select plan(9);
 
 -- Use one owner/workspace fixture so this exercises the authenticated,
 -- security-invoker RPC and its real RLS/write-guard path.
