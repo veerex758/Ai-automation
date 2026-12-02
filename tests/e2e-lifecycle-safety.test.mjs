@@ -12,6 +12,9 @@ test("workflow lifecycle E2E is manual, staging-only and dry-run safe", async ()
   assert.match(spec, /target\.protocol !== "https:"/);
   assert.match(spec, /dryRun: true/);
   assert.match(spec, /sideEffectsPerformed\)\.toBe\(false\)/);
-  assert.match(spec, /activation\.status\(\)\)\.toBe\(422\)/);
+  assert.match(spec, /activation\.status\(\)\)\.toBe\(503\)/);
+  assert.match(spec, /Live execution is disabled by the server/);
+  assert.match(spec, /stillDraft\.status\(\)\)\.toBe\(200\)/);
+  assert.match(spec, /workflow\.status\)\.toBe\("draft"\)/);
   assert.doesNotMatch(spec, /AIVANTA_LIVE_EXECUTION_ENABLED/);
 });
