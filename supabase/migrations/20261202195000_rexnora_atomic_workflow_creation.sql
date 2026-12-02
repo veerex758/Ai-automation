@@ -88,9 +88,9 @@ begin
     select
       wf.id,
       wf.version,
-      wf.name,
-      wf.description,
-      wf.status,
+      wf.name::text,
+      wf.description::text,
+      wf.status::text,
       wf.updated_at,
       wf.definition
     from public.workflows as wf
