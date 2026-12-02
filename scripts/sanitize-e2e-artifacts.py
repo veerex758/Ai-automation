@@ -20,7 +20,7 @@ SENSITIVE_KEY = re.compile(
     re.IGNORECASE,
 )
 HEADER_KEY = re.compile(r"^(headers|request|response|cookies|storage)$", re.IGNORECASE)
-QUERY_SECRET = re.compile(r"([?&](?:access_token|refresh_token|token|api_key|key|secret|code|auth)=)[^&#\\s]*", re.I)
+QUERY_SECRET = re.compile(r"([?&](?:access_token|refresh_token|token|api_key|key|secret|code|auth)=)[^&#\s]*", re.I)
 
 
 def redact_text(value: str) -> str:
@@ -60,7 +60,6 @@ def sanitize_text_bytes(data: bytes) -> bytes:
         return data
     if not text.strip():
         return data
-    # Playwright trace files are newline-delimited JSON.
     if ".trace" in current_name or current_name.endswith(".json") or current_name.endswith(".jsonl"):
         lines = []
         for line in text.splitlines():
@@ -90,6 +89,10 @@ def sanitize_zip(path: Path) -> None:
             temp_path.unlink()
 
 
+def contains_secret(data: bytes) -> bool:
+    return bool((EMAIL and EMAIL.encode() in data) or (PASSWORD and PASSWORD.encode() in data))
+
+
 def main() -> int:
     if not ROOT.exists():
         print("No test-results directory was produced; refusing to upload missing diagnostics.")
@@ -105,12 +108,16 @@ def main() -> int:
         elif path.suffix.lower() in {".md", ".txt", ".json", ".jsonl", ".trace", ".html", ".log"}:
             path.write_bytes(sanitize_text_bytes(path.read_bytes()))
         processed += 1
-    # Fail closed if exact credentials remain in any uncompressed artifact file.
     for path in ROOT.rglob("*"):
-        if not path.is_file() or path.suffix.lower() == ".zip":
+        if not path.is_file():
             continue
-        content = path.read_bytes()
-        if (EMAIL and EMAIL.encode() in content) or (PASSWORD and PASSWORD.encode() in content):
+        if path.suffix.lower() == ".zip":
+            with zipfile.ZipFile(path, "r") as archive:
+                for entry in archive.infolist():
+                    if not entry.is_dir() and contains_secret(archive.read(entry.filename)):
+                        print("Sensitive value remained inside a trace archive; upload is blocked.")
+                        return 1
+        elif contains_secret(path.read_bytes()):
             print("Sensitive value remained in an artifact file; upload is blocked.")
             return 1
     print(f"Sanitized {processed} Playwright diagnostic files.")

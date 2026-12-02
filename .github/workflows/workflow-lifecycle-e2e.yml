@@ -32,6 +32,9 @@ jobs:
       - name: Sanitize failure diagnostics
         id: sanitize
         if: failure()
+        env:
+          AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
+          AIVANTA_E2E_PASSWORD: ${{ secrets.AIVANTA_E2E_PASSWORD }}
         run: python3 scripts/sanitize-e2e-artifacts.py
       - name: Upload sanitized Playwright failure diagnostics
         if: failure() && steps.sanitize.outcome == 'success'
