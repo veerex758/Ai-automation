@@ -7,9 +7,11 @@ test.skip(!baseUrl, "Set AIVANTA_E2E_BASE_URL to run authenticated staging E2E."
 function redact(value: string) {
   const email = process.env.AIVANTA_E2E_EMAIL;
   const password = process.env.AIVANTA_E2E_PASSWORD;
+  const oidcToken = process.env.VERCEL_TRUSTED_OIDC_TOKEN;
   let safe = value;
   if (email) safe = safe.split(email).join("[REDACTED_EMAIL]");
   if (password) safe = safe.split(password).join("[REDACTED_PASSWORD]");
+  if (oidcToken) safe = safe.split(oidcToken).join("[REDACTED_OIDC_TOKEN]");
   return safe;
 }
 
@@ -63,9 +65,20 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
   }
 
   const api = page.context().request;
+  const oidcToken = process.env.VERCEL_TRUSTED_OIDC_TOKEN;
+  const trustedHeaders = oidcToken ? { "x-vercel-trusted-oidc-idp-token": oidcToken } : {};
   let workflowId: string | undefined;
   let traceStarted = false;
   try {
+    // Attach the short-lived token only to requests for the staging origin.
+    await page.route("**/*", async (route) => {
+      const requestUrl = new URL(route.request().url());
+      if (requestUrl.origin === target.origin && oidcToken) {
+        await route.continue({ headers: { ...route.request().headers(), "x-vercel-trusted-oidc-idp-token": oidcToken } });
+      } else {
+        await route.continue();
+      }
+    });
     await page.goto("/login");
     await page.getByLabel("Email address").fill(email);
     await page.getByLabel("Password").fill(password);
@@ -102,6 +115,7 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
     }];
     const created = await api.post("/api/workflows", {
       data: { name, description: "Authenticated lifecycle E2E draft.", status: "draft", definition, registrySteps },
+      headers: trustedHeaders,
     });
     expect(created.status()).toBe(201);
     const createdBody = await created.json();
@@ -111,35 +125,36 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
 
     const saved = await api.patch(`/api/workflows/${workflowId}/definition`, {
       data: { definition, registrySteps },
+      headers: trustedHeaders,
     });
     expect(saved.status()).toBe(200);
     expect((await saved.json()).success).toBe(true);
 
-    const reloaded = await api.get(`/api/workflows/${workflowId}/definition`);
+    const reloaded = await api.get(`/api/workflows/${workflowId}/definition`, { headers: trustedHeaders });
     expect(reloaded.status()).toBe(200);
     const reloadedBody = await reloaded.json();
     expect(reloadedBody.definition.nodes[0].registryNodeId).toBe("manual");
     expect(reloadedBody.definition.nodes[0].registryOperationId).toBe("start");
 
-    const validation = await api.post(`/api/workflows/${workflowId}/definition`, { data: { definition } });
+    const validation = await api.post(`/api/workflows/${workflowId}/definition`, { data: { definition }, headers: trustedHeaders });
     expect(validation.status()).toBe(200);
     expect((await validation.json()).valid).toBe(true);
 
-    const dryRun = await api.post(`/api/workflows/${workflowId}/registry-run`, { data: { dryRun: true } });
+    const dryRun = await api.post(`/api/workflows/${workflowId}/registry-run`, { data: { dryRun: true }, headers: trustedHeaders });
     expect(dryRun.status()).toBe(201);
     const dryRunBody = await dryRun.json();
     expect(dryRunBody.run.status).toBe("succeeded");
     expect(dryRunBody.run.mode).toBe("dry_run");
     expect(dryRunBody.sideEffectsPerformed).toBe(false);
 
-    const activation = await api.patch(`/api/workflows/${workflowId}`, { data: { status: "active" } });
+    const activation = await api.patch(`/api/workflows/${workflowId}`, { data: { status: "active" }, headers: trustedHeaders });
     expect(activation.status()).toBe(422);
     const stillDraft = await api.get(`/api/workflows/${workflowId}/definition`);
     expect((await stillDraft.json()).workflow.status).toBe("draft");
   } finally {
     try {
       if (workflowId) {
-        const removed = await api.delete(`/api/workflows/${workflowId}`);
+        const removed = await api.delete(`/api/workflows/${workflowId}`, { headers: trustedHeaders });
         expect([200, 404]).toContain(removed.status());
       }
     } finally {
