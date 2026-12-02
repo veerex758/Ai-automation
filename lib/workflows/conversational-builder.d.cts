@@ -14,6 +14,16 @@ declare const builderUtils: {
     missingVariables: Array<{ stepId: string; nodeId: string; operationId: string; field: string; label: string; required: boolean }>;
     connectionStatusAvailable: boolean;
   };
+  assessWorkflowFeasibility(args: {
+    steps: Array<Record<string, unknown>>;
+  }): {
+    status: "within_current_scope" | "too_complex";
+    feasible: boolean;
+    metrics: { steps: number; branches: number; loops: number; externalApps: number };
+    reasons: string[];
+    recommendation?: string;
+    suggestedSimplification?: string;
+  };
   createDraftSavePayload(args: {
     name: string; description: string; definition: Record<string, unknown>;
     registrySteps: Array<Record<string, unknown>>;

@@ -17,6 +17,7 @@ type RunDetail = {
   completedAt: string | null;
   createdAt: string;
   durationMs: number | null;
+  failure?: { title: string; summary: string; recommendedAction: string; stepTitle?: string };
 };
 type RunStep = {
   id: string;
@@ -94,6 +95,15 @@ export default function RunDetailPage() {
               <div><span>Recorded</span><strong>{dateLabel(run.createdAt)}</strong></div>
             </div>
           </section>
+          {run.failure && (
+            <section className="run-failure-diagnosis" aria-label="Rexnora failure diagnosis">
+              <span className="run-detail-eyebrow">REXNORA DIAGNOSIS</span>
+              <h2>{run.failure.title}</h2>
+              {run.failure.stepTitle && <strong className="run-failure-step">Failed step: {run.failure.stepTitle}</strong>}
+              <p>{run.failure.summary}</p>
+              <div><strong>Recommended next step</strong><p>{run.failure.recommendedAction}</p></div>
+            </section>
+          )}
           <div className="run-steps-heading"><div><h2>Recorded steps</h2><p>Step metadata only. Inputs, outputs, and secret values are intentionally excluded.</p></div><span>{steps.length} {steps.length === 1 ? "step" : "steps"}</span></div>
           <section className="run-steps-list">
             {steps.map((step) => <article className="run-step-row" key={step.id}><span className="run-step-number">{step.position.toString().padStart(2, "0")}</span><div className="run-step-copy"><strong>{step.title}</strong><small>{step.type} · {step.stepId}</small><small>{dateLabel(step.startedAt)} — {dateLabel(step.completedAt)}</small></div><span className={"run-step-status " + statusTone(step.status)}>{step.status}</span></article>)}

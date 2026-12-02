@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import builderUtils from "../lib/workflows/conversational-builder.cjs";
 
-const { getClarificationQuestions, analyzeDraftRequirements, createDraftSavePayload } = builderUtils;
+const { getClarificationQuestions, analyzeDraftRequirements, assessWorkflowFeasibility, createDraftSavePayload } = builderUtils;
 
 test("asks for a trigger/source and action when a request is too vague", () => {
   const questions = getClarificationQuestions("I want to automate my business");
@@ -81,4 +81,85 @@ test("draft persistence payload always uses draft status", () => {
   assert.equal(payload.name, "Lead follow-up");
   assert.ok(payload.definition);
   assert.ok(payload.registrySteps);
+});
+
+
+test("maps registered Google Sheets node IDs to the matching verified product connection", () => {
+  const result = analyzeDraftRequirements({
+    registrySteps: [{
+      id: "read-sheet", nodeId: "google_sheets", operationId: "get_values", kind: "action",
+      input: {},
+    }],
+    registryNodes: [{
+      id: "google_sheets", name: "Google Sheets", auth: { type: "oauth2" }, triggers: [],
+      actions: [{ id: "get_values", inputSchema: { required: [], properties: {} } }],
+    }],
+    integrations: [],
+    googleConnections: [{ product: "sheets", status: "connected", last_test_status: "passed" }],
+    workspaceConnectionsAvailable: true,
+    googleConnectionsAvailable: true,
+  });
+  assert.deepEqual(result.missingConnections, []);
+  assert.equal(result.connectionStatusAvailable, true);
+});
+
+test("routes an unverified Google Sheets node to the correct product connection", () => {
+  const result = analyzeDraftRequirements({
+    registrySteps: [{
+      id: "read-sheet", nodeId: "google_sheets", operationId: "get_values", kind: "action",
+      input: {},
+    }],
+    registryNodes: [{
+      id: "google_sheets", name: "Google Sheets", auth: { type: "oauth2" }, triggers: [],
+      actions: [{ id: "get_values", inputSchema: { required: [], properties: {} } }],
+    }],
+    integrations: [],
+    googleConnections: [{ product: "sheets", status: "needs_reauth", last_test_status: "failed" }],
+    workspaceConnectionsAvailable: true,
+    googleConnectionsAvailable: true,
+  });
+  assert.equal(result.missingConnections.length, 1);
+  assert.equal(result.missingConnections[0].provider, "sheets");
+  assert.equal(result.missingConnections[0].nodeId, "google_sheets");
+});
+
+
+test("accepts a normal workflow and returns its feasibility metrics", () => {
+  const result = assessWorkflowFeasibility({
+    steps: [
+      { nodeId: "manual" },
+      { nodeId: "google_sheets" },
+      { nodeId: "email" },
+    ],
+  });
+  assert.equal(result.status, "within_current_scope");
+  assert.equal(result.feasible, true);
+  assert.equal(result.metrics.steps, 3);
+});
+
+test("flags an over-complex workflow and recommends a smaller first release", () => {
+  const result = assessWorkflowFeasibility({
+    steps: [
+      ...Array.from({ length: 19 }, (_, index) => ({ nodeId: index === 0 ? "manual" : "email" })),
+    ],
+  });
+  assert.equal(result.status, "too_complex");
+  assert.equal(result.feasible, false);
+  assert.ok(result.reasons.length > 0);
+  assert.match(result.recommendation, /one trigger, one primary action/i);
+  assert.match(result.suggestedSimplification, /single most important end-to-end outcome/i);
+});
+
+test("assesses branching, looping and external app sprawl independently", () => {
+  const result = assessWorkflowFeasibility({
+    steps: [
+      ...Array.from({ length: 7 }, () => ({ nodeId: "if" })),
+      ...Array.from({ length: 3 }, () => ({ nodeId: "loop" })),
+      ...["gmail", "google_sheets", "slack", "email", "hubspot", "notion", "shopify"].map((nodeId) => ({ nodeId })),
+    ],
+  });
+  assert.equal(result.status, "too_complex");
+  assert.ok(result.metrics.branches > 6);
+  assert.ok(result.metrics.loops > 2);
+  assert.ok(result.metrics.externalApps > 6);
 });

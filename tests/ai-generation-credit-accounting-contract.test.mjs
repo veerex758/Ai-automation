@@ -146,3 +146,13 @@ test("Business outcome planning uses the same measured generation stage in BYOK 
   assert.equal((route.match(/reserve_ai_generation_usage/g) || []).length, 1);
   assert.equal((route.match(/consume_ai_generation_usage/g) || []).length, 1);
 });
+
+
+test("over-complex plans are rejected before credit settlement and reservation cleanup remains active", () => {
+  const feasibility = route.indexOf("assessWorkflowFeasibility({ steps: executableSteps })");
+  const rejection = route.indexOf('errorCode: "AI_WORKFLOW_TOO_COMPLEX"');
+  const metering = route.indexOf('supabase.rpc("consume_ai_generation_usage"');
+  assert.ok(feasibility > 0 && rejection > feasibility && metering > rejection);
+  assert.match(route, /suggestedSimplification|feasibility: workflowFeasibility/);
+  assert.match(route, /if \(releaseReservation && !reservationConsumed\)/);
+});

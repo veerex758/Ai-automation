@@ -15,3 +15,11 @@
 .run-detail-app-shell .run-detail-error{background:#321D22!important;border-color:#6B303B!important;color:#FECACA!important}
 .run-detail-app-shell .run-detail-error button,.run-detail-app-shell .run-detail-actions a{background:#111722!important;border-color:#354052!important;color:#8BB8FF!important}
 @media(max-width:720px){.run-detail-app-shell .run-detail-content{padding:0}.run-detail-app-shell .run-detail-shell{padding-bottom:28px}}
+
+
+.run-failure-diagnosis{border:1px solid #edd4cb;background:#fff8f5;border-radius:12px;padding:18px 20px;margin:18px 0 24px}
+.run-failure-diagnosis h2{font-family:Manrope,sans-serif;font-size:17px;letter-spacing:-.4px;margin:8px 0}
+.run-failure-diagnosis>p,.run-failure-diagnosis>div p{font-size:12px;line-height:1.7;color:#67534c;margin:7px 0 0}
+.run-failure-diagnosis>div{border-top:1px solid #f0ded8;margin-top:12px;padding-top:10px}
+.run-failure-diagnosis>div strong{font-size:10px;color:#6c3c31}
+.run-failure-step{display:inline-block;font-size:10px;color:#8b4b3b;margin-top:3px}
