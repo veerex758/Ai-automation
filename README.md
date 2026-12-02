@@ -14,6 +14,8 @@ Generated workflows remain drafts. Generation, schema repair and Safe Preview do
 
 The first live integration path is deliberately narrow: Gemini for qualification/generation and Resend for an owner/admin-approved agency notification. WhatsApp delivery, Google Calendar bookings, live CRM writes and broad autonomous agents are not part of first-pilot acceptance.
 
+The wider real-estate product roadmap retains four Playbook templates: speed-to-lead and qualification, property inspection and calendar booking, long-term buyer/investor nurture, and back-office automation. These are staged capabilities; each provider and live action must pass its own connection, permission, safety and customer-acceptance gates before it is marketed as live-ready.
+
 ## Product and engineering documentation
 
 - [First-pilot product requirements](docs/REXNORA_PRODUCT_REQUIREMENTS.md)
