@@ -16,7 +16,7 @@ function redact(value: string) {
 test.afterEach(async ({ page }, testInfo) => {
   if (testInfo.status === testInfo.expectedStatus) return;
   await mkdir(testInfo.outputDir, { recursive: true });
-  const details = testInfo.errors.map((entry) => redact(entry.message)).join("\n\n");
+  const details = testInfo.errors.map((entry) => redact(entry.message ?? "Unknown test failure")).join("\n\n");
   await writeFile(
     testInfo.outputPath("error-context.md"),
     [
