@@ -14,7 +14,7 @@ test("activation validates and atomically updates only the exact workflow versio
 
 test("activation remains fail-closed on live execution, operation policy, test evidence, connections and approvals", () => {
   assert.match(route, /AIVANTA_LIVE_EXECUTION_ENABLED !== "true"/);
-  assert.match(route, /validateDurableLiveSteps\(steps,\s*\{/);
+  assert.match(route, /validateDurableLiveSteps\(liveValidationSteps,\s*\{/);
   assert.match(route, /workflow_version", candidate\.version/);
   assert.match(route, /last_test_status/);
   assert.match(route, /workspace_provider_operation_approvals/);

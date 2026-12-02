@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const runs = readFileSync(new URL("../app/api/workflows/[workflowId]/runs/route.ts", import.meta.url), "utf8");
 const activation = readFileSync(new URL("../app/api/workflows/[workflowId]/route.ts", import.meta.url), "utf8");
-const panel = readFileSync(new URL("../app/dashboard/workflows/[workflowId]/run-test-panel.tsx", import.meta.url), "utf8");
+const panel = readFileSync(new URL("../app/dashboard/workflows/[workflowId]/safe-mock-test-panel.tsx", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 
 test("safe test endpoint executes registry graphs with bounded sample trigger input", () => {
@@ -20,7 +20,7 @@ test("safe test endpoint executes registry graphs with bounded sample trigger in
 });
 
 test("builder safe test uses the unified dry-run endpoint", () => {
-  assert.ok(panel.includes("fetch(`/api/workflows/${workflowId}/runs`"));
+  assert.ok(panel.includes('fetch("/api/workflows/" + workflowId + "/runs"'));
   assert.ok(panel.includes('JSON.stringify({ mode: "dry_run", input: parsed })'));
 });
 

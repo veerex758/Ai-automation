@@ -5,6 +5,9 @@ import { readFileSync } from "node:fs";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const pipeline = read("../lib/real-estate/pipeline.ts");
 const migration = read("../supabase/migrations/20261120104000_real_estate_pipeline_delivery.sql");
+const gatewayTerminalMigration = read("../supabase/migrations/20261130092937_rexnora_real_estate_gateway_terminal_notifications.sql");
+const workspaceGateway = read("../lib/ai/workspace-gateway.ts");
+const activationRoute = read("../app/api/workflows/[workflowId]/route.ts");
 const pilotMigration = read("../supabase/migrations/20261124170000_rexnora_real_estate_crm_and_whatsapp_retries.sql");
 const playbookDefinition = read("../lib/playbooks/definition.cjs");
 const intake = read("../app/api/real-estate/intake/[publicKey]/route.ts");
@@ -13,6 +16,7 @@ const serviceClient = read("../lib/real-estate/server.ts");
 const followups = read("../lib/real-estate/followups.ts");
 const realEstatePage = read("../app/dashboard/real-estate/page.tsx");
 const playbookPage = read("../app/dashboard/playbooks/new/page.tsx");
+const playbookGenerator = read("../lib/workflows/ai-workflow-generator.cjs");
 const sectionPage = read("../app/dashboard/section-page.tsx");
 const inspectionRequest = read("../app/api/real-estate/inspections/route.ts");
 const inspectionApproval = read("../app/api/real-estate/inspections/[bookingId]/approve/route.ts");
@@ -41,8 +45,8 @@ test("Playbook execution uses the exact provider account selected and checked at
   assert.match(pipeline, /selectedConnectionId/);
   assert.match(pipeline, /integrationQuery = integrationQuery\.eq\("id", selectedConnectionId\)/);
   assert.match(pipeline, /requireSelectedConnection && !selectedConnectionId/);
-  assert.match(pipeline, /geminiStep\?\.connectionId/);
   assert.match(pipeline, /emailStep\?\.connectionId/);
+  assert.match(pipeline, /createWorkspaceAIGateway/);
   assert.match(pipeline, /runtime\.mode === "playbook"/);
 });
 
@@ -61,10 +65,17 @@ test("Gemini qualification receives no direct contact identifiers and redacts co
   assert.doesNotMatch(gemini, /fullName: \{ type: "STRING"|email: \{ type: "STRING"|phone: \{ type: "STRING"/);
 });
 
-test("lead qualification and notification use existing registered node operations", () => {
-  assert.match(pipeline, /findOperation\("gemini", "qualify_real_estate_lead", "action"\)/);
+test("lead qualification uses the shared Gemini/Groq/Cloudflare workspace gateway and keeps Resend as a registered operation", () => {
+  assert.match(pipeline, /createWorkspaceAIGateway\(lead\.workspace_id\)/);
+  assert.match(pipeline, /task: "lead_qualification"/);
+  assert.match(workspaceGateway, /AI_FAILOVER_ORDER/);
+  assert.match(pipeline, /recordAIProviderAttemptMetric/);
+  assert.doesNotMatch(pipeline, /findOperation\("gemini", "qualify_real_estate_lead", "action"\)/);
+  assert.match(workspaceGateway, /getWorkspaceAIProviderSettings/);
+  assert.match(workspaceGateway, /createAIGateway/);
+  assert.match(activationRoute, /AI_QUALIFICATION_PROVIDER_NOT_CONFIGURED/);
+  assert.match(activationRoute, /isGatewayQualification/);
   assert.match(pipeline, /findOperation\("email", "send_email", "action"\)/);
-  assert.match(pipeline, /getWorkerOperationMapping/);
   assert.match(emailNode, /idempotencyKey/);
   assert.match(emailNode, /"Idempotency-Key"/);
 });
@@ -247,15 +258,81 @@ test("manual lead UI records the customer's actual words and never synthesizes c
   assert.doesNotMatch(realEstatePage, /Customer explicitly agreed to follow-up contact by/);
 });
 
-test("real-estate starter requires the complete configured action bundle and one selected CRM", () => {
+test("real-estate starter requires core actions and one selected CRM while keeping WhatsApp optional", () => {
   assert.match(playbookPage, /useState<"pipedrive" \| "zoho_crm" \| "freshsales">\("pipedrive"\)/);
   assert.match(playbookPage, /hasStep\("gemini", "qualify_real_estate_lead", "action"\)/);
   assert.match(playbookPage, /hasStep\("if", "evaluate", "action"\)/);
   assert.match(playbookPage, /hasStep\("email", "send_email", "action"\)/);
-  assert.match(playbookPage, /hasStep\("whatsapp_business", "send_template", "action"\)/);
+  const requiredStart = playbookPage.indexOf("const requiredActionsPresent =");
+  const requiredEnd = playbookPage.indexOf(";", requiredStart);
+  assert.ok(requiredStart >= 0 && requiredEnd > requiredStart);
+  assert.doesNotMatch(playbookPage.slice(requiredStart, requiredEnd), /whatsapp_business/);
+  assert.ok(playbookPage.includes("const optionalWhatsAppValid = whatsappSteps.length === 0"));
+  assert.ok(playbookPage.includes('whatsappSteps[0].operationId === "send_template"'));
   assert.match(playbookPage, /crmSteps\.length !== 2/);
   assert.match(playbookPage, /crmCreateIndex <= crmSearchIndex/);
-  assert.match(playbookPage, /No draft was saved; generate it again/);
+  assert.match(playbookPage, /WhatsApp is optional/);
+  assert.match(playbookPage, /No draft was saved/);
   assert.match(playbookPage, /Create full starter draft/);
-  assert.match(playbookPage, /never activate or execute anything/i);
+  assert.match(playbookGenerator, /never activate or execute anything/i);
+  assert.match(playbookGenerator, /TRUSTED REAL-ESTATE STARTER CONTRACT/);
+  assert.match(playbookGenerator, /timestamped recorded consent/);
+  assert.match(playbookGenerator, /approved agency recipient allowlist/);
+});
+
+test("routed qualification records the actual provider, model and fallback outcome without exposing lead contact data", () => {
+  assert.match(pipeline, /qualification_provider: route\?\.provider/);
+  assert.match(pipeline, /qualification_model: route\?\.model/);
+  assert.match(pipeline, /qualification_fallback_used: route\?\.fallbackUsed/);
+  assert.match(pipeline, /source: lead\.qualification_provider/);
+  assert.match(pipeline, /fallbackUsed: lead\.qualification_fallback_used/);
+  assert.match(pipeline, /redacted email/);
+  assert.match(pipeline, /redacted phone/);
+  assert.match(pipeline, /redacted name/);
+});
+
+test("terminal failure notifications reuse the existing lead lease, approved Resend connection and active agency allowlist", () => {
+  assert.match(gatewayTerminalMigration, /terminal_failure_notification_attempt_count/);
+  assert.match(gatewayTerminalMigration, /'terminal_failure_notification'/);
+  assert.match(gatewayTerminalMigration, /for update skip locked/i);
+  assert.match(gatewayTerminalMigration, /pipeline_attempt_count >= 20/);
+  assert.match(gatewayTerminalMigration, /terminal_failure_notification_attempt_count < 5/);
+  assert.match(pipeline, /processTerminalFailureNotification/);
+  assert.match(pipeline, /retryTerminalFailureNotification/);
+  assert.match(pipeline, /approvedCredentials\([\s\S]*?"resend", "email", "send_email"/);
+  assert.match(pipeline, /workspaceNotificationRecipients\(db, claim\.workspace_id\)/);
+  assert.match(pipeline, /eq\("active", true\)/);
+  assert.match(pipeline, /real-estate-terminal-failure:/);
+  assert.match(pipeline, /terminal_failure_notification_accepted_recipient_hashes/);
+  assert.match(pipeline, /lead\.pipeline_terminal_failure_notification_accepted/);
+  assert.match(pipeline, /No customer-facing follow-up is being sent by this alert/);
+});
+
+test("terminal notifications contain no direct lead contact identifiers and accepted deliveries are not repeated", () => {
+  const start = pipeline.indexOf("async function processTerminalFailureNotification(");
+  const end = pipeline.indexOf("\nasync function retryTerminalFailureNotification(", start);
+  const helper = pipeline.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(helper, /lead\.full_name|lead\.email|lead\.phone/);
+  assert.match(helper, /acceptedHashes\.has\(hash\)/);
+  assert.match(helper, /providerMessageId/);
+  assert.match(helper, /terminal_failure_notification_status: "accepted"/);
+  assert.match(helper, /terminal_failure_notified_at/);
+});
+
+test("terminal notification pgTAP covers claim deduplication, expired lease recovery and max-attempt stop", () => {
+  const terminalTests = read("../supabase/tests/database/real_estate_pipeline_terminal_notifications.test.sql");
+  assert.match(terminalTests, /an active lease prevents a second worker/);
+  assert.match(terminalTests, /an expired terminal-alert lease is recovered/);
+  assert.match(terminalTests, /terminal notification retries stop after five attempts/);
+  assert.match(terminalTests, /accepted terminal notification is not queued again/);
+});
+
+test("Resend idempotency is passed through NodeContext and not as an unsupported strict input field", () => {
+  assert.match(pipeline, /idempotencyKey\?: string/);
+  assert.match(pipeline, /\.\.\.\(idempotencyKey \? \{ idempotencyKey \} : \{\}\)/);
+  assert.match(pipeline, /"real-estate-agent-alert:" \+ lead\.id/);
+  assert.match(pipeline, /"real-estate-terminal-failure:" \+ lead\.id/);
+  assert.match(emailNode, /ctx\.idempotencyKey/);
+  assert.match(emailNode, /"Idempotency-Key"/);
 });

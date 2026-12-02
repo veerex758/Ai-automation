@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
 import DashboardSidebar from "../../dashboard-sidebar";
@@ -10,7 +10,7 @@ import RunTestPanel from "./run-test-panel";
 import RegistryOperationSettings from "./registry-operation-settings";
 import { buildRegistrySteps } from "@/lib/workflows/build-registry-steps";
 import GraphNodeBrand from "./graph-node-brand";
-type RegistryCatalog = { id: string; name: string; icon?: string; category?: string; triggers: { id: string; name: string; description: string; inputSchema: { properties?: Record<string, { type?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown }>; required?: string[] } }[]; actions: { id: string; name: string; description: string; inputSchema: { properties?: Record<string, { type?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown }>; required?: string[] } }[] };
+type RegistryCatalog = { id: string; name: string; icon?: string; category?: string; auth?: { type: "none" | "oauth2" | "apiKey" | "connectionString" }; triggers: { id: string; name: string; description: string; inputSchema: { properties?: Record<string, { type?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown }>; required?: string[] }; outputSchema?: { properties?: Record<string, { type?: string; title?: string }> } }[]; actions: { id: string; name: string; description: string; inputSchema: { properties?: Record<string, { type?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown }>; required?: string[] }; outputSchema?: { properties?: Record<string, { type?: string; title?: string }> } }[] };
 
 type NodeType = "trigger" | "action" | "condition";
 type WorkflowNode = { id: string; type: NodeType; title: string; description: string; settings: Record<string, string>; registryNodeId?: string; registryOperationId?: string; registryInput?: Record<string, unknown>; position?: { x: number; y: number } };
@@ -50,6 +50,10 @@ export default function WorkflowBuilderPage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [aiDraftRetryPrompt, setAiDraftRetryPrompt] = useState("");
+  const [aiDraftOperationId, setAiDraftOperationId] = useState("");
+  const [aiDraftRetryable, setAiDraftRetryable] = useState(false);
+  const [aiDraftGenerating, setAiDraftGenerating] = useState(false);
   const [versions, setVersions] = useState<WorkflowVersion[]>([]);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
   const [validating, setValidating] = useState(false);
@@ -68,6 +72,53 @@ export default function WorkflowBuilderPage() {
   const [connectionLabel, setConnectionLabel] = useState<"true" | "false" | "next">("next");
 
   const selectedNode = definition.nodes.find((node) => node.id === selectedId) ?? definition.nodes[0] ?? null;
+  const isWebhookTrigger = definition.nodes.some((node) =>
+    node.type === "trigger" && (node.registryNodeId === "webhooks" || node.settings.provider === "webhooks")
+  );
+  const variableOptions = useMemo(() => {
+    if (!selectedNode) return [];
+    const incoming = definition.edges ?? [];
+    const ancestorIds = new Set<string>();
+    const collectAncestors = (targetId: string) => {
+      for (const edge of incoming) {
+        if (edge.target === targetId && !ancestorIds.has(edge.source)) {
+          ancestorIds.add(edge.source);
+          collectAncestors(edge.source);
+        }
+      }
+    };
+    collectAncestors(selectedNode.id);
+    const earlierNodes = definition.nodes.filter((node) => ancestorIds.has(node.id));
+    const options: Array<{ value: string; label: string }> = [];
+    for (const source of earlierNodes) {
+      if (source.type === "trigger") {
+        for (const field of ["name", "email", "phone", "status", "score", "budget", "location", "source", "consent", "message"]) {
+          options.push({
+            value: "{{" + source.id + ".payload." + field + "}}",
+            label: (source.title || "Trigger") + " · " + field,
+          });
+        }
+      }
+      const sourceNodeId = source.type === "condition"
+        ? "if"
+        : source.registryNodeId ?? (source.settings.provider === "email" ? "email" : source.settings.provider === "slack" ? "slack" : source.settings.provider === "openai" ? "openai" : source.settings.provider === "gemini" ? "gemini" : "internal");
+      const sourceOperationId = source.type === "condition"
+        ? "evaluate"
+        : source.registryOperationId ?? (source.type === "trigger" ? "start" : source.settings.operation ?? "create_task");
+      const registryNode = registryCatalog.find((item) => item.id === sourceNodeId);
+      const operation = (source.type === "trigger" ? registryNode?.triggers : registryNode?.actions)
+        ?.find((item) => item.id === sourceOperationId);
+      for (const field of Object.keys(operation?.outputSchema?.properties ?? {})) {
+        if (field === "payload") continue;
+        options.push({
+          value: "{{" + source.id + "." + field + "}}",
+          label: (source.title || sourceNodeId) + " · " + field,
+        });
+      }
+    }
+    return options.filter((option, index) => options.findIndex((candidate) => candidate.value === option.value) === index);
+  }, [definition.nodes, definition.edges, registryCatalog, selectedNode?.id]);
+
   const graphWidth = Math.max(1000, ...definition.nodes.map((node, index) => nodePosition(node, index).x + 250));
   const graphHeight = Math.max(680, ...definition.nodes.map((node, index) => nodePosition(node, index).y + 190));
   const isDirty = JSON.stringify(definition) !== savedFingerprint;
@@ -79,7 +130,6 @@ export default function WorkflowBuilderPage() {
   const isContentApproval = /content approval/i.test(workflow?.name ?? "");
   const emailActionNode = definition.nodes.find((node) => node.type === "action" && node.registryNodeId === "email" && node.registryOperationId === "send_email");
   const liveEmailRecipient = typeof emailActionNode?.registryInput?.to === "string" ? emailActionNode.registryInput.to : emailActionNode?.settings.recipient ?? "";
-  const isWebhookTrigger = definition.nodes.some((node) => node.type === "trigger" && (node.registryNodeId === "webhooks" || node.settings.provider === "webhooks"));
 
   useEffect(() => {
     if (!isDirty) return;
@@ -364,18 +414,40 @@ export default function WorkflowBuilderPage() {
     }));
   }
 
-  async function generateDraftOnCanvas() {
-    const prompt = window.prompt("Describe the workflow to draft:");
-    if (!prompt?.trim()) return;
+  async function generateDraftOnCanvas(retryPrompt?: string, retryOperationId?: string) {
+    const enteredPrompt = retryPrompt ?? window.prompt("Describe the workflow to draft:");
+    const prompt = enteredPrompt?.trim() ?? "";
+    if (!prompt || aiDraftGenerating) return;
+    const operationId = retryOperationId ?? window.crypto.randomUUID();
+    setAiDraftRetryPrompt(prompt);
+    setAiDraftOperationId(operationId);
+    setAiDraftRetryable(false);
+    setAiDraftGenerating(true);
     setError(""); setNotice("Generating a reviewable draft…");
     try {
-      const response = await fetch("/api/ai/generate-workflow", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }) });
+      const response = await fetch("/api/ai/generate-workflow", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": operationId }, body: JSON.stringify({ prompt }) });
       const payload = await response.json() as {
         definition?: Definition;
         registrySteps?: Array<{ id: string; nodeId: string; operationId: string; kind: "trigger" | "action"; input: Record<string, unknown> }>;
         error?: string;
+        errorCode?: string;
+        retryAfterSeconds?: number;
       };
-      if (!response.ok) throw new Error(payload.error || "AI could not create a draft.");
+      if (!response.ok) {
+        const retryableCodes = new Set([
+          "AI_PROVIDER_OVERLOADED", "AI_RATE_LIMITED", "AI_PROVIDER_COOLDOWN",
+          "AI_PROVIDER_CIRCUIT_UNAVAILABLE", "AI_TIMEOUT", "AI_PROVIDER_UNAVAILABLE",
+          "AI_USAGE_METERING_UNAVAILABLE", "AI_USAGE_SETTLEMENT_UNKNOWN", "AI_OPERATION_IN_PROGRESS",
+        ]);
+        const retryAfterHeader = Number(response.headers.get("Retry-After") || 0);
+        const retryAfterSeconds = Number(payload.retryAfterSeconds) > 0
+          ? Number(payload.retryAfterSeconds) : retryAfterHeader;
+        setAiDraftRetryable(retryableCodes.has(String(payload.errorCode)) || response.status === 429 || response.status >= 500);
+        const providerError = payload.error || "AI could not create a draft.";
+        throw new Error(retryAfterSeconds > 0
+          ? providerError + " Retry is available in about " + Math.ceil(retryAfterSeconds) + " seconds."
+          : providerError);
+      }
 
       // Registry generation returns executable, schema-validated steps separately
       // from its legacy placeholder definition. Build the canvas from those steps
@@ -418,8 +490,17 @@ export default function WorkflowBuilderPage() {
       if (!generated?.nodes?.length) throw new Error("AI could not create a reviewable workflow draft.");
       const normalized = { ...generated, edges: generated.edges ?? generated.nodes.slice(1).map((node, index) => ({ id: "ai-edge-" + index, source: generated.nodes[index].id, target: node.id, label: "next" as const })) };
       draftRevision.current += 1; setValidation(null); setDefinition(normalized); setSelectedId(normalized.nodes[0]?.id ?? "");
+      setAiDraftRetryPrompt("");
+      setAiDraftOperationId("");
+      setAiDraftRetryable(false);
       setNotice("AI draft loaded onto the canvas. Review and edit it, then Save workflow; it has not been executed.");
-    } catch (e) { setError(e instanceof Error ? e.message : "AI draft generation failed."); setNotice(""); }
+    } catch (e) {
+      if (e instanceof TypeError) setAiDraftRetryable(true);
+      setError(e instanceof Error ? e.message : "AI draft generation failed.");
+      setNotice("");
+    } finally {
+      setAiDraftGenerating(false);
+    }
   }
 
   function addRegisteredNode(kind: "trigger" | "action", nodeId: string) {
@@ -671,7 +752,7 @@ export default function WorkflowBuilderPage() {
       <header className="builder-topbar">
         <Link href="/dashboard" className="builder-back" onClick={(event) => { if (isDirty && !window.confirm("You have unsaved workflow changes. Leave this page and discard them?")) event.preventDefault(); }}>← <span>Dashboard</span></Link>
         <div className="builder-breadcrumb"><span>Workflows</span><b>/</b><strong>{workflow?.name ?? "Workflow builder"}</strong></div>
-        <div className="builder-top-actions"><a className="builder-test-link" href="#workflow-test-panel">Test workflow ↓</a><span className={`builder-draft ${isDirty ? "builder-draft-dirty" : ""}`}><i /> {isDirty ? "Unsaved changes" : `${workflow?.status ?? "Draft"} · v${workflow?.version ?? "—"}`}</span><button className="builder-validate" onClick={() => void generateDraftOnCanvas()} disabled={saving || validating}>AI draft</button><button className="builder-validate" onClick={() => void validateDraft()} disabled={validating || saving || restoringVersion !== null}>{validating ? "Checking…" : "Validate draft"}</button><button className="builder-save" onClick={() => void saveDefinition()} disabled={saving || validating || restoringVersion !== null}>{saving ? "Saving…" : restoringVersion !== null ? "Restoring…" : "Save workflow"} <span>↗</span></button>{workflow?.status === "active" ? <button className="builder-validate" onClick={() => void pauseWorkflow()} disabled={activating || isDirty}>{activating ? "Pausing…" : "Pause workflow"}</button> : <button className="builder-save" onClick={() => void activateWorkflow()} disabled={activating || isDirty || saving || validating || restoringVersion !== null}>{activating ? "Activating…" : "Activate workflow"}</button>}</div>
+        <div className="builder-top-actions"><a className="builder-test-link" href="#workflow-test-panel">Test workflow ↓</a><span className={`builder-draft ${isDirty ? "builder-draft-dirty" : ""}`}><i /> {isDirty ? "Unsaved changes" : `${workflow?.status ?? "Draft"} · v${workflow?.version ?? "—"}`}</span><button className="builder-validate" onClick={() => void generateDraftOnCanvas()} disabled={saving || validating || aiDraftGenerating}>{aiDraftGenerating ? "Generating…" : "AI draft"}</button><button className="builder-validate" onClick={() => void validateDraft()} disabled={validating || saving || restoringVersion !== null}>{validating ? "Checking…" : "Validate draft"}</button><button className="builder-save" onClick={() => void saveDefinition()} disabled={saving || validating || restoringVersion !== null}>{saving ? "Saving…" : restoringVersion !== null ? "Restoring…" : "Save workflow"} <span>↗</span></button>{workflow?.status === "active" ? <button className="builder-validate" onClick={() => void pauseWorkflow()} disabled={activating || isDirty}>{activating ? "Pausing…" : "Pause workflow"}</button> : <button className="builder-save" onClick={() => void activateWorkflow()} disabled={activating || isDirty || saving || validating || restoringVersion !== null}>{activating ? "Activating…" : "Activate workflow"}</button>}</div>
       </header>
 
       <div className="builder-layout">
@@ -679,13 +760,15 @@ export default function WorkflowBuilderPage() {
           <div className="builder-heading"><div><div className="builder-eyebrow">WORKFLOW DESIGNER</div><h1>{workflow?.name ?? "Workflow builder"}</h1><p>{workflow?.description || "Connect steps into a clear, repeatable process."}</p><a className="builder-test-link builder-test-link-prominent" href="#workflow-test-panel">↓ Find safe test panel</a></div><span className="builder-mode"><i /> Draft mode</span></div>
           {notice && <div className="builder-notice" role="status">{notice}</div>}
           {validation && <div className={`builder-validation ${validation.valid ? "validation-pass" : "validation-fail"}`} role="status"><span className="validation-mark">{validation.valid ? "✓" : "!"}</span><div><strong>{validation.valid ? "Draft checks passed" : "Draft needs attention"}</strong><p>{validation.message}</p>{validation.counts && <small>{validation.counts.triggers} trigger · {validation.counts.actions} actions · {validation.counts.conditions} conditions</small>}<small>Checked {new Date(validation.checkedAt).toLocaleTimeString()}</small></div></div>}
-          {error && <div className="builder-error-banner" role="alert">{error}</div>}
+          {error && <div className="builder-error-banner" role="alert"><span>{error}</span>{aiDraftRetryable && aiDraftRetryPrompt && <button type="button" className="builder-validate" onClick={() => void generateDraftOnCanvas(aiDraftRetryPrompt, aiDraftOperationId)} disabled={aiDraftGenerating}>{aiDraftGenerating ? "Retrying…" : "Retry AI draft"}</button>}</div>}
           {webhookProvision && <section className="builder-notice" role="status"><strong>Webhook endpoint created — copy these details now</strong><p>POST {typeof window !== "undefined" ? window.location.origin : ""}{webhookProvision.path}</p><p>Signing secret: <code>{webhookProvision.signingSecret}</code></p><p>{webhookProvision.signature.header}: {webhookProvision.signature.format}</p><p>Event ID header: {webhookProvision.signature.eventIdHeader} · Event type header: {webhookProvision.signature.eventTypeHeader}</p><p>Signed message: <code>{webhookProvision.signature.signedMessage}</code></p><button type="button" className="builder-validate" onClick={() => void navigator.clipboard.writeText((typeof window !== "undefined" ? window.location.origin : "") + webhookProvision.path)}>Copy webhook URL</button><button type="button" className="builder-validate" onClick={() => void navigator.clipboard.writeText(webhookProvision.signingSecret)}>Copy signing secret</button><small>The signing secret is shown once. Store it securely; refreshing this page will not reveal it again.</small></section>}
           <RunTestPanel
             workflowId={workflowId}
             hasUnsavedChanges={isDirty}
             workflowStatus={workflow?.status ?? "draft"}
-            isWebhookTrigger={isWebhookTrigger}
+            isWebhookTrigger={definition.nodes.some((node) => node.type === "trigger" && (node.registryNodeId === "webhooks" || node.settings?.provider === "webhooks"))}
+            definition={definition}
+            registryCatalog={registryCatalog}
           />
           <div className="builder-canvas">
             <div className="canvas-grid" aria-hidden="true" />
@@ -829,14 +912,15 @@ export default function WorkflowBuilderPage() {
             <label htmlFor="step-title">Step name</label><input id="step-title" maxLength={80} value={selectedNode.title} onChange={(event) => updateSelected({ title: event.target.value })} />
             <label htmlFor="step-description">Description <span>Optional</span></label><textarea id="step-description" maxLength={240} rows={4} value={selectedNode.description} onChange={(event) => updateSelected({ description: event.target.value })} placeholder="Describe what this step should do…" />
             {selectedNode.type === "trigger" && <RegistryOperationSettings catalog={registryCatalog} kind="trigger" nodeId={selectedNode.registryNodeId ?? "manual"} operationId={selectedNode.registryOperationId ?? "start"} input={selectedNode.registryInput ?? {}} onChange={(nodeId, operationId, input) => { draftRevision.current += 1; setValidation(null); setDefinition((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === selectedNode.id ? { ...node, registryNodeId: nodeId, registryOperationId: operationId, registryInput: input, settings: { ...node.settings, provider: nodeId, operation: operationId } } : node) })); }} />}
-            {selectedNode.type === "action" && <RegistryOperationSettings catalog={registryCatalog} kind="action" nodeId={selectedNode.registryNodeId ?? (selectedNode.settings.provider === "email" ? "email" : selectedNode.settings.provider === "slack" ? "slack" : selectedNode.settings.provider === "openai" ? "openai" : "internal")} operationId={selectedNode.registryOperationId ?? (selectedNode.settings.provider === "email" ? "send_email" : selectedNode.settings.provider === "slack" ? "send_message" : selectedNode.settings.provider === "openai" ? "generate_text" : "create_task")} input={selectedNode.registryInput ?? (selectedNode.settings.provider === "email" ? { to: selectedNode.settings.recipient ?? "", subject: selectedNode.title, text: selectedNode.settings.message ?? "" } : selectedNode.settings.provider === "slack" ? { message: selectedNode.settings.message ?? "" } : selectedNode.settings.provider === "openai" ? { prompt: selectedNode.settings.message ?? "" } : { message: selectedNode.settings.message ?? "" })} onChange={(nodeId, operationId, input) => { draftRevision.current += 1; setValidation(null); setDefinition((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === selectedNode.id ? { ...node, registryNodeId: nodeId, registryOperationId: operationId, registryInput: input, settings: { ...node.settings, provider: nodeId, operation: operationId } } : node) })); }} />}{selectedNode.type === "condition" && <div className="step-config-fields">
+            {selectedNode.type === "action" && <RegistryOperationSettings catalog={registryCatalog} kind="action" nodeId={selectedNode.registryNodeId ?? (selectedNode.settings.provider === "email" ? "email" : selectedNode.settings.provider === "slack" ? "slack" : selectedNode.settings.provider === "openai" ? "openai" : "internal")} operationId={selectedNode.registryOperationId ?? (selectedNode.settings.provider === "email" ? "send_email" : selectedNode.settings.provider === "slack" ? "send_message" : selectedNode.settings.provider === "openai" ? "generate_text" : "create_task")} input={selectedNode.registryInput ?? (selectedNode.settings.provider === "email" ? { to: selectedNode.settings.recipient ?? "", subject: selectedNode.title, text: selectedNode.settings.message ?? "" } : selectedNode.settings.provider === "slack" ? { message: selectedNode.settings.message ?? "" } : selectedNode.settings.provider === "openai" ? { prompt: selectedNode.settings.message ?? "" } : { message: selectedNode.settings.message ?? "" })} variableOptions={variableOptions} onChange={(nodeId, operationId, input) => { draftRevision.current += 1; setValidation(null); setDefinition((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === selectedNode.id ? { ...node, registryNodeId: nodeId, registryOperationId: operationId, registryInput: input, settings: { ...node.settings, provider: nodeId, operation: operationId } } : node) })); }} />}{selectedNode.type === "condition" && <div className="step-config-fields">
               <div className="config-section-title">Condition rules</div>
               <label htmlFor="condition-field">{isCommentToDm ? "Comment text" : isLeadFollowUp ? "Lead follow-up status" : isSupportTriage ? "Ticket priority" : isContentApproval ? "Approval status" : "Field to check"}</label><input id="condition-field" maxLength={120} value={selectedNode.settings.field ?? ""} onChange={(event) => updateSetting("field", event.target.value)} placeholder={isCommentToDm ? "comment_text" : isLeadFollowUp ? "follow_up_status" : isSupportTriage ? "priority" : isContentApproval ? "approval_status" : "e.g. order.total"} />
+              {variableOptions.length > 0 && <select aria-label="Insert a field from an earlier step" value="" onChange={(event) => { if (event.target.value) updateSetting("field", event.target.value); event.currentTarget.value = ""; }}><option value="">Choose a field from an earlier step…</option>{variableOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>}
               <label htmlFor="condition-operator">Comparison</label>
               <select id="condition-operator" value={selectedNode.settings.operator ?? "equals"} onChange={(event) => updateSetting("operator", event.target.value)}>
-                <option value="equals">Equals</option><option value="contains">Contains</option><option value="greater_than">Greater than</option><option value="less_than">Less than</option><option value="is_set">Is set</option>
+                <option value="equals">Equals</option><option value="not_equals">Does not equal</option><option value="contains">Contains</option><option value="greater_than">Greater than</option><option value="greater_or_equal">Greater than or equal</option><option value="less_than">Less than</option><option value="less_or_equal">Less than or equal</option><option value="is_set">Is set</option><option value="exists">Exists</option><option value="is_empty">Is empty</option>
               </select>
-              {selectedNode.settings.operator !== "is_set" && <>
+              {!["is_set", "exists", "is_empty"].includes(selectedNode.settings.operator ?? "equals") && <>
                 <label htmlFor="condition-value">{isCommentToDm ? "Keyword to match" : isLeadFollowUp ? "Status to match" : isSupportTriage ? "Urgency to match" : isContentApproval ? "Approval status to match" : "Expected value"}</label><input id="condition-value" maxLength={240} value={selectedNode.settings.value ?? ""} onChange={(event) => updateSetting("value", event.target.value)} placeholder={isCommentToDm ? "guide" : isLeadFollowUp ? "pending" : isSupportTriage ? "urgent" : isContentApproval ? "pending" : "Value to compare against"} />
               </>}
               <p className="config-note">Conditions evaluate against previous-step outputs during tests and runs. Test both true and false paths before activation.</p>

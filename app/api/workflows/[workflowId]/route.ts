@@ -6,6 +6,7 @@ import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { buildRegistrySteps } from "@/lib/workflows/build-registry-steps";
 import { validateDurableLiveSteps } from "@/lib/workflows/durable-worker";
 import { getWorkerProvider } from "@/lib/workflows/worker-operation-map";
+import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
 import playbookDefinition from "@/lib/playbooks/definition.cjs";
 import type { RegisteredWorkflowStep } from "@/nodes/workflow-runner";
 
@@ -144,6 +145,21 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ w
           return NextResponse.json({ error: policy.error || "Playbook rules and permissions are invalid.", code: "PLAYBOOK_POLICY_INVALID" }, { status: 422 });
         }
         steps = registered.steps as RegisteredWorkflowStep[];
+        const hasGatewayQualification = steps.some((step) =>
+          step.kind === "action" && step.nodeId === "gemini" && step.operationId === "qualify_real_estate_lead"
+        );
+        if (hasGatewayQualification) {
+          const { gateway, settings } = await createWorkspaceAIGateway(candidate.workspace_id);
+          const primaryProvider = gateway.listProviders().find((provider) =>
+            provider.id === settings.primaryProvider && provider.configured && provider.capabilities.structuredOutput
+          );
+          if (!primaryProvider) {
+            return NextResponse.json({
+              error: "Configure at least one structured-output provider in AI provider controls before activating this Playbook.",
+              code: "AI_QUALIFICATION_PROVIDER_NOT_CONFIGURED",
+            }, { status: 409 });
+          }
+        }
         const hasAgencyEmailAction = steps.some((step) =>
           step.kind === "action" && step.nodeId === "email" && step.operationId === "send_email"
         );
@@ -189,7 +205,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ w
         }
       }
 
-      const livePolicyError = validateDurableLiveSteps(steps, { skipEmailRecipientAllowlist: (candidate.definition as Record<string, unknown> | null)?.playbook !== undefined });
+      const isPlaybookDefinition = (candidate.definition as Record<string, unknown> | null)?.playbook !== undefined;
+      const liveValidationSteps = isPlaybookDefinition
+        ? steps.filter((step) => !(step.kind === "action" && step.nodeId === "gemini" && step.operationId === "qualify_real_estate_lead"))
+        : steps;
+      const livePolicyError = validateDurableLiveSteps(liveValidationSteps, { skipEmailRecipientAllowlist: isPlaybookDefinition });
       if (livePolicyError) {
         return NextResponse.json({ error: "This workflow is not approved for live execution.", code: livePolicyError }, { status: 403 });
       }
@@ -218,6 +238,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ w
         google_docs: "docs", google_forms: "forms", youtube: "youtube", google_contacts: "contacts",
       };
       for (const step of steps) {
+        const isGatewayQualification = isPlaybookDefinition &&
+          step.kind === "action" && step.nodeId === "gemini" && step.operationId === "qualify_real_estate_lead";
+        if (isGatewayQualification) continue;
         const provider = getWorkerProvider(step);
         if (!provider || provider === "rss_feed") continue;
         if (!step.connectionId || !uuidPattern.test(step.connectionId)) {
@@ -255,6 +278,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ w
       }
 
       for (const step of steps) {
+        const isGatewayQualification = isPlaybookDefinition &&
+          step.kind === "action" && step.nodeId === "gemini" && step.operationId === "qualify_real_estate_lead";
+        if (isGatewayQualification) continue;
         const provider = getWorkerProvider(step);
         if (!provider) continue;
         const { data: approval, error } = await auth.supabase.from("workspace_provider_operation_approvals")

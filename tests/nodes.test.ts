@@ -159,6 +159,15 @@ test("shared registry draft validator accepts only registered operations and sch
   assert.equal(validateRegisteredSteps(valid).steps?.length, 2);
   assert.match(validateRegisteredSteps([{ ...valid[0] }, { ...valid[1], nodeId: "unregistered" }]).error ?? "", /Unknown registry operation/);
   assert.match(validateRegisteredSteps([{ ...valid[0] }, { ...valid[1], input: { prompt: "ok", secret: "not-allowed" } }]).error ?? "", /Invalid input/);
+  const multipleInvalid = validateRegisteredSteps([
+    valid[0],
+    { ...valid[1], input: { prompt: 123 } },
+    { id: "email", nodeId: "email", operationId: "send_email", kind: "action", input: { to: "not-an-email", subject: 123, text: false } },
+  ]);
+  assert.deepEqual(multipleInvalid.invalidStepIds, ["ai", "email"]);
+  assert.ok(multipleInvalid.validationIssues?.some((issue) => issue.path.startsWith("registrySteps.1.input")));
+  assert.ok(multipleInvalid.validationIssues?.some((issue) => issue.path.startsWith("registrySteps.2.input")));
+  assert.equal(multipleInvalid.steps, undefined, "no partially validated graph may escape the validator");
   assert.match(validateRegisteredSteps([valid[1]]).error ?? "", /exactly one trigger/);
 });
 

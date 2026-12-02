@@ -93,8 +93,10 @@ test("workflow reload exposes the exact saved version and the builder updates it
   assert.match(builder, /workflow\?\.version/);
 });
 
-test("legacy AI Assistant redirects into the canonical Playbook creation flow", () => {
-  assert.match(assistant, /redirect\("\/dashboard\/playbooks\/new"\)/);
+test("conversational authoring prepares an inactive draft and delegates persistence to the validated workflow route", () => {
+  assert.match(assistant, /createDraftSavePayload/);
+  assert.match(assistant, /method: "POST"/);
+  assert.doesNotMatch(assistant, /\/dispatch|activateWorkflow/);
   assert.ok(createRoute.includes("buildRegistrySteps("));
   assert.ok(createRoute.includes("validateRegisteredSteps(rebuilt)"));
   assert.ok(createRoute.includes("Canvas connections and registered execution steps do not match"));

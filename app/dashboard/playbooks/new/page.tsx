@@ -28,7 +28,7 @@ type GeneratedDraft = {
 };
 type GenerationDiagnostics = {
   requestId: string;
-  errorCode?: string;
+  errorCode: string;
   provider: string;
   model?: string;
   providerStatus?: number;
@@ -37,7 +37,23 @@ type GenerationDiagnostics = {
   providerRequestId?: string;
   providerMessage?: string;
 };
-type ResponseError = Error & { diagnostics?: GenerationDiagnostics; errorCode?: string };
+type RetryRequest = {
+  prompt: string;
+  crmProvider: "pipedrive" | "zoho_crm" | "freshsales";
+  operationId: string;
+  retryAfterSeconds: number;
+};
+const RETRYABLE_GATEWAY_ERRORS = new Set([
+  "AI_PROVIDER_OVERLOADED",
+  "AI_RATE_LIMITED",
+  "AI_PROVIDER_COOLDOWN",
+  "AI_PROVIDER_CIRCUIT_UNAVAILABLE",
+  "AI_TIMEOUT",
+  "AI_PROVIDER_UNAVAILABLE",
+  "AI_USAGE_METERING_UNAVAILABLE",
+  "AI_USAGE_SETTLEMENT_UNKNOWN",
+  "AI_OPERATION_IN_PROGRESS",
+]);
 type Rule = { id: string; nodeId: string; name: string; rationale: string };
 type ActionPolicy = {
   stepId: string;
@@ -50,18 +66,7 @@ async function responseJson<T>(response: Response): Promise<T> {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = result && typeof result === "object" && "error" in result ? String(result.error) : "The request could not be completed.";
-    const failure = new Error(message) as ResponseError;
-    if (result && typeof result === "object" && "diagnostics" in result) {
-      const details = (result as { diagnostics?: unknown }).diagnostics;
-      if (details && typeof details === "object" && "requestId" in details &&
-          typeof (details as { requestId?: unknown }).requestId === "string") {
-        failure.diagnostics = details as GenerationDiagnostics;
-      }
-    }
-    if (result && typeof result === "object" && "errorCode" in result && typeof (result as { errorCode?: unknown }).errorCode === "string") {
-      failure.errorCode = (result as { errorCode: string }).errorCode;
-    }
-    throw failure;
+    throw new Error(message);
   }
   return result as T;
 }
@@ -82,39 +87,57 @@ export default function NewPlaybookPage() {
   const [notice, setNotice] = useState("");
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [retryRequest, setRetryRequest] = useState<RetryRequest | null>(null);
 
-  async function generate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!outcome.trim() || generating) return;
+  async function generateDraft(prompt: string, selectedCrmProvider: typeof crmProvider, retryOperationId?: string) {
+    if (!prompt.trim() || generating) return;
+    const operationId = retryOperationId ?? window.crypto.randomUUID();
     setGenerating(true);
     setError("");
     setDiagnostics(null);
     setNotice("");
     setDraft(null);
+    setRetryRequest(null);
     try {
-      const prompt = [
-        "Create a real-estate agency Playbook for this business outcome: " + outcome.trim(),
-        "This is the complete Rexnora real-estate starter. Include exactly one supported intake trigger (webhooks.receive_event or manual.start), one Gemini qualify_real_estate_lead action, at least one IF evaluate rule for deterministic routing, one email send_email action addressed only to the agency's approved recipient allowlist, and one whatsapp_business.send_template action for the optional customer response.",
-        "WhatsApp is allowed only as whatsapp_business.send_template using an approved Meta template, a selected verified workspace connection, operation-level approval, E.164 phone number, and timestamped consent whose recorded text explicitly includes WhatsApp. Never send free-form WhatsApp messages. Missing consent must skip the send.",
-        "The selected CRM for this starter is " + crmProvider + ". Include exactly two CRM action steps for this provider: search_contacts by the exact lead email, then execute to create only when no exact match exists. Both must use the same selected workspace connection. Never create a contact on ambiguous search results or after an unknown prior create outcome. Do not add a second CRM provider.",
-        "Do not omit one of the required actions because the agency has not connected its accounts yet. Save the workflow inactive; the agency will select verified workspace connections and approve each operation before activation.",
-        "Do not put Google Calendar create-event actions in the generic Playbook. Property inspection booking uses the dedicated owner-approved inspection booking flow and its selected Google Calendar connection; never bypass that flow.",
-        "Customer follow-up is handled by Rexnora's durable 90-day follow-up service and must only use timestamped recorded email consent. Do not generate arbitrary scheduled customer messages.",
-        "Do not invent integrations, tools, data sources or delivery channels. Use registered Rexnora operations only.",
-        "Gemini may extract and classify enquiry details into structured fields. Use deterministic IF conditions for explicit business rules.",
-        "Resend may notify a specifically approved agency inbox. Customer communication must remain consent-gated and action permissions must default to ask_first for external writes.",
-        "Keep the graph simple and connected. Include a supported intake trigger, qualification, explicit IF branches where needed, and only the external actions required by the stated outcome.",
-        "Return an inactive draft only. Never activate or execute anything."
-      ].join("\n\n");
       const response = await fetch("/api/ai/generate-workflow", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ prompt }),
+        headers: { "Content-Type": "application/json", "Accept": "application/json", "Idempotency-Key": operationId },
+        body: JSON.stringify({
+          prompt: prompt.trim(),
+          starterType: "real_estate",
+          crmProvider: selectedCrmProvider,
+        }),
       });
-      const generated = await responseJson<GeneratedDraft>(response);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const failure = payload && typeof payload === "object"
+          ? payload as { error?: unknown; errorCode?: unknown; diagnostics?: unknown } : {};
+        const errorCode = typeof failure.errorCode === "string" ? failure.errorCode : "";
+        const details = failure.diagnostics;
+        if (details && typeof details === "object" &&
+            "requestId" in details && typeof (details as { requestId?: unknown }).requestId === "string" &&
+            "provider" in details && typeof (details as { provider?: unknown }).provider === "string") {
+          setDiagnostics(details as GenerationDiagnostics);
+        }
+        const retryAfterHeader = Number(response.headers.get("Retry-After") || 0);
+        if (RETRYABLE_GATEWAY_ERRORS.has(errorCode)) {
+          setRetryRequest({
+            prompt,
+            crmProvider: selectedCrmProvider,
+            operationId,
+            retryAfterSeconds: Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+              ? Math.min(300, Math.ceil(retryAfterHeader))
+              : 0,
+          });
+        }
+        throw new Error(typeof failure.error === "string"
+          ? failure.error
+          : "The request could not be completed. No Playbook draft was saved.");
+      }
+      const generated = payload as GeneratedDraft;
       if (!generated.definition || !Array.isArray(generated.definition.nodes) ||
           !Array.isArray(generated.registrySteps) || generated.registrySteps.length === 0) {
-        throw new Error("Gemini did not return a complete registered workflow. No Playbook draft was saved.");
+        throw new Error("The AI provider did not return a complete registered workflow. No Playbook draft was saved.");
       }
       const hasStep = (nodeId: string, operationId: string, kind: "trigger" | "action") =>
         generated.registrySteps!.some((step) => step.kind === kind && step.nodeId === nodeId && step.operationId === operationId);
@@ -122,23 +145,41 @@ export default function NewPlaybookPage() {
       const crmSteps = generated.registrySteps.filter((step) =>
         step.kind === "action" && ["pipedrive", "zoho_crm", "freshsales"].includes(step.nodeId)
       );
-      const selectedCrmSteps = crmSteps.filter((step) => step.nodeId === crmProvider);
+      const selectedCrmSteps = crmSteps.filter((step) => step.nodeId === selectedCrmProvider);
       const crmSearchIndex = generated.registrySteps.findIndex((step) =>
-        step.kind === "action" && step.nodeId === crmProvider && step.operationId === "search_contacts"
+        step.kind === "action" && step.nodeId === selectedCrmProvider && step.operationId === "search_contacts"
       );
       const crmCreateIndex = generated.registrySteps.findIndex((step) =>
-        step.kind === "action" && step.nodeId === crmProvider && step.operationId === "execute"
+        step.kind === "action" && step.nodeId === selectedCrmProvider && step.operationId === "execute"
       );
       const requiredActionsPresent =
         hasStep("gemini", "qualify_real_estate_lead", "action") &&
         hasStep("if", "evaluate", "action") &&
-        hasStep("email", "send_email", "action") &&
-        hasStep("whatsapp_business", "send_template", "action");
-      if (!hasIntake || !requiredActionsPresent || selectedCrmSteps.length !== 2 ||
-          crmSteps.length !== 2 || crmSearchIndex < 0 || crmCreateIndex <= crmSearchIndex) {
+        hasStep("email", "send_email", "action");
+      const whatsappSteps = generated.registrySteps.filter((step) => step.nodeId === "whatsapp_business");
+      const optionalWhatsAppValid = whatsappSteps.length === 0 ||
+        (whatsappSteps.length === 1 && whatsappSteps[0].kind === "action" &&
+          whatsappSteps[0].operationId === "send_template");
+      const missingRequirements: string[] = [];
+      if (!hasIntake) missingRequirements.push("an intake trigger");
+      if (!hasStep("gemini", "qualify_real_estate_lead", "action")) {
+        missingRequirements.push("Gemini real-estate qualification");
+      }
+      if (!hasStep("if", "evaluate", "action")) missingRequirements.push("an IF rule");
+      if (!hasStep("email", "send_email", "action")) missingRequirements.push("the approved agency email action");
+      if (!optionalWhatsAppValid) {
+        missingRequirements.push("at most one whatsapp_business.send_template action (or omit WhatsApp)");
+      }
+      if (selectedCrmSteps.length !== 2 || crmSteps.length !== 2 ||
+          crmSearchIndex < 0 || crmCreateIndex <= crmSearchIndex) {
+        missingRequirements.push(
+          selectedCrmProvider.replaceAll("_", " ") + " exact-email search followed by contact creation"
+        );
+      }
+      if (!requiredActionsPresent || missingRequirements.length > 0) {
         throw new Error(
-          "The real-estate starter is incomplete. It must include an intake trigger, Gemini qualification, an IF rule, approved agency email, an optional consent-gated WhatsApp template, and " +
-          crmProvider.replaceAll("_", " ") + " exact-email search followed by contact creation. No draft was saved; generate it again."
+          "The real-estate starter is incomplete. Missing or invalid: " + missingRequirements.join(", ") +
+          ". WhatsApp is optional; when included, it must use the approved consent-gated template action. No draft was saved."
         );
       }
       const generatedRules = generated.definition.nodes
@@ -162,13 +203,23 @@ export default function NewPlaybookPage() {
       setDraft(generated);
       setNotice("Draft generated. Review every rule and action permission before saving.");
     } catch (cause) {
+      if (cause instanceof TypeError) {
+        setRetryRequest({
+          prompt,
+          crmProvider: selectedCrmProvider,
+          operationId,
+          retryAfterSeconds: 0,
+        });
+      }
       setError(cause instanceof Error ? cause.message : "Playbook generation failed safely.");
-      setDiagnostics(cause && typeof cause === "object" && "diagnostics" in cause
-        ? (cause as ResponseError).diagnostics || null
-        : null);
     } finally {
       setGenerating(false);
     }
+  }
+
+  async function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await generateDraft(outcome.trim(), crmProvider);
   }
 
   async function saveDraft() {
@@ -216,7 +267,7 @@ export default function NewPlaybookPage() {
     <DashboardSidebar activePage="playbooks" />
     <section className="dashboard-main">
       <header className="dashboard-topbar">
-        <div className="breadcrumbs">Workspace <span>/</span><strong>Playbooks</strong></div>
+        <div className="breadcrumbs">Workspace <span>/</span><Link href="/dashboard/playbooks">Playbooks</Link><span>/</span><strong>New</strong></div>
         <span className="environment-badge">Draft setup · no execution</span>
       </header>
       <div className="dashboard-content playbook-content">
@@ -224,6 +275,7 @@ export default function NewPlaybookPage() {
           <div className="playbook-eyebrow">REXNORA PLAYBOOKS · REAL ESTATE</div>
           <h1>What outcome should Rexnora handle?</h1>
           <p>Describe the business result. Rexnora will propose a process, then let you review the rules and every action before saving.</p>
+          <p className="playbook-footnote"><Link href="/dashboard/ai-assistant">Prefer a conversation? Describe the automation to Rexnora and review its registered draft ↗</Link></p>
         </div>
 
         <div className="playbook-steps" aria-label="Setup steps">
@@ -237,7 +289,7 @@ export default function NewPlaybookPage() {
           {diagnostics && <details className="playbook-generation-diagnostics">
             <summary>Technical diagnostics · {diagnostics.requestId}</summary>
             <dl>
-              {diagnostics.errorCode && <><dt>Rexnora error code</dt><dd>{diagnostics.errorCode}</dd></>}
+              <dt>Rexnora error code</dt><dd>{diagnostics.errorCode}</dd>
               <dt>Provider</dt><dd>{diagnostics.provider}</dd>
               {diagnostics.model && <><dt>Model</dt><dd>{diagnostics.model}</dd></>}
               {diagnostics.providerStatus !== undefined && <><dt>HTTP status</dt><dd>{diagnostics.providerStatus}</dd></>}
@@ -248,6 +300,7 @@ export default function NewPlaybookPage() {
             </dl>
           </details>}
         </div>}
+        {retryRequest && <div className="playbook-retry" role="group" aria-label="Retry AI generation"><p>{retryRequest.retryAfterSeconds > 0 ? `The provider asked us to wait about ${retryRequest.retryAfterSeconds} seconds before retrying.` : "The provider failure did not charge an AI credit. You can retry the same request."}</p><button className="playbook-primary" type="button" onClick={() => void generateDraft(retryRequest.prompt, retryRequest.crmProvider, retryRequest.operationId)} disabled={generating}>{generating ? "Retrying generation…" : "Retry AI generation"}</button></div>}
         {notice && <div className="playbook-alert" role="status">{notice}</div>}
 
         <section className="playbook-panel">
