@@ -23,6 +23,23 @@ type DraftAnalysis = {
   connectionStatusAvailable: boolean;
 };
 type JsonPayload = Record<string, unknown>;
+type MonitorRun = {
+  id: string;
+  workflowName: string;
+  status: string;
+  createdAt: string;
+  failure?: { title: string; summary: string; recommendedAction: string; stepTitle?: string };
+};
+const GOOGLE_NODE_PRODUCTS: Record<string, string> = {
+  gmail: "gmail",
+  google_sheets: "sheets",
+  google_drive: "drive",
+  google_calendar: "calendar",
+  google_docs: "docs",
+  google_forms: "forms",
+  youtube: "youtube",
+  google_contacts: "contacts",
+};
 const { getClarificationQuestions, analyzeDraftRequirements, createDraftSavePayload } = builderUtils;
 
 const welcomeMessage: Message = {
@@ -61,12 +78,45 @@ export default function ConversationalAutomationBuilderPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [monitorRuns, setMonitorRuns] = useState<MonitorRun[]>([]);
+  const [monitorLoading, setMonitorLoading] = useState(true);
+  const [monitorError, setMonitorError] = useState("");
+  const [monitorRefresh, setMonitorRefresh] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const explanation = useMemo(() => draft?.definition ? planExplanation(draft.definition) : "", [draft]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, generating, draft]);
+
+  useEffect(() => {
+    let active = true;
+    setMonitorLoading(true);
+    setMonitorError("");
+    fetch("/api/activity", { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await readJson(response);
+        if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Run monitoring is unavailable.");
+        if (active) setMonitorRuns(Array.isArray(payload.runs) ? payload.runs as MonitorRun[] : []);
+      })
+      .catch((cause) => {
+        if (active) setMonitorError(cause instanceof Error ? cause.message : "Run monitoring is unavailable.");
+      })
+      .finally(() => { if (active) setMonitorLoading(false); });
+    return () => { active = false; };
+  }, [monitorRefresh]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setMonitorRefresh((value) => value + 1);
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const recentFailures = useMemo(
+    () => monitorRuns.filter((run) => run.status === "failed").slice(0, 3),
+    [monitorRuns],
+  );
 
   async function generateWorkflow(prompt: string, conversation: Message[]) {
     setGenerating(true);
@@ -158,8 +208,8 @@ export default function ConversationalAutomationBuilderPage() {
     await generateWorkflow(prompt, nextConversation);
   }
 
-  async function saveDraft() {
-    if (!draft?.definition || !draft.registrySteps || saving) return;
+  async function persistDraft(): Promise<string | null> {
+    if (!draft?.definition || !draft.registrySteps || saving) return null;
     setSaving(true);
     setError("");
     setNotice("");
@@ -177,14 +227,33 @@ export default function ConversationalAutomationBuilderPage() {
       });
       const result = await readJson(response);
       const workflow = result.workflow as { id?: string } | undefined;
-      if (!response.ok || !workflow?.id || !Number.isSafeInteger(result.version) || Number(result.version) < 1) throw new Error(typeof result.error === "string" ? result.error : "Rexnora did not confirm that the draft and its first version were saved.");
-      setNotice("Draft saved. Opening the editable workflow canvas.");
-      router.push("/dashboard/workflows/" + encodeURIComponent(workflow.id));
+      if (!response.ok || !workflow?.id || !Number.isSafeInteger(result.version) || Number(result.version) < 1) {
+        throw new Error(typeof result.error === "string" ? result.error : "Rexnora did not confirm that the draft and its first version were saved.");
+      }
+      return workflow.id;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save this workflow draft.");
+      return null;
     } finally {
       setSaving(false);
     }
+  }
+
+  async function saveDraft() {
+    const workflowId = await persistDraft();
+    if (!workflowId) return;
+    setNotice("Draft saved. Opening the editable workflow canvas.");
+    router.push("/dashboard/workflows/" + encodeURIComponent(workflowId));
+  }
+
+  async function saveDraftAndConnect(item: DraftAnalysis["missingConnections"][number]) {
+    const workflowId = await persistDraft();
+    if (!workflowId) return;
+    const params = new URLSearchParams({ workflowId, node: item.nodeId });
+    const googleProduct = GOOGLE_NODE_PRODUCTS[item.nodeId];
+    if (googleProduct) params.set("googleProduct", googleProduct);
+    else params.set("provider", item.provider);
+    router.push("/dashboard/connections?" + params.toString());
   }
 
   function resetConversation() {
@@ -259,15 +328,44 @@ export default function ConversationalAutomationBuilderPage() {
                 <h2>From request to editable workflow</h2>
                 <ol className="conversational-builder-steps">
                   <li><b>01</b><div><strong>Understand</strong><small>Interpret the task and clarify missing decisions.</small></div></li>
-                  <li><b>02</b><div><strong>Structure</strong><small>Use registered triggers, actions, inputs and branches.</small></div></li>
-                  <li><b>03</b><div><strong>Check</strong><small>Identify connections and values that need attention.</small></div></li>
-                  <li><b>04</b><div><strong>Save</strong><small>Persist an inactive draft with version history.</small></div></li>
+                  <li><b>02</b><div><strong>Build</strong><small>Create a validated graph from registered operations.</small></div></li>
+                  <li><b>03</b><div><strong>Connect</strong><small>Guide you to the exact app account required.</small></div></li>
+                  <li><b>04</b><div><strong>Review</strong><small>Configure values, permissions and a safe test.</small></div></li>
+                  <li><b>05</b><div><strong>Approve & run</strong><small>Activate only the exact version you approve.</small></div></li>
                 </ol>
+              </section>
+              <section className="conversational-builder-side-card conversational-builder-monitor">
+                <div className="conversational-builder-monitor-heading">
+                  <span className="conversational-builder-kicker">WORKFLOW MONITOR</span>
+                  <button type="button" onClick={() => setMonitorRefresh((value) => value + 1)} disabled={monitorLoading}>
+                    {monitorLoading ? "Checking…" : "Refresh"}
+                  </button>
+                </div>
+                <h2>Recent run health</h2>
+                <p>Checks the latest 50 workspace runs on page load, manual refresh, and a 60-second refresh while this page stays open.</p>
+                {monitorLoading && <p className="conversational-builder-monitor-state">Checking recent workflow runs…</p>}
+                {!monitorLoading && monitorError && <p className="conversational-builder-monitor-error" role="alert">{monitorError}</p>}
+                {!monitorLoading && !monitorError && recentFailures.length === 0 && (
+                  <p className="conversational-builder-monitor-state">No failed runs found in the latest {monitorRuns.length} records.</p>
+                )}
+                {!monitorLoading && !monitorError && recentFailures.length > 0 && (
+                  <ul className="conversational-builder-monitor-list">
+                    {recentFailures.map((run) => (
+                      <li key={run.id}>
+                        <div><strong>{run.workflowName}</strong><span>Failed · {run.failure?.stepTitle ?? "Step not identified"}</span></div>
+                        <p>{run.failure?.summary ?? "The run failed. Open its details to inspect the recorded steps."}</p>
+                        <small>{run.failure?.recommendedAction ?? "Review the failed step and its connection and approval state before retrying."}</small>
+                        <Link href={"/dashboard/activity/" + encodeURIComponent(run.id)}>View diagnosis ↗</Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <Link className="conversational-builder-monitor-history" href="/dashboard/activity">Open full run history ↗</Link>
               </section>
               <section className="conversational-builder-side-card">
                 <span className="conversational-builder-kicker">SAFETY BOUNDARY</span>
                 <h2>You stay in control</h2>
-                <p>Generation does not activate a workflow, send messages, call external actions or run a test. Activation remains a separate, explicit step after saving and reviewing the workflow.</p>
+                <p>Generation never executes. Save the draft, verify its app connections, review permissions and test it in the workflow editor. Only an explicit activation can authorize the existing runtime to execute the approved version.</p>
                 <Link href="/dashboard/connections">Manage workspace connections ↗</Link>
               </section>
             </aside>
@@ -300,7 +398,15 @@ export default function ConversationalAutomationBuilderPage() {
                   {analysis && !analysis.connectionStatusAvailable && <div className="conversational-builder-check-note">Connection status could not be fully verified. Open Connections to confirm provider accounts and tests.</div>}
                   <div className="conversational-builder-check-block">
                     <div className="conversational-builder-check-title"><strong>Missing integrations</strong><span>{analysis?.missingConnections.length ?? "—"}</span></div>
-                    {analysis?.missingConnections.length ? <ul>{analysis.missingConnections.map((item) => <li key={item.provider}><span>{item.name}</span><small>Not connected and verified</small></li>)}</ul>
+                    {analysis?.missingConnections.length ? <ul className="conversational-builder-missing-list">{analysis.missingConnections.map((item) => (
+                      <li key={item.provider}>
+                        <span>{item.name}</span>
+                        <small>Not connected and verified</small>
+                        <button type="button" onClick={() => void saveDraftAndConnect(item)} disabled={saving || generating}>
+                          {saving ? "Saving draft…" : "Save draft & connect"}
+                        </button>
+                      </li>
+                    ))}</ul>
                       : <p>{analysis?.connectionStatusAvailable ? "All required connections found and verified." : "Connection requirements will be clearer after provider status is available."}</p>}
                     <Link href="/dashboard/connections">Open Connections ↗</Link>
                   </div>

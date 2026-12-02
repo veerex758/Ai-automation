@@ -29,8 +29,10 @@ test("run detail and step queries are scoped to the user's workspace", () => {
 });
 
 test("run detail returns step metadata without step results or inputs", () => {
-  assert.match(endpoint, /step_id, position, step_type, title, status, started_at, completed_at/);
-  assert.doesNotMatch(endpoint, /\.select\([^\n]*(result|input|payload|secret)/i);
+  assert.match(endpoint, /step_id, position, step_type, title, status, result, started_at, completed_at/);
+  assert.doesNotMatch(endpoint, /\.select\([^\n]*(input|payload|secret)/i);
+  assert.match(endpoint, /steps:\s*\(steps \?\? \[\]\)\.map\(\(step\) => \(\{/);
+  assert.doesNotMatch(endpoint, /result:\s*step\.result|input:\s*step\.input/i);
   assert.match(endpoint, /Cache-Control.*private, no-store/);
 });
 
@@ -71,7 +73,8 @@ test("run detail scopes workflow metadata to the same workspace and keeps every 
   assert.match(endpoint, /\}, \{ headers \}\);/); // Successful detail responses are also private/no-store.
   assert.match(endpoint, /error: "Could not load run details\. Please try again\."\s*\}, \{ status: 500, headers \}\)/);
   assert.doesNotMatch(endpoint, /NextResponse\.json\(\{[^}]*error_message|NextResponse\.json\(\{[^}]*provider_payload/i);
-  assert.doesNotMatch(endpoint, /run\.error_message|step\.result|step\.input|provider_payload|secret_value/i);
+  assert.match(endpoint, /explainWorkflowFailure\(run\.error_message, stepResult\.error, stepResult\.message\)/);
+  assert.doesNotMatch(endpoint, /error_message:\s*run\.error_message|result:\s*step\.result|input:\s*step\.input|provider_payload|secret_value/i);
 });
 
 
@@ -84,9 +87,10 @@ test("activity list is workspace-scoped and returns a generic private error on f
 });
 
 test("activity list exposes only safe run metadata and scopes workflow names to the workspace", () => {
-  assert.match(listEndpoint, /\.select\("id, workflow_id, mode, status, workflow_version, created_at, duration_ms"\)/);
+  assert.match(listEndpoint, /\.select\("id, workflow_id, mode, status, workflow_version, created_at, duration_ms, error_message"\)/);
+  assert.match(listEndpoint, /explainWorkflowFailure\(run\.error_message, stepResult\.error, stepResult\.message\)/);
   assert.match(listEndpoint, /\.from\("workflows"\)[\s\S]*?\.select\("id, name"\)[\s\S]*?\.eq\("workspace_id", workspace\.id\)/);
-  assert.doesNotMatch(listEndpoint, /run\.error_message|provider_payload|secret_value|step\.result|step\.input/i);
+  assert.doesNotMatch(listEndpoint, /error_message:\s*run\.error_message|provider_payload|secret_value|result:\s*step\.result|input:\s*step\.input/i);
 });
 
 test("activity list keeps unauthorized, successful, and failed responses private", () => {

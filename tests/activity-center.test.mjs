@@ -32,7 +32,9 @@ test("activity response exposes metadata only and disables caching", () => {
   assert.match(endpoint, /workflow_version, created_at, duration_ms/);
   assert.match(endpoint, /Cache-Control.*private, no-store/);
   assert.doesNotMatch(endpoint, /\.select\([^\n]*(input|secret|payload)/i);
-  assert.doesNotMatch(endpoint, /run\.input|run\.payload|run\.error_message/);
+  assert.doesNotMatch(endpoint, /run\.input|run\.payload|error_message:\s*run\.error_message/);
+  assert.match(endpoint, /explainWorkflowFailure\(run\.error_message, stepResult\.error, stepResult\.message\)/);
+  assert.doesNotMatch(endpoint, /result:\s*step\.result|\.error_message\s*[,}]/);
 });
 
 test("activity UI supports status filtering and links runs to secure detail pages", () => {

@@ -82,3 +82,43 @@ test("draft persistence payload always uses draft status", () => {
   assert.ok(payload.definition);
   assert.ok(payload.registrySteps);
 });
+
+
+test("maps registered Google Sheets node IDs to the matching verified product connection", () => {
+  const result = analyzeDraftRequirements({
+    registrySteps: [{
+      id: "read-sheet", nodeId: "google_sheets", operationId: "get_values", kind: "action",
+      input: {},
+    }],
+    registryNodes: [{
+      id: "google_sheets", name: "Google Sheets", auth: { type: "oauth2" }, triggers: [],
+      actions: [{ id: "get_values", inputSchema: { required: [], properties: {} } }],
+    }],
+    integrations: [],
+    googleConnections: [{ product: "sheets", status: "connected", last_test_status: "passed" }],
+    workspaceConnectionsAvailable: true,
+    googleConnectionsAvailable: true,
+  });
+  assert.deepEqual(result.missingConnections, []);
+  assert.equal(result.connectionStatusAvailable, true);
+});
+
+test("routes an unverified Google Sheets node to the correct product connection", () => {
+  const result = analyzeDraftRequirements({
+    registrySteps: [{
+      id: "read-sheet", nodeId: "google_sheets", operationId: "get_values", kind: "action",
+      input: {},
+    }],
+    registryNodes: [{
+      id: "google_sheets", name: "Google Sheets", auth: { type: "oauth2" }, triggers: [],
+      actions: [{ id: "get_values", inputSchema: { required: [], properties: {} } }],
+    }],
+    integrations: [],
+    googleConnections: [{ product: "sheets", status: "needs_reauth", last_test_status: "failed" }],
+    workspaceConnectionsAvailable: true,
+    googleConnectionsAvailable: true,
+  });
+  assert.equal(result.missingConnections.length, 1);
+  assert.equal(result.missingConnections[0].provider, "sheets");
+  assert.equal(result.missingConnections[0].nodeId, "google_sheets");
+});
