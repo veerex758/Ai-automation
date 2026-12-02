@@ -66,7 +66,7 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
 
   const api = page.context().request;
   const oidcToken = process.env.VERCEL_TRUSTED_OIDC_TOKEN;
-  const trustedHeaders = oidcToken ? { "x-vercel-trusted-oidc-idp-token": oidcToken } : {};
+  const trustedHeaders: Record<string, string> = oidcToken ? { "x-vercel-trusted-oidc-idp-token": oidcToken } : {};
   let workflowId: string | undefined;
   let traceStarted = false;
   try {
