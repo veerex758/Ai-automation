@@ -1,4 +1,45 @@
-# Rexnora — Stage 3 staging credentials and acceptance record
+# Current staging status — 2026-12-02
+
+**Canonical branch:** `integration/saas-core-stage3-realestate-20261123`  
+**Verified application head:** `da6e3c857f2c8f13834a136b72b7e81fe7d7c595`  
+**Current Preview:** [READY deployment](https://vercel.com/veerex-org/ai-automation/51REKZVjWceYWqfj8rkNgpEbYHTS) · [Open staging Preview](https://ai-automation-dfszhv81o-veerex-org.vercel.app)  
+**Production:** no Production deployment or customer traffic is authorized by this record.
+
+## Exact-head automated evidence
+
+All three GitHub workflows below completed successfully for the canonical staging head `da6e3c8`:
+
+| Gate | GitHub Actions run | Result |
+|---|---:|---|
+| CI — tests, lint, type-check and build | [46799364510](https://github.com/veerex758/Ai-automation/actions/runs/46799364510) | **Passed** |
+| Clean Supabase migration replay | [46799364552](https://github.com/veerex758/Ai-automation/actions/runs/46799364552) | **Passed** |
+| MySQL/MongoDB worker service integration | [46799364724](https://github.com/veerex758/Ai-automation/actions/runs/46799364724) | **Passed** |
+
+Vercel reports the Preview deployment as **READY** for the same exact commit `da6e3c8`, on the canonical staging branch. This is not a deployment from a feature branch or a different commit.
+
+## Acceptance gates still open
+
+The exact-head automated checks and READY Preview do not complete release acceptance. The following still require evidence from an authenticated staging workspace and approved test accounts:
+
+1. Owner/admin browser login and role-boundary verification.
+2. Save, test and select real Gemini and Resend workspace connections by their exact connection IDs; verify secrets do not reach browser state, definitions or logs.
+3. A complete synthetic enquiry run through intake, Gemini qualification, deterministic rules, human-review routing where required, approved agency notification and persisted result.
+4. Credit lifecycle verification for successful generation, malformed/provider-rejected output, timeouts, repair failures and duplicate idempotency keys.
+5. Duplicate intake/dispatch, worker-loss, lease-recovery, cancellation, retry-exhaustion and dead-letter acceptance.
+6. Consent withdrawal and follow-up authorization tests against the current database RPC.
+7. Pilot-agency review and explicit acceptance before real customer traffic.
+
+## Runtime-log evidence and limitation
+
+A Preview runtime-log query for the last 30 minutes on 2026-12-02 returned no warning/error entries. The one-hour query failed because the Vercel Hobby plan does not retain the requested runtime-log window. This is not proof that no earlier provider failures occurred and does not establish the exact historical Groq or Cloudflare request/response for the previously reported failures.
+
+## Historical inventory below
+
+The original acceptance record below is preserved as a **2026-11-23 snapshot**. Its migration inventory, RLS counts, security-advisor findings, Preview environment-variable inventory and earlier deployment-gap notes have not been revalidated as current facts by the checks above. Re-run those checks before relying on them for customer release.
+
+---
+
+# Historical Stage 3 staging credentials and acceptance record (snapshot from 2026-11-23)
 
 **Updated:** 2026-11-23  
 **Candidate:** PR #229 — `integration/saas-core-stage3-realestate-20261123`  
