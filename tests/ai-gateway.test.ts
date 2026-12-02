@@ -206,7 +206,8 @@ test("provider-specific 400 parameters are classified for safe alternate routing
     (error: unknown) => error instanceof AIProviderError &&
       error.code === "AI_INVALID_REQUEST" &&
       error.providerParam === "response_format" &&
-      error.providerMessageCategory === "unsupported_parameter",
+      error.providerMessageCategory === "unsupported_parameter" &&
+      error.providerMessage === "Unsupported parameter: response_format",
   );
   assert.equal(attempt?.providerParam, "response_format");
   assert.equal(attempt?.providerMessageCategory, "unsupported_parameter");
@@ -1962,4 +1963,45 @@ test("qualification scheduler allows another request when rolling usage is under
 
   assert.equal(schedule.quotaWaitMs, 0);
   assert.equal(schedule.delayMs, 0);
+});
+
+
+test("provider diagnostics expose only sanitized provider messages", async () => {
+  const prompt = "Notify Jane Doe at jane@example.com about 0803-123-4567";
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: { message: "Invalid request: " + prompt + "; authorization Bearer test-groq-secret" },
+    }), { status: 400, headers: { "x-request-id": "groq-diagnostic-123" } }),
+  });
+
+  let reportedAttempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  await assert.rejects(
+    provider.generateText(
+      { prompt },
+      { ...context, task: "summarization", onProviderAttempt: (attempt) => { reportedAttempt = attempt; } },
+    ),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.providerMessage === "Provider message withheld because it may contain request content." &&
+      error.providerRequestId === "groq-diagnostic-123",
+  );
+  assert.ok(reportedAttempt);
+  assert.equal("providerMessage" in reportedAttempt, false);
+});
+
+test("provider diagnostics capture and redact plain-text Gemini error bodies", async () => {
+  const provider = createGeminiProvider({
+    env,
+    fetchImpl: async () => new Response(
+      "Authorization: Token test-gemini-secret; invalid model",
+      { status: 400, headers: { "x-goog-request-id": "gemini-text-123" } },
+    ),
+  });
+
+  await assert.rejects(
+    provider.generateText({ prompt: "Create a task." }, { ...context, task: "summarization" }),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.providerMessage === "Authorization=[REDACTED]; invalid model" &&
+      error.providerRequestId === "gemini-text-123",
+  );
 });

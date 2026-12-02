@@ -9,6 +9,7 @@ import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-capability-guard.cjs";
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
+import { sanitizeProviderMessage } from "@/lib/ai/errors";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
 import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
 import type { AIProviderAttempt, AIRequestStage } from "@/lib/ai/types";
@@ -45,6 +46,7 @@ export async function POST(request: NextRequest) {
     deadlineAt: startedAt + 54_000,
   };
   const providerUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  let diagnosticPrompt = "";
   const providerUsageByModel = new Map<string, {
     provider: "gemini" | "groq" | "cloudflare";
     model: string;
@@ -161,6 +163,7 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ error: "Describe the workflow you want to create." }, { status: 400 });
     }
     if (!body.prompt.trim()) return jsonResponse({ error: "Describe the workflow you want to create." }, { status: 400 });
+    diagnosticPrompt = body.prompt;
 
     const starterType = "starterType" in body ? body.starterType : undefined;
     if (starterType !== undefined && starterType !== "real_estate") {
@@ -716,9 +719,40 @@ export async function POST(request: NextRequest) {
         providerAttempt: error && typeof error === "object" && "providerAttempts" in error ? Number((error as { providerAttempts?: unknown }).providerAttempts) : undefined,
       }, console.error);
     }
+    const errorRecord = error && typeof error === "object" ? error as Record<string, unknown> : {};
+    const providerCandidate = typeof errorRecord.provider === "string" ? errorRecord.provider : latestAttemptProvider;
+    const safeProvider = ["gemini", "groq", "cloudflare"].includes(providerCandidate) ? providerCandidate : latestAttemptProvider;
+    const configuredModel = safeProvider === "groq"
+      ? (process.env.GROQ_AI_MODEL || "openai/gpt-oss-120b").trim()
+      : safeProvider === "cloudflare"
+        ? (process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim()
+        : (process.env.GEMINI_AI_MODEL || "gemini-3.8-flash").trim();
+    const modelCandidate = typeof errorRecord.providerModel === "string"
+      ? errorRecord.providerModel
+      : latestAttemptModel || configuredModel;
+    const safeModel = /^[a-zA-Z0-9@._:/-]{1,100}$/.test(modelCandidate) ? modelCandidate : undefined;
+    const rawProviderStatus = Number(errorRecord.providerStatus ?? errorRecord.status);
+    const diagnostics = {
+      requestId,
+      errorCode: code,
+      provider: safeProvider,
+      ...(safeModel ? { model: safeModel } : {}),
+      ...(Number.isSafeInteger(rawProviderStatus) && rawProviderStatus >= 100 && rawProviderStatus <= 599
+        ? { providerStatus: rawProviderStatus } : {}),
+      ...(typeof errorRecord.providerReason === "string" && /^[A-Z0-9_.-]{1,80}$/i.test(errorRecord.providerReason)
+        ? { providerReason: errorRecord.providerReason } : {}),
+      ...(typeof errorRecord.providerType === "string" && /^[A-Z0-9_.-]{1,80}$/i.test(errorRecord.providerType)
+        ? { providerType: errorRecord.providerType } : {}),
+      ...(typeof errorRecord.providerRequestId === "string" && /^[A-Za-z0-9._:-]{1,100}$/.test(errorRecord.providerRequestId)
+        ? { providerRequestId: errorRecord.providerRequestId } : {}),
+      ...(typeof errorRecord.providerMessage === "string"
+        ? { providerMessage: sanitizeProviderMessage(errorRecord.providerMessage, { prompt: diagnosticPrompt }) }
+        : {}),
+    };
     const response = jsonResponse({
       error: mapped.message,
       errorCode: code,
+      diagnostics,
       ...(error && typeof error === "object" && "promptContextBudget" in error
         ? { promptContextBudget: (error as { promptContextBudget?: unknown }).promptContextBudget } : {}),
       ...(error && typeof error === "object" && "validationIssues" in error

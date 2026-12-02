@@ -26,6 +26,17 @@ type GeneratedDraft = {
   error?: string;
   errorCode?: string;
 };
+type GenerationDiagnostics = {
+  requestId: string;
+  errorCode: string;
+  provider: string;
+  model?: string;
+  providerStatus?: number;
+  providerReason?: string;
+  providerType?: string;
+  providerRequestId?: string;
+  providerMessage?: string;
+};
 type RetryRequest = {
   prompt: string;
   crmProvider: "pipedrive" | "zoho_crm" | "freshsales";
@@ -72,6 +83,7 @@ export default function NewPlaybookPage() {
   const [reviewUnmatchedRules, setReviewUnmatchedRules] = useState(true);
   const [reviewProviderFailures, setReviewProviderFailures] = useState(true);
   const [error, setError] = useState("");
+  const [diagnostics, setDiagnostics] = useState<GenerationDiagnostics | null>(null);
   const [notice, setNotice] = useState("");
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -82,6 +94,7 @@ export default function NewPlaybookPage() {
     const operationId = retryOperationId ?? window.crypto.randomUUID();
     setGenerating(true);
     setError("");
+    setDiagnostics(null);
     setNotice("");
     setDraft(null);
     setRetryRequest(null);
@@ -97,8 +110,15 @@ export default function NewPlaybookPage() {
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const failure = payload && typeof payload === "object" ? payload as { error?: unknown; errorCode?: unknown } : {};
+        const failure = payload && typeof payload === "object"
+          ? payload as { error?: unknown; errorCode?: unknown; diagnostics?: unknown } : {};
         const errorCode = typeof failure.errorCode === "string" ? failure.errorCode : "";
+        const details = failure.diagnostics;
+        if (details && typeof details === "object" &&
+            "requestId" in details && typeof (details as { requestId?: unknown }).requestId === "string" &&
+            "provider" in details && typeof (details as { provider?: unknown }).provider === "string") {
+          setDiagnostics(details as GenerationDiagnostics);
+        }
         const retryAfterHeader = Number(response.headers.get("Retry-After") || 0);
         if (RETRYABLE_GATEWAY_ERRORS.has(errorCode)) {
           setRetryRequest({
@@ -264,7 +284,22 @@ export default function NewPlaybookPage() {
           <div className="playbook-step"><span>3</span><div><strong>Save a draft</strong><small>Nothing is activated or executed.</small></div></div>
         </div>
 
-        {error && <div className="playbook-alert error" role="alert">{error}</div>}
+        {error && <div className="playbook-alert error" role="alert">
+          <p>{error}</p>
+          {diagnostics && <details className="playbook-generation-diagnostics">
+            <summary>Technical diagnostics · {diagnostics.requestId}</summary>
+            <dl>
+              <dt>Rexnora error code</dt><dd>{diagnostics.errorCode}</dd>
+              <dt>Provider</dt><dd>{diagnostics.provider}</dd>
+              {diagnostics.model && <><dt>Model</dt><dd>{diagnostics.model}</dd></>}
+              {diagnostics.providerStatus !== undefined && <><dt>HTTP status</dt><dd>{diagnostics.providerStatus}</dd></>}
+              {diagnostics.providerReason && <><dt>Provider reason</dt><dd>{diagnostics.providerReason}</dd></>}
+              {diagnostics.providerType && <><dt>Provider error type</dt><dd>{diagnostics.providerType}</dd></>}
+              {diagnostics.providerRequestId && <><dt>Provider request ID</dt><dd>{diagnostics.providerRequestId}</dd></>}
+              {diagnostics.providerMessage && <><dt>Provider message</dt><dd>{diagnostics.providerMessage}</dd></>}
+            </dl>
+          </details>}
+        </div>}
         {retryRequest && <div className="playbook-retry" role="group" aria-label="Retry AI generation"><p>{retryRequest.retryAfterSeconds > 0 ? `The provider asked us to wait about ${retryRequest.retryAfterSeconds} seconds before retrying.` : "The provider failure did not charge an AI credit. You can retry the same request."}</p><button className="playbook-primary" type="button" onClick={() => void generateDraft(retryRequest.prompt, retryRequest.crmProvider, retryRequest.operationId)} disabled={generating}>{generating ? "Retrying generation…" : "Retry AI generation"}</button></div>}
         {notice && <div className="playbook-alert" role="status">{notice}</div>}
 

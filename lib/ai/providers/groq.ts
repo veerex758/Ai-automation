@@ -28,6 +28,17 @@ function reportAttempt(context: AIRequestContext, attempt: AIProviderAttempt): v
   }
 }
 
+function providerPromptFromBody(body: Record<string, unknown>): string {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  return messages.filter((entry) =>
+    Boolean(entry) && typeof entry === "object" && (entry as Record<string, unknown>).role === "user"
+  ).map((entry) => {
+    const content = (entry as Record<string, unknown>).content;
+    if (typeof content === "string") return content;
+    return content === undefined ? "" : JSON.stringify(content);
+  }).filter(Boolean).join("\n").slice(0, 20_000);
+}
+
 export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLike } = {}): AIProvider {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -113,7 +124,18 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
       const requestId = response.headers.get("x-request-id") || response.headers.get("x-groq-request-id") || undefined;
       if (!response.ok) {
         let payload: unknown;
-        try { payload = await response.json(); } catch { payload = undefined; }
+        let rawMessage: string | undefined;
+        try {
+          if (typeof response.text === "function") {
+            const rawBody = await response.text();
+            if (rawBody) {
+              try { payload = JSON.parse(rawBody); }
+              catch { rawMessage = rawBody; }
+            }
+          } else {
+            try { payload = await response.json(); } catch { payload = undefined; }
+          }
+        } catch { payload = undefined; }
         const error = classifyProviderError({
           provider: "groq",
           status: response.status,
@@ -121,6 +143,9 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           payload,
           providerRequestId: requestId,
           providerModel: model,
+          prompt: providerPromptFromBody(body),
+          apiKey,
+          rawMessage,
         });
         reportAttempt(context, {
           provider: "groq", model, attempt, status: response.status, stage: context.stage, ...sizingFields, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,

@@ -410,3 +410,15 @@ test("provider rejection reason code is a strict enum and never permits raw mess
   assert.equal("providerMessage" in record, false);
   assert.equal("prompt" in record, false);
 });
+
+
+test("AI generation surfaces correlated provider diagnostics without logging raw provider text", async () => {
+  const route = await readFile(new URL("../app/api/ai/generate-workflow/route.ts", import.meta.url), "utf8");
+  const page = await readFile(new URL("../app/dashboard/playbooks/new/page.tsx", import.meta.url), "utf8");
+  assert.match(route, /const diagnostics = \{[\s\S]*requestId/);
+  assert.match(route, /provider: safeProvider/);
+  assert.match(route, /providerMessage: sanitizeProviderMessage/);
+  assert.match(page, /Technical diagnostics/);
+  assert.match(page, /Provider message/);
+  assert.ok(route.indexOf("await generateWorkflow") < route.indexOf("consume_ai_generation_usage"));
+});
