@@ -46,6 +46,7 @@ export async function POST(request: NextRequest) {
     deadlineAt: startedAt + 54_000,
   };
   const providerUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  let diagnosticPrompt = "";
   const providerUsageByModel = new Map<string, {
     provider: "gemini" | "groq" | "cloudflare";
     model: string;
@@ -162,6 +163,7 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ error: "Describe the workflow you want to create." }, { status: 400 });
     }
     if (!body.prompt.trim()) return jsonResponse({ error: "Describe the workflow you want to create." }, { status: 400 });
+    diagnosticPrompt = body.prompt;
 
     const starterType = "starterType" in body ? body.starterType : undefined;
     if (starterType !== undefined && starterType !== "real_estate") {
@@ -744,7 +746,7 @@ export async function POST(request: NextRequest) {
       ...(typeof errorRecord.providerRequestId === "string" && /^[A-Za-z0-9._:-]{1,100}$/.test(errorRecord.providerRequestId)
         ? { providerRequestId: errorRecord.providerRequestId } : {}),
       ...(typeof errorRecord.providerMessage === "string"
-        ? { providerMessage: sanitizeProviderMessage(errorRecord.providerMessage, { prompt: typeof body.prompt === "string" ? body.prompt : "" }) }
+        ? { providerMessage: sanitizeProviderMessage(errorRecord.providerMessage, { prompt: diagnosticPrompt }) }
         : {}),
     };
     const response = jsonResponse({
