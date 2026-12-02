@@ -1,9 +1,56 @@
+import { mkdir, writeFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 
 const baseUrl = process.env.AIVANTA_E2E_BASE_URL;
 test.skip(!baseUrl, "Set AIVANTA_E2E_BASE_URL to run authenticated staging E2E.");
 
-test("authenticated workflow draft save, reload, validate, dry-run and activation gate", async ({ page }) => {
+function redact(value: string) {
+  const email = process.env.AIVANTA_E2E_EMAIL;
+  const password = process.env.AIVANTA_E2E_PASSWORD;
+  let safe = value;
+  if (email) safe = safe.split(email).join("[REDACTED_EMAIL]");
+  if (password) safe = safe.split(password).join("[REDACTED_PASSWORD]");
+  return safe;
+}
+
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return;
+  await mkdir(testInfo.outputDir, { recursive: true });
+  const details = testInfo.errors.map((entry) => redact(entry.message)).join("\n\n");
+  await writeFile(
+    testInfo.outputPath("error-context.md"),
+    [
+      "# Authenticated workflow lifecycle E2E failure",
+      "",
+      `- Test: ${testInfo.title}`,
+      `- Status: ${testInfo.status}`,
+      `- URL: ${redact(page.url())}`,
+      "",
+      "## Sanitized error",
+      "",
+      "~~~text",
+      details || "No error message was provided.",
+      "~~~",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  try {
+    await page.screenshot({
+      path: testInfo.outputPath("test-failed.png"),
+      fullPage: true,
+      timeout: 10_000,
+      mask: [
+        page.locator('input[type="email"]'),
+        page.locator('input[type="password"]'),
+      ],
+    });
+  } catch {
+    // Keep the sanitized error context even if the browser has already closed.
+  }
+});
+
+test("authenticated workflow draft save, reload, validate, dry-run and activation gate", async ({ page }, testInfo) => {
   const email = process.env.AIVANTA_E2E_EMAIL;
   const password = process.env.AIVANTA_E2E_PASSWORD;
   if (!email || !password) throw new Error("AIVANTA_E2E_EMAIL and AIVANTA_E2E_PASSWORD are required when the E2E base URL is configured.");
@@ -15,33 +62,44 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
     throw new Error("Authenticated E2E tests may target only an HTTPS staging/preview deployment, never production.");
   }
 
-  await page.goto("/login");
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in to workspace" }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:\/|$)/, { timeout: 30_000 });
   const api = page.context().request;
-
-  const name = `E2E draft ${Date.now()}`;
-  const definition = {
-    version: 1,
-    nodes: [{
-      id: "manual-trigger",
-      type: "trigger",
-      title: "Manual trigger",
-      description: "Start the workflow manually.",
-      settings: { event: "manual" },
-    }],
-  };
-  const registrySteps = [{
-    id: "manual-trigger",
-    nodeId: "manual",
-    operationId: "start",
-    kind: "trigger",
-    input: {},
-  }];
   let workflowId: string | undefined;
+  let traceStarted = false;
   try {
+    await page.goto("/login");
+    await page.getByLabel("Email address").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in to workspace" }).click();
+    await expect(page).toHaveURL(/\/dashboard(?:\/|$)/, { timeout: 30_000 });
+
+    // Start trace collection only after successful authentication. The trace
+    // sanitizer strips headers, cookies, request bodies and token-like fields.
+    await page.context().tracing.start({
+      title: "Authenticated workflow lifecycle (post-login)",
+      screenshots: true,
+      snapshots: true,
+      sources: false,
+    });
+    traceStarted = true;
+
+    const name = `E2E draft ${Date.now()}`;
+    const definition = {
+      version: 1,
+      nodes: [{
+        id: "manual-trigger",
+        type: "trigger",
+        title: "Manual trigger",
+        description: "Start the workflow manually.",
+        settings: { event: "manual" },
+      }],
+    };
+    const registrySteps = [{
+      id: "manual-trigger",
+      nodeId: "manual",
+      operationId: "start",
+      kind: "trigger",
+      input: {},
+    }];
     const created = await api.post("/api/workflows", {
       data: { name, description: "Authenticated lifecycle E2E draft.", status: "draft", definition, registrySteps },
     });
@@ -79,9 +137,21 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
     const stillDraft = await api.get(`/api/workflows/${workflowId}/definition`);
     expect((await stillDraft.json()).workflow.status).toBe("draft");
   } finally {
-    if (workflowId) {
-      const removed = await api.delete(`/api/workflows/${workflowId}`);
-      expect([200, 404]).toContain(removed.status());
+    try {
+      if (workflowId) {
+        const removed = await api.delete(`/api/workflows/${workflowId}`);
+        expect([200, 404]).toContain(removed.status());
+      }
+    } finally {
+      if (traceStarted) {
+        if (testInfo.status !== testInfo.expectedStatus) {
+          const tracePath = testInfo.outputPath("trace.zip");
+          await page.context().tracing.stop({ path: tracePath });
+          await testInfo.attach("trace", { path: tracePath, contentType: "application/zip" });
+        } else {
+          await page.context().tracing.stop();
+        }
+      }
     }
   }
 });
