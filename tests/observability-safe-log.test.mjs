@@ -122,3 +122,15 @@ test("workflow generation logs the selected Gemini fallback without sensitive da
   }, value => { output = value; });
   assert.equal(JSON.parse(output).errorCode, "AI_PROVIDER_OVERLOADED");
 });
+
+
+test("AI generation diagnostics are correlated and preserve the pre-charge failure boundary", async () => {
+  const route = await readFile(new URL("../app/api/ai/generate-workflow/route.ts", import.meta.url), "utf8");
+  const page = await readFile(new URL("../app/dashboard/playbooks/new/page.tsx", import.meta.url), "utf8");
+  assert.match(route, /diagnostics[\s\S]*requestId/);
+  assert.match(route, /providerMessage/);
+  assert.match(route, /errorCode: Object\.hasOwn\(responses, code\)/);
+  assert.ok(route.indexOf("await generateWorkflow") < route.indexOf("consume_ai_generation_usage"));
+  assert.match(page, /Technical diagnostics/);
+  assert.match(page, /Provider message/);
+});
