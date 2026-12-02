@@ -743,6 +743,14 @@ export async function POST(request: NextRequest) {
         ? { providerReason: errorRecord.providerReason } : {}),
       ...(typeof errorRecord.providerType === "string" && /^[A-Z0-9_.-]{1,80}$/i.test(errorRecord.providerType)
         ? { providerType: errorRecord.providerType } : {}),
+      ...(typeof errorRecord.providerParam === "string" && /^[A-Za-z0-9_.-]{1,120}$/.test(errorRecord.providerParam)
+        ? { providerParam: errorRecord.providerParam } : {}),
+      ...(typeof errorRecord.providerMessageCategory === "string" &&
+          ["unsupported_parameter", "invalid_model", "invalid_message_format", "context_limit", "structured_output_rejected", "authentication_or_permission", "provider_rejected_request"].includes(errorRecord.providerMessageCategory)
+        ? { providerMessageCategory: errorRecord.providerMessageCategory } : {}),
+      ...(typeof errorRecord.providerMessageCode === "string" &&
+          ["unsupported_parameter", "unsupported_response_format", "unsupported_reasoning_format", "invalid_json_schema", "generated_json_schema_mismatch", "invalid_model", "context_window_exceeded", "invalid_message_role", "unknown_provider_rejection"].includes(errorRecord.providerMessageCode)
+        ? { providerMessageCode: errorRecord.providerMessageCode } : {}),
       ...(typeof errorRecord.providerRequestId === "string" && /^[A-Za-z0-9._:-]{1,100}$/.test(errorRecord.providerRequestId)
         ? { providerRequestId: errorRecord.providerRequestId } : {}),
       ...(typeof errorRecord.providerMessage === "string"
