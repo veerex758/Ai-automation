@@ -555,7 +555,7 @@ test("generated IF settings round-trip typed comparison values through the regis
           registryOperationId: "receive_event",
           registryInput: {
             eventId: "evt_condition_roundtrip",
-            eventType: "lead.received",
+            eventType: "lead",
             receivedAt: "2026-12-02T19:50:00.000Z",
             payload: { leadValue: 42 },
           },
