@@ -346,3 +346,19 @@ test("provider diagnostics redact credentials and suppress echoed prompt content
     "Authorization failed: Bearer [REDACTED]"
   );
 });
+
+
+test("captures plain-text provider errors while redacting authorization data", async () => {
+  await assert.rejects(generateWorkflow({
+    prompt: "Create a task",
+    env,
+    fetchImpl: async () => ({
+      ok: false,
+      status: 400,
+      headers: { get: name => name === "x-request-id" ? "provider-req-321" : null },
+      text: async () => "Authorization: Token test-secret; invalid model",
+    }),
+  }), error => error.message === "AI_PROVIDER_ERROR" &&
+    error.providerMessage === "Authorization=[REDACTED]; invalid model" &&
+    error.providerRequestId === "provider-req-321");
+});
