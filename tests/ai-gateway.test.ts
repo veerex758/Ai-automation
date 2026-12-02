@@ -1975,12 +1975,18 @@ test("provider diagnostics expose only sanitized provider messages", async () =>
     }), { status: 400, headers: { "x-request-id": "groq-diagnostic-123" } }),
   });
 
+  let reportedAttempt: import("../lib/ai/types").AIProviderAttempt | undefined;
   await assert.rejects(
-    provider.generateText({ prompt }, { ...context, task: "summarization" }),
+    provider.generateText(
+      { prompt },
+      { ...context, task: "summarization", onProviderAttempt: (attempt) => { reportedAttempt = attempt; } },
+    ),
     (error: unknown) => error instanceof AIProviderError &&
       error.providerMessage === "Provider message withheld because it may contain request content." &&
       error.providerRequestId === "groq-diagnostic-123",
   );
+  assert.ok(reportedAttempt);
+  assert.equal("providerMessage" in reportedAttempt, false);
 });
 
 test("provider diagnostics capture and redact plain-text Gemini error bodies", async () => {
