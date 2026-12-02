@@ -5,16 +5,40 @@ import { readFileSync } from "node:fs";
 const route = readFileSync(new URL("../app/api/workflows/route.ts", import.meta.url), "utf8");
 const validator = readFileSync(new URL("../nodes/validate-steps.ts", import.meta.url), "utf8");
 const setup = readFileSync(new URL("../app/dashboard/playbooks/new/page.tsx", import.meta.url), "utf8");
+const atomicCreationMigration = readFileSync(new URL("../supabase/migrations/20261202195000_rexnora_atomic_workflow_creation.sql", import.meta.url), "utf8");
 
-test("new workflow creation inserts an empty row before saving the validated definition through the RPC", () => {
-  const emptyInsert = route.indexOf('.insert({');
-  const saveRpc = route.indexOf('supabase.rpc("save_workflow_definition"');
-  assert.ok(emptyInsert >= 0 && saveRpc > emptyInsert);
-  const insertBlock = route.slice(emptyInsert, route.indexOf('.select("id, name, description, status, updated_at")', emptyInsert));
-  assert.doesNotMatch(insertBlock, /definition:/);
-  assert.match(route, /p_workflow_id: createdWorkflow\.id/);
+test("workflow creation saves the initial definition in the same transaction as row creation", () => {
+  assert.match(route, /supabase\.rpc\("create_workflow_with_definition"/);
+  assert.match(route, /p_workspace_id: workspace\.id/);
   assert.match(route, /p_definition: definitionToSave/);
-  assert.match(route, /Failed to clean up an unsaved workflow draft/);
+  assert.doesNotMatch(route, /\.from\("workflows"\)\s*\.insert\(/);
+  assert.doesNotMatch(route, /\.from\("workflows"\)\s*\.delete\(/);
+  assert.match(atomicCreationMigration, /security invoker/);
+  assert.match(atomicCreationMigration, /insert into public\.workflows/);
+  assert.match(atomicCreationMigration, /from public\.save_workflow_definition\(inserted_workflow_id, p_definition\)/);
+  assert.match(atomicCreationMigration, /return query[\s\S]*?from public\.workflows as wf/);
+  assert.doesNotMatch(atomicCreationMigration, /exception when/i);
+});
+
+test("a Playbook can only be created as an inactive draft at API and database boundaries", () => {
+  assert.match(route, /hasOwnProperty\.call\(rawDefinition, "playbook"\) && status !== "draft"/);
+  assert.match(route, /New Playbooks must be saved as inactive drafts/);
+  assert.match(atomicCreationMigration, /p_definition \? 'playbook' and p_status <> 'draft'/);
+  assert.match(setup, /status: "draft"/);
+  assert.doesNotMatch(setup, /status: "active"/);
+});
+
+test("a failed initial definition save cannot leave an orphan workflow row", () => {
+  // PostgreSQL executes the insert and audited save in one function statement.
+  // An uncaught save/version/audit error aborts the statement and rolls back
+  // the inserted workflow row; the route no longer relies on best-effort deletion.
+  const insertAt = atomicCreationMigration.indexOf("insert into public.workflows");
+  const saveAt = atomicCreationMigration.indexOf("from public.save_workflow_definition", insertAt);
+  const returnAt = atomicCreationMigration.indexOf("return query", saveAt);
+  assert.ok(insertAt >= 0 && saveAt > insertAt && returnAt > saveAt);
+  assert.match(atomicCreationMigration, /Do not catch this exception: propagating it rolls back the row above/);
+  assert.doesNotMatch(route, /Failed to clean up an unsaved workflow draft/);
+  assert.doesNotMatch(route, /cleanupError/);
 });
 
 test("workflow creation validates the graph and persists the matching registered execution plan", () => {
