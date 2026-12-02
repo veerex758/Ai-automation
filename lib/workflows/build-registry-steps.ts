@@ -1,4 +1,5 @@
 import type { RegisteredWorkflowStep } from "../../nodes/workflow-runner";
+import { conditionValueToSetting, conditionRequiresComparisonValue, normalizeConditionOperator } from "./condition-operators.cjs";
 
 type BuilderNode = {
   id: string; type: "trigger" | "action" | "condition"; title: string;
@@ -136,17 +137,32 @@ export function buildRegistrySteps(definition: BuilderDefinition): RegisteredWor
       const reference = field.startsWith("{{") && field.endsWith("}}") ? field : field.startsWith(trigger.id + ".") ? "{{" + field + "}}" : "{{" + trigger.id + "." + (field.startsWith("payload.") ? field : "payload." + field) + "}}";
       if (!/^\{\{[a-zA-Z0-9_-]{1,64}(?:\.[a-zA-Z0-9_-]{1,64})+\}\}$/.test(reference)) throw new Error("Use a valid field path or step expression for condition: " + node.title);
       const rawOperator = node.settings.operator ?? "equals";
-      const operator = conditionOperators[rawOperator];
+      const operator = normalizeConditionOperator(rawOperator);
       if (!operator) throw new Error("Choose a supported condition operator for: " + node.title);
       const rawValue = node.settings.value ?? "";
-      // Ordered comparisons are numeric when the configured threshold is a
-      // finite number. Do not restrict this to a short list of lead fields:
-      // custom webhook payloads (for example, score or age) must retain their
-      // numeric type or the strict IF evaluator will silently choose false.
-      const numericComparison = ["greater_than", "greater_or_equal", "less_than", "less_or_equal"].includes(operator);
-      const compareTo = numericComparison && rawValue.trim() !== "" && Number.isFinite(Number(rawValue)) ? Number(rawValue) : rawValue;
+      const registeredInput = node.registryInput;
+      const registeredInputMatchesSettings = Boolean(
+        registeredInput &&
+        typeof registeredInput === "object" &&
+        !Array.isArray(registeredInput) &&
+        registeredInput.value === reference &&
+        registeredInput.operator === operator &&
+        (!conditionRequiresComparisonValue(rawOperator) ||
+          (Object.prototype.hasOwnProperty.call(registeredInput, "compareTo") &&
+            conditionValueToSetting(registeredInput.compareTo) === rawValue))
+      );
+      if (registeredInputMatchesSettings) {
+        // Keep the planner's typed comparison value (number, boolean, array,
+        // object, or string) when its visible graph settings still match it.
+        input = registeredInput;
+      } else {
+        // An edited canvas condition is rebuilt from its visible settings.
+        // Numeric ordering remains numeric; other text values remain strings.
+        const numericComparison = ["greater_than", "greater_or_equal", "less_than", "less_or_equal"].includes(operator);
+        const compareTo = numericComparison && rawValue.trim() !== "" && Number.isFinite(Number(rawValue)) ? Number(rawValue) : rawValue;
+        input = { value: reference, operator, ...(conditionRequiresComparisonValue(rawOperator) ? { compareTo } : {}) };
+      }
       nodeId = "if"; operationId = "evaluate"; kind = "action";
-      input = { value: reference, operator, ...(["exists", "is_empty"].includes(operator) ? {} : { compareTo }) };
     } else {
       const action = actionFor(node);
       nodeId = action.nodeId; operationId = action.operationId; kind = "action"; input = action.input;
