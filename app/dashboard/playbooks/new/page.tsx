@@ -28,6 +28,7 @@ type GeneratedDraft = {
 };
 type GenerationDiagnostics = {
   requestId: string;
+  errorCode?: string;
   provider: string;
   model?: string;
   providerStatus?: number;
@@ -236,6 +237,7 @@ export default function NewPlaybookPage() {
           {diagnostics && <details className="playbook-generation-diagnostics">
             <summary>Technical diagnostics · {diagnostics.requestId}</summary>
             <dl>
+              {diagnostics.errorCode && <><dt>Rexnora error code</dt><dd>{diagnostics.errorCode}</dd></>}
               <dt>Provider</dt><dd>{diagnostics.provider}</dd>
               {diagnostics.model && <><dt>Model</dt><dd>{diagnostics.model}</dd></>}
               {diagnostics.providerStatus !== undefined && <><dt>HTTP status</dt><dd>{diagnostics.providerStatus}</dd></>}
