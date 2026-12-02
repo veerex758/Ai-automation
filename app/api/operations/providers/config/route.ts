@@ -27,6 +27,13 @@ const modelFor = (provider: ManagedAIProviderId) => provider === "gemini"
     ? (process.env.GROQ_AI_MODEL || "openai/gpt-oss-120b").trim()
     : (process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
 
+const qualificationModelsFor = (provider: ManagedAIProviderId): string[] => {
+  const models = provider === "gemini"
+    ? [modelFor("gemini"), (process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite").trim()]
+    : [modelFor(provider)];
+  return [...new Set(models.filter((model) => /^[a-zA-Z0-9._:/-]{1,100}$/.test(model)))];
+};
+
 const requiredEnv: Record<ManagedAIProviderId, string[]> = {
   gemini: ["GEMINI_API_KEY"],
   groq: ["GROQ_API_KEY"],
@@ -71,7 +78,8 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings, workspace
   const credentialSet = await getWorkspaceAIProviderCredentials(workspaceId);
   const env = buildWorkspaceAIProviderEnvironment(process.env, settings.billingMode, credentialSet);
   const registry = createDefaultAIProviderRegistry(env);
-  const circuitPromise = createAdminClient().rpc("get_ai_provider_circuit_health");
+  const circuitScopeKey = settings.billingMode === "byok" ? workspaceId : "platform";
+  const circuitPromise = createAdminClient().rpc("get_ai_provider_circuit_health", { p_scope_key: circuitScopeKey });
   let circuits: Array<Record<string, unknown>> = [];
   let circuitError = false;
   try {
@@ -140,6 +148,7 @@ async function providerSnapshot(settings: WorkspaceAIProviderSettings, workspace
       id,
       name: id === "cloudflare" ? "Cloudflare Workers AI" : id === "groq" ? "Groq" : "Gemini",
       model,
+      qualificationModels: qualificationModelsFor(id),
       configured,
       configurationStatus: !configured
         ? (settings.billingMode === "byok" && (keyStatus.saved || keyStatus.connectionId || keyStatus.error) ? "unavailable" : "unconfigured")

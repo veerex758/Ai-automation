@@ -73,7 +73,7 @@ test("provider and invalid-graph failures occur before customer credit metering"
   assert.ok(metering > generation && catchBlock > metering);
   assert.match(route, /AI_PROVIDER_OVERLOADED/);
   assert.match(route, /AI_PROVIDER_COOLDOWN/);
-  assert.ok(route.includes('errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR"'));
+  assert.ok(route.includes('errorCode: code'));
 });
 
 test("shared per-provider circuits gate generation and repair before the single credit charge site", () => {
@@ -87,7 +87,7 @@ test("shared per-provider circuits gate generation and repair before the single 
   assert.ok(repair > generation && validation > repair && metering > validation);
   assert.match(route, /AI_PROVIDER_CIRCUIT_UNAVAILABLE/);
   assert.match(route, /No Rexnora AI credit was charged/);
-  assert.match(gateway, /await circuitStore\.acquire\(provider\.id, policy\)/);
+  assert.match(gateway, /await circuitStore\.acquire\(provider\.id, policy, circuitScopeKey\)/);
   assert.match(gateway, /if \(!admission\.allowed\)/);
   assert.match(gateway, /Never bypass shared-health storage failure/);
   assert.match(circuitStore, /class SupabaseCircuitBreakerStore/);
@@ -112,7 +112,8 @@ test("provider usage is collected per actual provider/model, not charged as sepa
 });
 
 test("shared AI provider attempts keep using the same operation identifier across retries and repair", () => {
-  assert.match(gateway, /\.\.\.context,\s*fallbackUsed,/);
+  assert.match(gateway, /\.\.\.context,/);
+  assert.match(gateway, /fallbackUsed,/);
   assert.match(gateway, /withProviderRetries/);
   assert.match(route, /operationId,\s*signal: request\.signal/);
   assert.match(route, /await repairRegistryStepInputs\([\s\S]*onProviderAttempt,[\s\S]*gatewayGenerateStructured/);
@@ -126,4 +127,22 @@ test("ambiguous settlement responses are resolved with the same operation reserv
   assert.match(route, /if \(releaseResult\?\.reason !== "already_consumed"\)/);
   assert.match(route, /Reuse the same Idempotency-Key/);
   assert.doesNotMatch(route, /Usage settlement is unavailable\. Your AI credit was not charged/);
+});
+
+test("Business outcome planning uses the same measured generation stage in BYOK and credit billing modes", async () => {
+  const generator = readFileSync(new URL("../lib/workflows/ai-workflow-generator.cjs", import.meta.url), "utf8");
+  const billingGate = route.indexOf('if (providerSettings.billingMode === "rexnora_credits")');
+  const generation = route.indexOf("await generateWorkflow({");
+  assert.ok(billingGate > 0 && generation > billingGate);
+  assert.match(route, /stage: args\.stage/);
+  assert.match(route, /providerAttemptObserver\?\.\(attempt, args\.task, args\.stage\)/);
+  assert.match(generator, /stage: "business_outcome"/);
+  assert.match(generator, /stage: "schema_repair"/);
+  // Provider request construction is outside the billing-mode conditional;
+  // credits mode adds one reservation/settlement lifecycle, while BYOK skips it.
+  assert.match(route, /const gatewayGenerateStructured = async \(args:/);
+  assert.match(route, /const result = await gatewayForRequest\.generateStructured\(/);
+  assert.match(route, /if \(providerSettings\.billingMode === "rexnora_credits"\) \{/);
+  assert.equal((route.match(/reserve_ai_generation_usage/g) || []).length, 1);
+  assert.equal((route.match(/consume_ai_generation_usage/g) || []).length, 1);
 });

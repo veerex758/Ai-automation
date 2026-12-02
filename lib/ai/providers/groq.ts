@@ -1,6 +1,7 @@
 import { AIProviderError, classifyProviderError, normalizeProviderError } from "../errors";
 import { parseStructuredJson } from "../validation/workflow-schema";
 import { normalizeAIUsage, EMPTY_AI_USAGE } from "../usage";
+import { measureSerializedAIRequest } from "../context-budget";
 import type {
   AIProvider, AIRequestContext, AIResult, AIUsage, AITextRequest,
   AIStructuredRequest, AIToolRequest, AIToolOutput, AIToolCall,
@@ -9,6 +10,17 @@ import type {
 
 type GroqEnv = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
+
+function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIRequest>) {
+  return {
+    requestBytes: budget.requestBytes,
+    ...(budget.maxRequestBytes !== undefined ? { maxRequestBytes: budget.maxRequestBytes } : {}),
+    estimatedInputTokens: budget.estimatedInputTokens,
+    ...(budget.contextWindowTokens !== undefined ? { contextWindowTokens: budget.contextWindowTokens } : {}),
+    ...(budget.maxSafeInputTokens !== undefined ? { maxSafeInputTokens: budget.maxSafeInputTokens } : {}),
+    ...(budget.contextUtilizationLimit !== undefined ? { contextUtilizationLimit: budget.contextUtilizationLimit } : {}),
+  };
+}
 
 function reportAttempt(context: AIRequestContext, attempt: AIProviderAttempt): void {
   try { context.onProviderAttempt?.({ ...attempt, provider: "groq" }); } catch {
@@ -36,7 +48,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     body: Record<string, unknown>,
     context: AIRequestContext,
     requestedModel?: string,
-  ): Promise<{ payload: Record<string, unknown>; model: string; requestId?: string; status: number; durationMs: number; usage: ReturnType<typeof normalizeAIUsage> }> {
+  ): Promise<{ payload: Record<string, unknown>; model: string; requestId?: string; status: number; durationMs: number; usage: ReturnType<typeof normalizeAIUsage>; budget: ReturnType<typeof measureSerializedAIRequest> }> {
     const apiKey = env.GROQ_API_KEY;
     if (!apiKey) throw new AIProviderError({ provider: "groq", code: "AI_NOT_CONFIGURED", message: "Groq is not configured." });
     if (context.signal?.aborted) throw new AIProviderError({ provider: "groq", code: "AI_CANCELLED", message: "AI request was cancelled." });
@@ -56,6 +68,15 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     const startedAt = Date.now();
     const attempt = context.providerAttempt ?? 1;
     const fallbackUsed = context.fallbackUsed === true;
+    const serializedBody = JSON.stringify({ model, ...body });
+    const outputTokenBudget = typeof body.max_completion_tokens === "number" ? body.max_completion_tokens as number : 2200;
+    const requestBudget = measureSerializedAIRequest(
+      "groq",
+      model,
+      serializedBody,
+      outputTokenBudget,
+    );
+    const sizingFields = requestBudgetFields(requestBudget);
     let timedOut = false;
     let attemptReported = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
@@ -63,6 +84,21 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     context.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
+      if (!requestBudget.fitsContext) {
+        const error = new AIProviderError({
+          provider: "groq",
+          code: "AI_REQUEST_TOO_LARGE",
+          status: 413,
+          providerModel: model,
+          message: "AI request exceeds the model's conservative safe input budget.",
+        });
+        reportAttempt(context, {
+          provider: "groq", model, attempt, status: 413, stage: context.stage,
+          ...sizingFields, errorCode: "AI_REQUEST_TOO_LARGE", fallbackUsed,
+        });
+        attemptReported = true;
+        throw error;
+      }
       const response = await fetchImpl(baseUrl() + "/chat/completions", {
         method: "POST",
         headers: {
@@ -71,7 +107,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           "X-Rexnora-Operation-Id": context.operationId,
         },
         signal: controller.signal,
-        body: JSON.stringify({ model, ...body }),
+        body: serializedBody,
         cache: "no-store",
       });
       const requestId = response.headers.get("x-request-id") || response.headers.get("x-groq-request-id") || undefined;
@@ -87,9 +123,10 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
           providerModel: model,
         });
         reportAttempt(context, {
-          provider: "groq", model, attempt, status: response.status, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
+          provider: "groq", model, attempt, status: response.status, stage: context.stage, ...sizingFields, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
           errorCode: error.code, providerReason: error.providerReason,
-          providerType: error.providerType, providerRequestId: error.providerRequestId,
+          providerType: error.providerType, providerParam: error.providerParam,
+          providerMessageCategory: error.providerMessageCategory, providerMessageCode: error.providerMessageCode, providerRequestId: error.providerRequestId,
           fallbackUsed,
         });
         attemptReported = true;
@@ -111,6 +148,7 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
         status: response.status,
         durationMs: Math.max(0, Date.now() - startedAt),
         usage: normalizeAIUsage(record.usage),
+        budget: requestBudget,
       };
     } catch (caught) {
       const error = normalizeProviderError(caught, "groq", context.signal);
@@ -118,9 +156,12 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
         reportAttempt(context, {
           provider: "groq", model, attempt,
           status: error.providerStatus ?? error.status ?? (error.code === "AI_TIMEOUT" ? 504 : 502),
+          stage: context.stage, ...sizingFields,
           durationMs: Math.max(0, Date.now() - startedAt),
           errorCode: error.code, retryAfterMs: error.retryAfterMs,
-          providerRequestId: error.providerRequestId, fallbackUsed,
+          providerReason: error.providerReason, providerType: error.providerType,
+          providerParam: error.providerParam, providerMessageCategory: error.providerMessageCategory,
+          providerMessageCode: error.providerMessageCode, providerRequestId: error.providerRequestId, fallbackUsed,
         });
       }
       if (context.signal?.aborted) {
@@ -136,11 +177,37 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     }
   }
 
-  function messages(request: AITextRequest, systemPrompt = request.systemPrompt): Array<Record<string, string>> {
+  function messages(
+    request: AITextRequest,
+    systemPrompt = request.systemPrompt,
+    mergeSystemIntoUser = false,
+  ): Array<Record<string, string>> {
+    if (mergeSystemIntoUser) {
+      return [{
+        role: "user",
+        content: [systemPrompt, request.prompt].filter((part) => Boolean(part?.trim())).join("\n\n"),
+      }];
+    }
     return [
       ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
       { role: "user", content: request.prompt },
     ];
+  }
+
+  function structuredRequestBody(input: AIStructuredRequest<unknown>, model: string): Record<string, unknown> {
+    const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
+    const isGPTOSS = /^(?:openai\/)?gpt-oss-(?:20b|120b)$/i.test(model);
+    const structuredInstructions = [
+      (input.systemPrompt ?? "") + schemaHint,
+      "Return exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.",
+    ].filter(Boolean).join("\n\n");
+    return {
+      temperature: input.temperature ?? (isGPTOSS ? 0.6 : 0.2),
+      max_completion_tokens: input.maxOutputTokens ?? (isGPTOSS ? 4096 : 2200),
+      response_format: { type: "json_object" },
+      ...(isGPTOSS ? { include_reasoning: false, reasoning_effort: "medium" } : {}),
+      messages: messages({ ...input, systemPrompt: structuredInstructions }, structuredInstructions, isGPTOSS),
+    };
   }
 
   function contentFrom(payload: Record<string, unknown>): { text: string; finishReason?: string; toolCalls: AIToolCall[] } {
@@ -179,16 +246,19 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
     return { text, finishReason, toolCalls };
   }
 
-  function reportOutput(context: AIRequestContext, result: { model: string; requestId?: string; status: number; durationMs: number; usage: AIUsage }, error?: unknown): void {
+  function reportOutput(context: AIRequestContext, result: { model: string; requestId?: string; status: number; durationMs: number; usage: AIUsage; budget: ReturnType<typeof measureSerializedAIRequest> }, error?: unknown): void {
     const code = error instanceof AIProviderError ? error.code : undefined;
     reportAttempt(context, {
       provider: "groq", model: result.model, attempt: context.providerAttempt ?? 1,
-      status: result.status, durationMs: result.durationMs, providerRequestId: result.requestId,
+      status: result.status,
+      stage: context.stage,
+      ...requestBudgetFields(result.budget), durationMs: result.durationMs, providerRequestId: result.requestId,
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
       totalTokens: result.usage.totalTokens,
       ...(result.usage.providerCostUsd !== undefined ? { providerCostUsd: result.usage.providerCostUsd } : {}),
       ...(code ? { errorCode: code } : {}),
+      ...(error instanceof AIProviderError && error.validationIssues?.length ? { validationIssues: error.validationIssues } : {}),
       fallbackUsed: context.fallbackUsed === true,
     });
   }
@@ -214,14 +284,17 @@ export function createGroqProvider(options: { env?: GroqEnv; fetchImpl?: FetchLi
       }
     },
 
+    serializeStructuredRequest(input: AIStructuredRequest<unknown>, model: string) {
+      return JSON.stringify({ model, ...structuredRequestBody({ ...input, model }, model) });
+    },
+
     async generateStructured<T = unknown>(input: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>> {
-      const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
-      const result = await request({
-        temperature: input.temperature ?? 0.2,
-        max_completion_tokens: input.maxOutputTokens ?? 2200,
-        response_format: { type: "json_object" },
-        messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
-      }, context, input.model);
+      const model = input.model || env.GROQ_AI_MODEL || "openai/gpt-oss-120b";
+      const result = await request(
+        structuredRequestBody({ ...input, model }, model),
+        context,
+        model,
+      );
       try {
         const content = contentFrom(result.payload);
         const output = parseStructuredJson<T>(content.text, "groq", input.validate);

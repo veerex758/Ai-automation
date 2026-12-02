@@ -10,8 +10,8 @@ import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
-import { validateWorkflowPlannerEnvelope } from "@/lib/ai/validation/workflow-schema";
-import type { AIProviderAttempt } from "@/lib/ai/types";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
+import type { AIProviderAttempt, AIRequestStage } from "@/lib/ai/types";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
 export const runtime = "nodejs";
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   let latestSuccessfulModel = "";
   let latestAttemptProvider = "gemini";
   let latestAttemptModel = "";
-  let providerAttemptObserver: ((attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair") => void) | undefined;
+  let providerAttemptObserver: ((attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair", stage: AIRequestStage) => void) | undefined;
   const aiAttemptBudget = {
     remainingProviderAttempts: 8,
     totalProviderAttempts: 0,
@@ -56,6 +56,7 @@ export async function POST(request: NextRequest) {
   }>();
   const gatewayGenerateStructured = async (args: {
     task: "workflow_generation" | "workflow_schema_repair";
+    stage: AIRequestStage;
     systemPrompt: string;
     prompt: string;
   }) => {
@@ -66,17 +67,21 @@ export async function POST(request: NextRequest) {
         prompt: args.prompt,
         maxOutputTokens: 2200,
         ...(args.task === "workflow_generation"
-          ? { validate: (value: unknown, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini") }
+          ? {
+              schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA,
+              validate: (value: unknown, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini"),
+            }
           : {}),
       },
       {
         task: args.task,
+        stage: args.stage,
         operationId,
         signal: request.signal,
         timeoutMs: 16_000,
         deadlineAt: aiAttemptBudget.deadlineAt,
         attemptBudget: aiAttemptBudget,
-        onProviderAttempt: (attempt) => providerAttemptObserver?.(attempt, args.task),
+        onProviderAttempt: (attempt) => providerAttemptObserver?.(attempt, args.task, args.stage),
       },
     );
     providerUsage.inputTokens += result.usage.inputTokens;
@@ -88,6 +93,40 @@ export async function POST(request: NextRequest) {
       fallbackUsed: result.fallbackUsed,
       usage: providerUsage,
     };
+  };
+  const getRequestBudgets = async (args: {
+    systemPrompt: string;
+    prompt: string;
+    maxOutputTokens: number;
+    task?: "workflow_generation" | "workflow_schema_repair";
+  }) => {
+    if (!gatewayForRequest) throw new Error("AI_PROVIDER_SETTINGS_UNAVAILABLE");
+    const task = args.task ?? "workflow_generation";
+    return gatewayForRequest.getRequestBudgets(
+      {
+        ...args,
+        ...(task === "workflow_generation" ? { schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } : {}),
+      },
+      { task },
+    );
+  };
+  const onPromptMeasure = (measurement: {
+    pass: string;
+    systemPromptBytes: number;
+    requestBudgets: Array<Record<string, unknown>>;
+    fitsAtLeastOneModel: boolean;
+  }) => {
+    logOperationalEvent({
+      event: "workflow_generation_prompt_budget",
+      requestId,
+      operationId,
+      route: "/api/ai/generate-workflow",
+      outcome: measurement.fitsAtLeastOneModel ? "success" : "failure",
+      stage: "planner_compaction",
+      promptPass: measurement.pass,
+      systemPromptBytes: measurement.systemPromptBytes,
+      modelBudgets: measurement.requestBudgets,
+    }, console.info);
   };
   const jsonResponse = (body: unknown, init?: ResponseInit) => {
     const response = NextResponse.json(body, init);
@@ -230,7 +269,7 @@ export async function POST(request: NextRequest) {
     };
     }
 
-    const onProviderAttempt = (attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair" = "workflow_generation") => {
+    const onProviderAttempt = (attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair" = "workflow_generation", stage: AIRequestStage = "business_outcome") => {
       const provider = attempt.provider || "gemini";
       latestAttemptProvider = provider;
       latestAttemptModel = typeof attempt.model === "string" ? attempt.model : latestAttemptModel;
@@ -266,7 +305,7 @@ export async function POST(request: NextRequest) {
         outcome: failure ? "failure" : "success", statusCode: status >= 100 && status <= 599 ? status : null,
         latencyMs: attempt.durationMs ?? 0, fallbackUsed: attempt.fallbackUsed === true,
         schemaEvaluated: status >= 200 && status < 300 && !["AI_INVALID_RESPONSE", "AI_EMPTY_RESPONSE", "AI_SAFETY_REJECTED"].includes(attempt.errorCode || ""),
-        schemaFailure: ["AI_INVALID_JSON", "AI_INVALID_OUTPUT"].includes(attempt.errorCode || ""),
+        schemaFailure: ["AI_INVALID_JSON", "AI_INVALID_OUTPUT", "AI_UNSAFE_WORKFLOW"].includes(attempt.errorCode || ""),
         inputTokens: attempt.inputTokens ?? 0, outputTokens: attempt.outputTokens ?? 0,
       }));
       const providerCode = attempt.errorCode ||
@@ -291,7 +330,16 @@ export async function POST(request: NextRequest) {
         providerStatus: status,
         ...(attempt.providerReason ? { providerReason: attempt.providerReason } : {}),
         ...(attempt.providerType ? { providerType: attempt.providerType } : {}),
+        ...(attempt.providerParam ? { providerParam: attempt.providerParam } : {}),
+        ...(attempt.providerMessageCategory ? { providerMessageCategory: attempt.providerMessageCategory } : {}),
+        ...(attempt.providerMessageCode ? { providerMessageCode: attempt.providerMessageCode } : {}),
         ...(attempt.providerRequestId ? { providerRequestId: attempt.providerRequestId } : {}),
+        stage,
+        ...(Number.isSafeInteger(attempt.requestBytes) ? { requestBytes: attempt.requestBytes } : {}),
+        ...(Number.isSafeInteger(attempt.maxRequestBytes) ? { maxRequestBytes: attempt.maxRequestBytes } : {}),
+        ...(Number.isSafeInteger(attempt.estimatedInputTokens) ? { estimatedInputTokens: attempt.estimatedInputTokens } : {}),
+        ...(Number.isSafeInteger(attempt.contextWindowTokens) ? { contextWindowTokens: attempt.contextWindowTokens } : {}),
+        ...(Number.isSafeInteger(attempt.maxSafeInputTokens) ? { maxSafeInputTokens: attempt.maxSafeInputTokens } : {}),
         fallbackUsed: attempt.fallbackUsed === true,
       }, status >= 400 ? console.error : console.info);
     };
@@ -305,6 +353,8 @@ export async function POST(request: NextRequest) {
       crmProvider: starterType === "real_estate" ? requestedCrmProvider as string : undefined,
       onProviderAttempt,
       gatewayGenerateStructured,
+      getRequestBudgets,
+      onPromptMeasure,
     });
     if (!("registrySteps" in result)) return jsonResponse({ error: "The AI provider did not return a registry-backed workflow plan." }, { status: 422 });
     const registrySteps = result.registrySteps as Array<{
@@ -352,6 +402,24 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // In the ID-only two-stage planner, the first pass deliberately omits
+    // schemas. Always run the existing bounded schema-constrained completion
+    // pass for those selected operations before accepting the graph.
+    if ((result as { requiresSchemaRepair?: boolean }).requiresSchemaRepair === true) {
+      for (const step of registrySteps) {
+        if (!invalidInputs.some((entry) => entry.id === step.id)) {
+          invalidInputs.push({
+            id: step.id,
+            nodeId: step.nodeId,
+            operationId: step.operationId,
+            kind: step.kind,
+            input: step.input as Record<string, unknown>,
+            validationIssues: [{ path: "", code: "schema_completion_required" }],
+          });
+        }
+      }
+    }
+
     // One bounded repair attempt is allowed only for schema-invalid inputs of
     // operations that are already present in the executable registry. Node IDs,
     // operation IDs, step count and graph edges remain immutable.
@@ -364,14 +432,20 @@ export async function POST(request: NextRequest) {
           nodeCatalog,
           onProviderAttempt,
           gatewayGenerateStructured,
+          getRequestBudgets,
+          onPromptMeasure,
         }) as Array<{ id: string; input: Record<string, unknown> }>;
       } catch (repairError) {
         const status = repairError && typeof repairError === "object" && "providerStatus" in repairError
           ? Number((repairError as { providerStatus?: unknown }).providerStatus) : null;
-        const code = repairError instanceof Error ? repairError.message : "";
+        const rawCode = repairError && typeof repairError === "object" && "code" in repairError
+          ? (repairError as { code?: unknown }).code : undefined;
+        const code = typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode)
+          ? rawCode : repairError instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(repairError.message)
+            ? repairError.message : "";
         const transient = (status !== null && [408, 429, 500, 502, 503, 504].includes(status)) ||
-          ["AI_TIMEOUT", "AI_PROVIDER_UNAVAILABLE"].includes(code);
-        if (transient) throw repairError;
+          ["AI_TIMEOUT", "AI_PROVIDER_UNAVAILABLE", "AI_REQUEST_TOO_LARGE", "AI_CONTEXT_TOO_LARGE", "AI_DEADLINE_EXCEEDED"].includes(code);
+        if (transient || code) throw repairError;
         return jsonResponse({
           error: "Gemini supplied invalid inputs for registered operations and the single schema-repair attempt did not produce a valid repair. No draft was saved and no AI credit was charged.",
           errorCode: "AI_NODE_INPUT_REPAIR_FAILED",
@@ -584,7 +658,11 @@ export async function POST(request: NextRequest) {
     });
     return jsonResponse({ ...publicResult, definition, registrySteps: executableSteps, missingConnections: [], connectionStatusAvailable: false, readyToTest: false }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    const code = error instanceof Error ? error.message : "AI_PROVIDER_ERROR";
+    const rawCode = error && typeof error === "object" && "code" in error
+      ? (error as { code?: unknown }).code : undefined;
+    const code = typeof rawCode === "string" && /^AI_[A-Z0-9_]{1,80}$/.test(rawCode)
+      ? rawCode : error instanceof Error && /^AI_[A-Z0-9_]{1,80}$/.test(error.message)
+        ? error.message : "AI_PROVIDER_ERROR";
     const responses: Record<string, { status: number; message: string }> = {
       AI_PROVIDER_CREDENTIAL_QUERY_FAILED: { status: 503, message: "Workspace provider credentials are unavailable. No Rexnora AI credit was charged. Check the encrypted integration store and retry." },
       AI_PROVIDER_SETTINGS_UNAVAILABLE: { status: 503, message: "Workspace AI provider settings are unavailable. No Rexnora AI credit was charged. Retry after the settings store is restored." },
@@ -606,20 +684,25 @@ export async function POST(request: NextRequest) {
       AI_INVALID_JSON: { status: 502, message: "The AI provider returned an invalid workflow format. No Rexnora AI credit was charged. Please try again." },
       AI_INVALID_OUTPUT: { status: 422, message: "The AI provider returned an output that Rexnora could not safely validate. No Rexnora AI credit was charged." },
       AI_INVALID_REQUEST: { status: 502, message: "The AI provider request configuration is invalid. No Rexnora AI credit was charged." },
-      AI_REQUEST_TOO_LARGE: { status: 413, message: "The selected AI provider rejected this request because its payload is too large. Rexnora only tries alternate providers whose qualified model has enough context capacity. Shorten the workflow outcome or choose a provider with a larger supported context window. No Rexnora AI credit was charged." },
+      AI_REQUEST_TOO_LARGE: { status: 413, message: "The complete serialized workflow request exceeds this model's conservative safe input budget. Rexnora will compact the planner context before trying a suitable model again. No Rexnora AI credit was charged." },
       AI_CONTEXT_TOO_LARGE: { status: 413, message: "The complete registered-node planning context exceeds Rexnora’s safe request limit. No node capabilities were removed and no Rexnora AI credit was charged. Reduce nonessential workflow detail and retry." },
       AI_SAFETY_REJECTED: { status: 422, message: "The AI provider declined this request for safety reasons. No Rexnora AI credit was charged." },
       AI_DEADLINE_EXCEEDED: { status: 504, message: "AI generation exceeded its request deadline. No Rexnora AI credit was charged. Please retry." },
       AI_ATTEMPT_LIMIT_REACHED: { status: 503, message: "The AI provider attempt budget was exhausted. No Rexnora AI credit was charged. Please retry shortly." },
       AI_UNSAFE_WORKFLOW: { status: 422, message: "The generated workflow did not pass Rexnora's safety and validation rules. No Rexnora AI credit was charged. Try describing a simpler workflow." },
     };
-    const mapped = responses[code] || { status: 502, message: "Workflow generation failed safely. Please try again." };
+    const mapped = responses[code] || {
+      status: code === "AI_CONTEXT_TOO_LARGE" || code === "AI_REQUEST_TOO_LARGE" ? 413
+        : code === "AI_PROMPT_TOO_LONG" ? 400
+          : code.includes("UNSAFE") || code.includes("INVALID_OUTPUT") ? 422 : 502,
+      message: "Workflow generation failed safely (" + code + "). No Rexnora AI credit was charged. Please try again or share the request ID with support.",
+    };
     if (mapped.status >= 500 || (error && typeof error === "object" && "providerStatus" in error)) {
       logOperationalEvent({
         event: "workflow_generation", requestId, operationId, route: "/api/ai/generate-workflow",
         outcome: "failure", statusCode: mapped.status,
         durationMs: Math.max(0, Date.now() - startedAt),
-        errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR",
+        errorCode: code,
         provider: latestAttemptProvider,
         model: latestAttemptModel || (error && typeof error === "object" && "providerModel" in error && typeof (error as { providerModel?: unknown }).providerModel === "string"
           ? (error as { providerModel: string }).providerModel
@@ -627,13 +710,19 @@ export async function POST(request: NextRequest) {
         providerStatus: error && typeof error === "object" && "providerStatus" in error ? Number((error as { providerStatus?: unknown }).providerStatus) : undefined,
         providerReason: error && typeof error === "object" && "providerReason" in error ? (error as { providerReason?: unknown }).providerReason : undefined,
         providerType: error && typeof error === "object" && "providerType" in error ? (error as { providerType?: unknown }).providerType : undefined,
+        providerParam: error && typeof error === "object" && "providerParam" in error ? (error as { providerParam?: unknown }).providerParam : undefined,
+        providerMessageCode: error && typeof error === "object" && "providerMessageCode" in error ? (error as { providerMessageCode?: unknown }).providerMessageCode : undefined,
         providerRequestId: error && typeof error === "object" && "providerRequestId" in error ? (error as { providerRequestId?: unknown }).providerRequestId : undefined,
         providerAttempt: error && typeof error === "object" && "providerAttempts" in error ? Number((error as { providerAttempts?: unknown }).providerAttempts) : undefined,
       }, console.error);
     }
     const response = jsonResponse({
       error: mapped.message,
-      errorCode: Object.hasOwn(responses, code) ? code : "AI_PROVIDER_ERROR",
+      errorCode: code,
+      ...(error && typeof error === "object" && "promptContextBudget" in error
+        ? { promptContextBudget: (error as { promptContextBudget?: unknown }).promptContextBudget } : {}),
+      ...(error && typeof error === "object" && "validationIssues" in error
+        ? { validationIssues: (error as { validationIssues?: unknown }).validationIssues } : {}),
     }, { status: mapped.status });
     if (error && typeof error === "object" && "retryAfterMs" in error) {
       const retryAfterMs = Number((error as { retryAfterMs?: unknown }).retryAfterMs);

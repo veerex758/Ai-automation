@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateWorkflow, repairRegistryStepInputs, extractJson, compactPlanningCatalog, MAX_REGISTRY_SYSTEM_PROMPT_BYTES } from "../lib/workflows/ai-workflow-generator.cjs";
+import { generateWorkflow, repairRegistryStepInputs, extractJson, compactPlanningCatalog, compactCapabilityIndex, selectedPlannerSchemaKeys } from "../lib/workflows/ai-workflow-generator.cjs";
 const validDefinition = { version: 1, edges: [], nodes: [{ id: "trigger-1", type: "trigger", title: "Start manually", description: "Start event", settings: { event: "manual" } }] };
 const env = { GEMINI_API_KEY: "test-secret", GEMINI_API_BASE_URL: "https://ai.example.test/v1", GEMINI_AI_MODEL: "gemini-test-model", NODE_ENV: "test" };
 const fakeFetch = (payload, status = 200) => async (_url, options) => {
@@ -557,9 +557,10 @@ test("real-estate prompt includes exact input contracts for each supported CRM",
     });
     const systemPrompt = requestBody.messages[0].content;
     assert.match(systemPrompt, /EXACT CRM INPUT CONTRACT/);
-    assert.match(systemPrompt, /Registered catalog \(all executable nodes, operations and schemas\)/);
+    assert.match(systemPrompt, /COMPLETE CAPABILITY INDEX/);
+    assert.match(systemPrompt, /SELECTED SCHEMA DETAILS/);
     assert.doesNotMatch(systemPrompt, /Selected CRM operation input schemas/);
-    assert.ok(systemPrompt.includes('"id":"' + provider + '"'));
+    assert.ok(systemPrompt.includes('["' + provider + '",'), "compact capability index must include the selected CRM node ID");
     assert.ok(systemPrompt.includes('"id":"search_contacts"'));
     assert.ok(systemPrompt.includes('"id":"execute"'));
     assert.ok(systemPrompt.includes('"additionalProperties":false'));
@@ -701,7 +702,8 @@ test("planner catalog compaction preserves every registered operation and valida
   assert.deepEqual(compact[0].actions[0].inputSchema.required, ["email"]);
   assert.equal(compact[0].actions[0].inputSchema.properties.email.format, "email");
   assert.equal(compact[0].actions[0].inputSchema.properties.email.maxLength, 254);
-  assert.equal(compact[0].triggers[0].outputSchema.properties.contactId.minLength, 1);
+  assert.equal(compact[0].triggers[0].outputSchema.properties.contactId.type, "string");
+  assert.equal(compact[0].triggers[0].outputSchema.properties.contactId.minLength, undefined);
   assert.equal(compact[0].triggers[0].inputSchema.properties.email.description, "Contact email");
   assert.equal("default" in compact[0].triggers[0].inputSchema.properties.email, false);
   assert.equal("title" in compact[0].actions[0].inputSchema, false);
@@ -710,31 +712,199 @@ test("planner catalog compaction preserves every registered operation and valida
   assert.equal("icon" in compact[0], false);
   assert.equal("auth" in compact[0], false);
   assert.ok(JSON.stringify(compact).length < JSON.stringify(catalog).length);
+
+  const noDescriptions = compactPlanningCatalog(catalog, { schemaDescriptionLimit: 0, operationDescriptionLimit: 80 });
+  assert.equal("description" in noDescriptions[0].triggers[0].inputSchema.properties.email, false);
+  assert.equal(noDescriptions[0].triggers[0].inputSchema.properties.email.format, "email");
+  assert.deepEqual(noDescriptions[0].actions.map((operation) => operation.id), ["search_contacts", "execute"]);
+  assert.ok(noDescriptions[0].actions[0].description.length <= 80);
 });
 
-test("registry planner refuses an over-budget context instead of truncating operations", async () => {
-  let called = false;
-  const largeCatalog = [{
-    id: "large",
-    name: "Large node",
-    triggers: [],
-    actions: [{
-      id: "all_fields",
-      name: "All fields",
-      description: "x".repeat(MAX_REGISTRY_SYSTEM_PROMPT_BYTES + 1000),
-      inputSchema: { type: "object", properties: { value: { type: "string" } } },
-      outputSchema: { type: "object", properties: { result: { type: "string" } } },
+test("shape-only planner compaction keeps every node, operation and input field contract", () => {
+  const catalog = [{
+    id: "multi",
+    name: "Multi integration",
+    triggers: [{
+      id: "on_event", name: "On event", description: "Long description",
+      inputSchema: { type: "object", required: ["event"], properties: {
+        event: { type: "string", enum: ["created", "updated"], minLength: 1, description: "Verbose" },
+        options: { type: "array", items: { type: "object", required: ["key"], properties: {
+          key: { type: "string", format: "email", maxLength: 254 },
+        } } },
+      } },
+      outputSchema: { type: "object", properties: { payload: { type: "object", properties: {
+        id: { type: "string" }, score: { type: "number" },
+      } } } },
     }],
+    actions: [
+      { id: "write", name: "Write", description: "Long description", inputSchema: {
+        type: "object", required: ["email"], additionalProperties: false,
+        properties: { email: { type: "string", format: "email", maxLength: 254 } },
+      } },
+      { id: "delete", name: "Delete", description: "Long description", inputSchema: {
+        type: "object", required: ["id"], properties: { id: { type: "string" } },
+      } },
+    ],
   }];
-  await assert.rejects(generateWorkflow({
-    prompt: "Build a workflow",
-    nodeCatalog: largeCatalog,
+  const compact = compactPlanningCatalog(catalog, {
+    schemaDescriptionLimit: 0, operationDescriptionLimit: 48, shapeOnly: true,
+  });
+  assert.deepEqual(compact.map((node) => node.id), ["multi"]);
+  assert.deepEqual(compact[0].triggers.map((op) => op.id), ["on_event"]);
+  assert.deepEqual(compact[0].actions.map((op) => op.id), ["write", "delete"]);
+  assert.deepEqual(compact[0].triggers[0].inputSchema.required, ["event"]);
+  assert.deepEqual(compact[0].triggers[0].inputSchema.properties.event.enum, ["created", "updated"]);
+  assert.equal(compact[0].triggers[0].inputSchema.properties.options.items.properties.key.format, "email");
+  assert.equal(compact[0].actions[0].inputSchema.additionalProperties, false);
+  assert.equal(compact[0].actions[0].inputSchema.properties.email.maxLength, undefined);
+  assert.equal(compact[0].triggers[0].outputSchema.properties.payload.properties.score.type, "number");
+});
+
+
+test("Business outcome planner keeps every registered capability and compacts unrelated schemas", async () => {
+  let called = false;
+  let capturedRequest;
+  const makeSchema = (field) => ({
+    type: "object",
+    required: [field],
+    properties: { [field]: { type: "string", minLength: 1, description: "Exact selected field" } },
+  });
+  const catalog = [
+    { id: "manual", name: "Manual", triggers: [{ id: "start", name: "Start", inputSchema: { type: "object", properties: {} } }], actions: [] },
+    { id: "webhooks", name: "Webhooks", triggers: [{ id: "receive_event", name: "Receive event", inputSchema: makeSchema("event") }], actions: [] },
+    { id: "gemini", name: "Gemini", triggers: [], actions: [{ id: "qualify_real_estate_lead", name: "Qualify lead", inputSchema: makeSchema("lead") }] },
+    { id: "if", name: "If", triggers: [], actions: [{ id: "evaluate", name: "Evaluate condition", inputSchema: makeSchema("value") }] },
+    { id: "email", name: "Email", triggers: [], actions: [{ id: "send_email", name: "Send email", inputSchema: makeSchema("to") }] },
+    { id: "whatsapp_business", name: "WhatsApp", triggers: [], actions: [{ id: "send_template", name: "Send template", inputSchema: makeSchema("template") }] },
+    { id: "pipedrive", name: "Pipedrive", triggers: [], actions: [
+      { id: "search_contacts", name: "Search contacts", inputSchema: makeSchema("email") },
+      { id: "execute", name: "Create contact", inputSchema: makeSchema("email") },
+    ] },
+    { id: "large", name: "Large node", triggers: [], actions: [{
+      id: "all_fields", name: "All fields", inputSchema: {
+        type: "object",
+        properties: Object.fromEntries(Array.from({ length: 5_000 }, (_, index) => [
+          "nonessential_field_" + String(index).padStart(4, "0") + "_with_long_name",
+          { type: "string", minLength: 1, maxLength: 256 },
+        ])),
+      },
+    }] },
+  ];
+  const selected = selectedPlannerSchemaKeys(catalog, "New property enquiry qualification", "real_estate", "pipedrive");
+  const compact = compactCapabilityIndex(catalog, selected);
+  const selectedWithWhatsApp = selectedPlannerSchemaKeys(
+    catalog,
+    "New property enquiry qualification with an approved WhatsApp template",
+    "real_estate",
+    "pipedrive",
+  );
+  const compactWithWhatsApp = compactCapabilityIndex(catalog, selectedWithWhatsApp);
+  assert.equal(compact.nodes.length, catalog.length);
+  assert.ok(compact.nodes.some((node) => node[0] === "large" && node[2].includes("all_fields")));
+  assert.ok(compact.schemaDetails.some((item) => item.nodeId === "pipedrive" && item.id === "execute"));
+  assert.ok(!compact.schemaDetails.some((item) => item.nodeId === "whatsapp_business" && item.id === "send_template"),
+    "unrequested WhatsApp must not consume selected schema context");
+  assert.ok(compactWithWhatsApp.schemaDetails.some((item) => item.nodeId === "whatsapp_business" && item.id === "send_template"),
+    "an explicit WhatsApp request must retrieve the approved-template schema");
+  assert.ok(!compact.schemaDetails.some((item) => item.nodeId === "large"));
+
+  const result = await generateWorkflow({
+    prompt: "Handle a new property enquiry and qualify it.",
+    nodeCatalog: catalog,
     mode: "registry",
-    env,
-    gatewayGenerateStructured: async () => {
+    starterType: "real_estate",
+    crmProvider: "pipedrive",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: ({ systemPrompt }) => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: Buffer.byteLength(systemPrompt, "utf8"),
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: systemPrompt.includes("COMPLETE CAPABILITY INDEX"),
+    }],
+    gatewayGenerateStructured: async (request) => {
       called = true;
-      return { parsed: { registrySteps: [], edges: [] }, modelUsed: "test", fallbackUsed: false };
+      capturedRequest = request;
+      return {
+        parsed: { registrySteps: [{ id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} }], edges: [] },
+        modelUsed: "test-model",
+        fallbackUsed: false,
+        usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
+      };
     },
-  }), /AI_CONTEXT_TOO_LARGE/);
-  assert.equal(called, false);
+  });
+  assert.equal(called, true);
+  assert.equal(capturedRequest.stage, "business_outcome");
+  assert.equal(capturedRequest.task, "workflow_generation");
+  assert.ok(Buffer.byteLength(capturedRequest.systemPrompt, "utf8") > 0);
+  assert.match(capturedRequest.systemPrompt, /all_fields/);
+  assert.match(capturedRequest.systemPrompt, /search_contacts/);
+  const capabilityIndexStart = capturedRequest.systemPrompt.lastIndexOf('{"nodes":');
+  assert.notEqual(capabilityIndexStart, -1, "planner prompt must include the complete capability index");
+  const dispatchedIndex = JSON.parse(capturedRequest.systemPrompt.slice(capabilityIndexStart));
+  assert.ok(dispatchedIndex.nodes.some((node) => node[0] === "whatsapp_business" && node[2].includes("send_template")),
+    "all registered operations remain discoverable in the capability index");
+  assert.ok(!dispatchedIndex.schemaDetails.some((item) => item.nodeId === "whatsapp_business" && item.id === "send_template"),
+    "a real-estate prompt without WhatsApp must not include the WhatsApp operation schema");
+  assert.doesNotMatch(capturedRequest.systemPrompt, /nonessential_field_0000_with_long_name/);
+  assert.equal(result.saved, false);
+  assert.equal(result.executed, false);
+});
+
+test("registry planning prompt falls back to a compact ID-only index without dropping registered operation IDs", async () => {
+  const nodeCatalog = Array.from({ length: 48 }, (_, i) => ({
+    id: "provider_" + i,
+    name: "Provider " + i,
+    triggers: [],
+    actions: Array.from({ length: 4 }, (_, j) => ({
+      id: "operation_" + i + "_" + j,
+      name: "Operation " + i + " " + j,
+      description: "Long non-enforcing provider description ".repeat(24),
+      inputSchema: {
+        type: "object",
+        properties: {
+          payload: { type: "string", description: "Large field description ".repeat(18) },
+        },
+        required: ["payload"],
+        additionalProperties: false,
+      },
+      outputSchema: { type: "object", properties: { result: { type: "string" } } },
+    })),
+  }));
+  let capturedSystemPrompt = "";
+  await generateWorkflow({
+    prompt: "Create a simple workflow using a registered action.",
+    nodeCatalog,
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    getRequestBudgets: ({ systemPrompt }) => [{
+      provider: "cloudflare",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      requestBytes: Buffer.byteLength(systemPrompt, "utf8"),
+      estimatedInputTokens: 100_000,
+      outputTokenBudget: 2200,
+      contextWindowTokens: 24_000,
+      maxSafeInputTokens: 17_000,
+      fitsContext: systemPrompt.includes("COMPLETE CAPABILITY INDEX"),
+    }],
+    gatewayGenerateStructured: async (request) => {
+      capturedSystemPrompt = request.systemPrompt;
+      return {
+        parsed: {
+          registrySteps: [{ id: "start", nodeId: "provider_0", operationId: "operation_0_0", kind: "action", input: { payload: "test" } }],
+          edges: [],
+        },
+        modelUsed: "test-model",
+        fallbackUsed: false,
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      };
+    },
+  });
+  assert.ok(new TextEncoder().encode(capturedSystemPrompt).length > 0);
+  assert.match(capturedSystemPrompt, /COMPLETE CAPABILITY INDEX/);
+  assert.match(capturedSystemPrompt, /operation_0_0/);
+  assert.match(capturedSystemPrompt, /operation_47_3/);
 });

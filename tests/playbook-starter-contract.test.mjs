@@ -25,3 +25,14 @@ test("Playbook panel headings explicitly reset inherited global letter spacing",
   assert.ok(headingRule, "Expected a local Playbook panel heading rule.");
   assert.match(headingRule, /letter-spacing:\s*normal/);
 });
+
+test("real-estate starter keeps WhatsApp optional and reports the exact missing contract parts", () => {
+  const requiredStart = playbookPage.indexOf("const requiredActionsPresent =");
+  const requiredEnd = playbookPage.indexOf(";", requiredStart);
+  assert.ok(requiredStart >= 0 && requiredEnd > requiredStart, "Expected a required-action contract block.");
+  const requiredBlock = playbookPage.slice(requiredStart, requiredEnd);
+  assert.doesNotMatch(requiredBlock, /whatsapp_business/);
+  assert.ok(playbookPage.includes("const optionalWhatsAppValid = whatsappSteps.length === 0"));
+  assert.ok(playbookPage.includes("const missingRequirements: string[] = []"));
+  assert.ok(playbookPage.includes("WhatsApp is optional"));
+});

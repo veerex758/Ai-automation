@@ -43,8 +43,10 @@ insert into public.marketplace_product_versions(id,product_id,version,artifact_p
 values('f5555555-5555-4555-8555-555555555555','e4444444-4444-4444-8444-444444444444','1.0.0','private/phase3.zip',repeat('b',64),'approved','a2222222-2222-4222-8222-222222222222')
 on conflict(id) do nothing;
 update public.marketplace_products set current_version_id='f5555555-5555-4555-8555-555555555555' where id='e4444444-4444-4444-8444-444444444444';
-insert into public.marketplace_financial_ledger(creator_id,entry_type,amount_minor,currency,memo)
-values('c2222222-2222-4222-8222-222222222222','creator_earning',3000,'USD','Phase 3 test balance');
+-- The statement below covers November 2026. Seed the earning inside that
+-- accounting period; the database test runner executes after month-end.
+insert into public.marketplace_financial_ledger(creator_id,entry_type,amount_minor,currency,memo,created_at)
+values('c2222222-2222-4222-8222-222222222222','creator_earning',3000,'USD','Phase 3 test balance','2026-11-15 12:00:00+00'::timestamptz);
 insert into public.marketplace_creator_payout_profiles(creator_id,provider,provider_account_ref,country_code,onboarding_status,tax_status,payouts_enabled,minimum_payout_minor)
 values('c2222222-2222-4222-8222-222222222222','mock','acct-test','NG','verified','complete',true,1000);
 

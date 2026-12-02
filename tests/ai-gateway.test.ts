@@ -11,15 +11,17 @@ import { retryDelayMs } from "../lib/ai/retry";
 import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
+import { measureSerializedAIRequest } from "../lib/ai/context-budget";
 import { AI_QUALITY_BENCHMARK_VERSION, AI_QUALITY_THRESHOLDS } from "../lib/ai/quality/policy";
 import { getAIQualityDatasetSha256 } from "../lib/ai/quality/benchmark-dataset";
+import { getQualificationSchedule } from "../lib/ai/quality/provider-scheduler";
 import type { AIModelQualification, AIModelQualityStore } from "../lib/ai/quality/types";
 
 const env = {
   NODE_ENV: "test",
   GEMINI_API_KEY: "test-gemini-secret",
-  GEMINI_AI_MODEL: "gemini-test-model",
-  GEMINI_FALLBACK_MODEL: "gemini-test-fallback",
+  GEMINI_AI_MODEL: "gemini-3.8-flash",
+  GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
 };
 
 const context = {
@@ -51,7 +53,7 @@ test("workflow generator delegates to the gateway without reading provider crede
           registrySteps: [{ id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} }],
           edges: [],
         },
-        modelUsed: "gemini-test-model",
+        modelUsed: "gemini-3.8-flash",
         fallbackUsed: false,
         usage: { inputTokens: 7, outputTokens: 4, totalTokens: 11 },
       };
@@ -59,7 +61,7 @@ test("workflow generator delegates to the gateway without reading provider crede
   });
 
   assert.equal(receivedTask, "workflow_generation");
-  assert.equal(result.providerModelUsed, "gemini-test-model");
+  assert.equal(result.providerModelUsed, "gemini-3.8-flash");
   assert.deepEqual(result.providerUsage, { inputTokens: 7, outputTokens: 4, totalTokens: 11 });
   assert.equal(result.saved, false);
   assert.equal(result.executed, false);
@@ -88,7 +90,7 @@ test("Gemini adapter implements structured generation and normalizes usage", asy
 
   assert.deepEqual(result.output, { registrySteps: [{ id: "start" }], edges: [] });
   assert.equal(result.provider, "gemini");
-  assert.equal(result.model, "gemini-test-model");
+  assert.equal(result.model, "gemini-3.8-flash");
   assert.equal(result.requestId, "gemini-test-request");
   assert.equal(requestOperationId, context.operationId);
   assert.deepEqual(result.usage, { inputTokens: 11, outputTokens: 9, totalTokens: 20 });
@@ -183,6 +185,35 @@ test("Gemini adapter supports tool calls without executing them", async () => {
   assert.deepEqual(result.output.toolCalls[0].arguments, { limit: 5 });
 });
 
+
+test("provider-specific 400 parameters are classified for safe alternate routing", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: {
+        message: "Unsupported parameter: response_format",
+        type: "invalid_request_error",
+        param: "response_format",
+      },
+    }), { status: 400, headers: { "x-request-id": "groq-unsupported-param-1" } }),
+  });
+  let attempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  await assert.rejects(
+    provider.generateStructured(
+      { prompt: "Return JSON." },
+      { ...context, onProviderAttempt: (value) => { attempt = value; } },
+    ),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_INVALID_REQUEST" &&
+      error.providerParam === "response_format" &&
+      error.providerMessageCategory === "unsupported_parameter",
+  );
+  assert.equal(attempt?.providerParam, "response_format");
+  assert.equal(attempt?.providerMessageCategory, "unsupported_parameter");
+  assert.equal(attempt?.providerType, "invalid_request_error");
+  assert.equal(attempt?.providerRequestId, "groq-unsupported-param-1");
+});
+
 test("provider HTTP errors are standardized and preserve safe retry metadata", async () => {
   const provider = createGeminiProvider({
     env,
@@ -240,8 +271,8 @@ test("default routing prefers configured Gemini and retains Groq as an alternate
   const registry = createDefaultAIProviderRegistry(env);
   const route = routeAIRequest("workflow_generation", registry, env);
   assert.equal(route.provider.id, "gemini");
-  assert.equal(route.primaryModel, "gemini-test-model");
-  assert.deepEqual(route.fallbackModels, ["gemini-test-fallback"]);
+  assert.equal(route.primaryModel, "gemini-3.8-flash");
+  assert.deepEqual(route.fallbackModels, ["gemini-3.5-flash-lite"]);
   assert.deepEqual(registry.list().map((provider) => provider.id), ["gemini", "groq", "cloudflare"]);
 });
 
@@ -352,7 +383,7 @@ test("one Gemini 503 attempt falls back to qualified Groq on the same logical op
     evaluatedAt: new Date().toISOString(),
   });
   const qualifications = [
-    qualify("gemini", "gemini-test-model", goodMetrics),
+    qualify("gemini", "gemini-3.8-flash", goodMetrics),
     qualify("groq", "openai/gpt-oss-120b", fallbackMetrics),
   ];
   const qualityStore: AIModelQualityStore = {
@@ -445,14 +476,14 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
   registry.register(createGeminiProvider({
     env: {
       ...env,
-      GEMINI_AI_MODEL: "primary-model",
-      GEMINI_FALLBACK_MODEL: "fallback-model",
+      GEMINI_AI_MODEL: "gemini-3.8-flash",
+      GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
     },
     fetchImpl: async (_input, init) => {
       const request = JSON.parse(String(init?.body)) as { model: string };
       calls.push(request.model);
       operationIds.push(String((init?.headers as Record<string, string>)["X-Rexnora-Operation-Id"]));
-      if (request.model === "primary-model") {
+      if (request.model === "gemini-3.8-flash") {
         return new Response(JSON.stringify({ error: { status: "UNAVAILABLE" } }), { status: 503 });
       }
       return new Response(JSON.stringify({
@@ -461,12 +492,12 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
       }), { status: 200 });
     },
   }));
+  const circuitStore = new InMemoryCircuitBreakerStore();
   const gateway = createAIGateway(registry, {
     ...env,
-    GEMINI_AI_MODEL: "primary-model",
-    GEMINI_FALLBACK_MODEL: "fallback-model",
-    AI_CIRCUIT_FAILURE_THRESHOLD: "4",
-  });
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
+    GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
+  }, circuitStore);
   const budget = { remainingProviderAttempts: 5, totalProviderAttempts: 0, deadlineAt: Date.now() + 15_000 };
   const result = await gateway.generateStructured(
     { prompt: "Return a JSON object." },
@@ -480,14 +511,17 @@ test("gateway retries transient overloads, then uses the approved Gemini model f
     },
   );
 
-  assert.deepEqual(calls, ["primary-model", "primary-model", "primary-model", "fallback-model"]);
+  assert.deepEqual(calls, ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
   assert.deepEqual(operationIds, Array(4).fill(context.operationId));
   assert.equal(result.fallbackUsed, true);
-  assert.equal(result.model, "fallback-model");
+  assert.equal(result.model, "gemini-3.5-flash-lite");
   assert.equal(result.usage.totalTokens, 7);
   assert.equal(budget.totalProviderAttempts, 4);
   assert.equal(budget.remainingProviderAttempts, 1);
   assert.equal(attemptEvents.at(-1)?.fallbackUsed, true);
+  const afterFallback = await circuitStore.acquire("gemini", DEFAULT_CIRCUIT_POLICY);
+  assert.equal(afterFallback.allowed, false,
+    "the one same-request fallback must not close the circuit for subsequent requests");
 });
 
 test("gateway never uses the Gemini model fallback after a rate-limit response", async () => {
@@ -497,8 +531,8 @@ test("gateway never uses the Gemini model fallback after a rate-limit response",
   registry.register(createGeminiProvider({
     env: {
       ...env,
-      GEMINI_AI_MODEL: "primary-model",
-      GEMINI_FALLBACK_MODEL: "fallback-model",
+      GEMINI_AI_MODEL: "gemini-3.8-flash",
+      GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
     },
     fetchImpl: async (_input, init) => {
       const request = JSON.parse(String(init?.body)) as { model: string };
@@ -511,8 +545,8 @@ test("gateway never uses the Gemini model fallback after a rate-limit response",
   }));
   const gateway = createAIGateway(registry, {
     ...env,
-    GEMINI_AI_MODEL: "primary-model",
-    GEMINI_FALLBACK_MODEL: "fallback-model",
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
+    GEMINI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
   });
   await assert.rejects(
     gateway.generateText(
@@ -526,7 +560,7 @@ test("gateway never uses the Gemini model fallback after a rate-limit response",
     (error: unknown) => error instanceof AIProviderError &&
       error.code === "AI_RATE_LIMITED" && error.providerAttempts === 2,
   );
-  assert.deepEqual(calls, ["primary-model", "primary-model"]);
+  assert.deepEqual(calls, ["gemini-3.8-flash", "gemini-3.8-flash"]);
   assert.deepEqual(attemptNumbers, [1, 2]);
 });
 
@@ -775,8 +809,8 @@ test("long Retry-After prevents same-provider model fallback and routes to Groq"
   let geminiCalls = 0;
   const providerEnv = {
     ...env,
-    GEMINI_AI_MODEL: "gemini-primary",
-    GEMINI_FALLBACK_MODEL: "gemini-secondary",
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
+    GEMINI_FALLBACK_MODEL: "gemini-3.5-flash",
   };
   const registry = new AIProviderRegistry();
   registry.register(createGeminiProvider({
@@ -843,7 +877,7 @@ test("gateway retries provider timeouts within the shared deadline, then fails o
   const timeoutEnv = {
     NODE_ENV: "test",
     GEMINI_API_KEY: "test-gemini-secret",
-    GEMINI_AI_MODEL: "gemini-timeout-primary",
+    GEMINI_AI_MODEL: "gemini-3.8-flash",
     AI_CIRCUIT_FAILURE_THRESHOLD: "5",
   };
   const groqEnv = { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret" };
@@ -1096,6 +1130,121 @@ test("gateway fails over from malformed Gemini structured JSON to validated Groq
 });
 
 
+
+test("workspace-scoped in-memory circuits do not cross-contaminate BYOK credentials", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const policy = { ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 };
+  await store.record("cloudflare", {
+    success: false, statusCode: 429, retryAfterMs: 60_000, probe: false, policy,
+  }, "11111111-1111-4111-8111-111111111111");
+
+  const affectedWorkspace = await store.acquire(
+    "cloudflare", policy, "11111111-1111-4111-8111-111111111111",
+  );
+  const otherWorkspace = await store.acquire(
+    "cloudflare", policy, "22222222-2222-4222-8222-222222222222",
+  );
+  const platform = await store.acquire("cloudflare", policy, "platform");
+
+  assert.equal(affectedWorkspace.allowed, false);
+  assert.equal(affectedWorkspace.state, "open");
+  assert.equal(otherWorkspace.allowed, true);
+  assert.equal(otherWorkspace.state, "closed");
+  assert.equal(platform.allowed, true);
+  assert.equal(platform.state, "closed");
+});
+
+test("provider 2xx output-quality failures do not poison the infrastructure circuit", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const policy = { ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 };
+  const storeFailure = await store.record("groq", {
+    success: true, statusCode: 200, probe: false, policy,
+  }, "platform");
+  assert.equal(storeFailure.state, "closed");
+  assert.equal(storeFailure.consecutiveFailures, 0);
+});
+
+
+test("HTTP 200 malformed structured output does not open the provider availability circuit", async () => {
+  const store = new InMemoryCircuitBreakerStore();
+  const registry = new AIProviderRegistry();
+  registry.register(createGeminiProvider({
+    env,
+    fetchImpl: fakeFetch({
+      choices: [{ message: { content: "not-json" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 },
+    }),
+  }));
+  const gateway = createAIGateway(registry, env, store);
+  await assert.rejects(
+    gateway.generateStructured({ prompt: "Return JSON." }, { ...context, task: "workflow_generation" }),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_INVALID_JSON",
+  );
+  const admission = await store.acquire("gemini", DEFAULT_CIRCUIT_POLICY);
+  assert.equal(admission.allowed, true);
+  assert.equal(admission.state, "closed");
+  assert.equal(admission.consecutiveFailures, 0);
+});
+
+
+test("Cloudflare gets one bounded 12-second attempt and leaves deadline for qualified failover", async () => {
+  let cloudflareCalls = 0;
+  let cloudflareTimeoutMs: number | undefined;
+  let groqCalls = 0;
+  const registry = new AIProviderRegistry();
+  const cloudflare = createCloudflareProvider({
+    env: { NODE_ENV: "test", CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "test", CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+    fetchImpl: async () => {
+      cloudflareCalls += 1;
+      throw new Error("ECONNRESET");
+    },
+  });
+  const groq = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: fakeFetch({ choices: [{ message: { content: '{"registrySteps":[{"id":"start","nodeId":"manual","operationId":"start","kind":"trigger","input":{}}],"edges":[]}' }, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 4, total_tokens: 8 } }),
+  });
+  const wrappedGroq = {
+    ...groq,
+    async generateStructured<T>(
+      input: import("../lib/ai/types").AIStructuredRequest<T>,
+      ctx: import("../lib/ai/types").AIRequestContext,
+    ): Promise<import("../lib/ai/types").AIResult<T>> {
+      groqCalls += 1;
+      return groq.generateStructured<T>(input, ctx);
+    },
+  };
+  registry.register({
+    ...cloudflare,
+    async generateStructured<T>(
+      input: import("../lib/ai/types").AIStructuredRequest<T>,
+      ctx: import("../lib/ai/types").AIRequestContext,
+    ): Promise<import("../lib/ai/types").AIResult<T>> {
+      cloudflareTimeoutMs = ctx.timeoutMs;
+      return cloudflare.generateStructured<T>(input, ctx);
+    },
+  });
+  registry.register(wrappedGroq);
+  const rows = qualifiedProviderRows([
+    { provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+    { provider: "groq", model: "openai/gpt-oss-120b" },
+  ]);
+  const gateway = createAIGateway(registry, {
+    NODE_ENV: "test", AI_PRIMARY_PROVIDER: "cloudflare", AI_FAILOVER_ORDER: "groq",
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "test",
+    GROQ_API_KEY: "test", AI_CIRCUIT_FAILURE_THRESHOLD: "5",
+  }, new InMemoryCircuitBreakerStore(), providerQualityStore(rows));
+  const started = Date.now();
+  const result = await gateway.generateStructured(
+    { systemPrompt: "Return JSON.", prompt: "Start manually.", maxOutputTokens: 100 },
+    { ...context, timeoutMs: 20_000, stage: "business_outcome", attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 20_000 } },
+  );
+  assert.equal(cloudflareCalls, 1);
+  assert.equal(cloudflareTimeoutMs, 12_000);
+  assert.equal(groqCalls, 1);
+  assert.equal(result.provider, "groq");
+  assert.ok(Date.now() - started < 15_000);
+});
+
 test("rolling circuit failure rate opens only the affected provider and a successful probe restores it", async () => {
   const store = new InMemoryCircuitBreakerStore();
   const policy = {
@@ -1207,6 +1356,79 @@ test("workspace primary selection and fallback ordering are respected when fallb
 });
 
 
+
+test("Groq GPT-OSS structured output uses prompt-constrained JSON and strict local validation", async () => {
+  let sent: Record<string, unknown> | undefined;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async (_url, init) => {
+      sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return fakeFetch({
+        choices: [{ message: { content: '{"registrySteps":[{"id":"start","nodeId":"manual","operationId":"start","kind":"trigger","input":{}}],"edges":[]}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+      })();
+    },
+  });
+  const result = await provider.generateStructured({
+    systemPrompt: "Return a registry workflow plan.",
+    prompt: "Start manually.",
+    maxOutputTokens: 300,
+    validate: (value) => {
+      assert.equal(typeof value, "object");
+      return value;
+    },
+  }, context);
+  assert.equal(sent?.temperature, 0.6);
+  assert.deepEqual(sent?.response_format, { type: "json_object" });
+  assert.equal(sent?.include_reasoning, false);
+  assert.equal(sent?.reasoning_effort, "medium");
+  assert.equal(sent?.reasoning_format, undefined);
+  const messages = sent?.messages as Array<{ role: string; content: string }>;
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].role, "user");
+  assert.match(messages[0].content, /Return a registry workflow plan/);
+  assert.match(messages[0].content, /Start manually/);
+  assert.match(messages[0].content, /exactly one valid JSON object/i);
+  assert.equal(result.output && typeof result.output, "object");
+});
+
+test("provider error classifier preserves exact normalized reasoning-format requirements", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: {
+        message: "reasoning_format must be hidden or parsed when response_format is json_object.",
+        type: "invalid_request_error",
+        param: "reasoning_format",
+      },
+    }), { status: 400, headers: { "x-request-id": "groq-response-format-400" } }),
+  });
+  await assert.rejects(
+    provider.generateStructured({ systemPrompt: "Return JSON.", prompt: "Create a plan." }, context),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_INVALID_REQUEST" &&
+      error.providerParam === "reasoning_format" &&
+      error.providerMessageCode === "unsupported_reasoning_format" &&
+      error.providerMessageCategory === "unsupported_parameter" &&
+      error.providerRequestId === "groq-response-format-400",
+  );
+});
+
+test("Groq GPT-OSS structured output failures expose invalid schema reason separately from request fields", async () => {
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      error: { message: "Invalid JSON schema: all object fields must be listed in required." , type: "invalid_request_error" },
+    }), { status: 400 }),
+  });
+  await assert.rejects(
+    provider.generateStructured({ systemPrompt: "Return JSON.", prompt: "Create a plan." }, context),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.providerMessageCode === "invalid_json_schema" &&
+      error.providerMessageCategory === "structured_output_rejected",
+  );
+});
+
 test("Groq HTTP 413 is classified as a payload-size error, not invalid configuration", async () => {
   const provider = createGroqProvider({
     env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
@@ -1312,7 +1534,7 @@ test("413 falls back only to a qualified alternate model whose known context can
   );
   const result = await gateway.generateStructured(
     { systemPrompt: "Plan a safe workflow using the registered operation catalog.", prompt: "Start manually.", maxOutputTokens: 100 },
-    { ...context, attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
+    { ...context, stage: "business_outcome", attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
   );
   assert.equal(groqCalls, 1);
   assert.equal(cloudflareCalls, 1);
@@ -1323,7 +1545,13 @@ test("413 falls back only to a qualified alternate model whose known context can
 test("413 does not fan out when the alternate model's known context cannot fit the request", async () => {
   let groqCalls = 0;
   let cloudflareCalls = 0;
-  const groqEnv = { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" };
+  // This request fits Groq's conservative context budget but not Cloudflare's;
+  // the simulated upstream 413 must not fan out to the undersized alternate.
+  const groqEnv = {
+    NODE_ENV: "test",
+    GROQ_API_KEY: "test-groq-secret",
+    GROQ_AI_MODEL: "openai/gpt-oss-120b",
+  };
   const cloudflareEnv = {
     NODE_ENV: "test",
     CLOUDFLARE_ACCOUNT_ID: "b".repeat(32),
@@ -1367,11 +1595,371 @@ test("413 does not fan out when the alternate model's known context cannot fit t
   );
   await assert.rejects(
     gateway.generateStructured(
-      { systemPrompt: "x".repeat(25_000), prompt: "Start manually.", maxOutputTokens: 2_200 },
+      { systemPrompt: "x".repeat(60_000), prompt: "Start manually.", maxOutputTokens: 2_200 },
       { ...context, attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt: Date.now() + 10_000 } },
     ),
     (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE",
   );
   assert.equal(groqCalls, 1);
   assert.equal(cloudflareCalls, 0);
+});
+
+test("provider measures the exact serialized body and blocks over-budget requests before network dispatch", async () => {
+  let networkCalls = 0;
+  let attempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  const model = "openai/gpt-oss-120b";
+  const systemPrompt = "Keep the complete workflow capability index.";
+  const prompt = "x".repeat(400_000);
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: model },
+    fetchImpl: async () => {
+      networkCalls += 1;
+      return fakeFetch({ choices: [{ message: { content: "{}" } }] })();
+    },
+  });
+  await assert.rejects(
+    provider.generateStructured(
+      { systemPrompt, prompt, maxOutputTokens: 2_200 },
+      { ...context, stage: "business_outcome", onProviderAttempt: (event) => { attempt = event; } },
+    ),
+    (error: unknown) => error instanceof AIProviderError &&
+      error.code === "AI_REQUEST_TOO_LARGE" && error.providerStatus === 413,
+  );
+  const exactBody = JSON.stringify({
+    model,
+    temperature: 0.6,
+    max_completion_tokens: 2_200,
+    response_format: { type: "json_object" },
+    include_reasoning: false,
+    reasoning_effort: "medium",
+    messages: [{
+      role: "user",
+      content: systemPrompt + "\n\nReturn exactly one valid JSON object. Do not include markdown fences, reasoning text, or commentary outside the JSON object.\n\n" + prompt,
+    }],
+  });
+  const exactBudget = measureSerializedAIRequest("groq", model, exactBody, 2_200);
+  assert.equal(networkCalls, 0);
+  assert.equal(attempt?.stage, "business_outcome");
+  assert.equal(attempt?.requestBytes, new TextEncoder().encode(exactBody).length);
+  assert.equal(attempt?.requestBytes, exactBudget.requestBytes);
+  assert.ok((attempt?.estimatedInputTokens ?? 0) > (attempt?.maxSafeInputTokens ?? Number.POSITIVE_INFINITY));
+  assert.equal(attempt?.errorCode, "AI_REQUEST_TOO_LARGE");
+});
+
+test("provider success telemetry includes exact request size, token estimate and stage", async () => {
+  let attempt: import("../lib/ai/types").AIProviderAttempt | undefined;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async (_url, init) => {
+      const body = String(init?.body);
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+      }), { status: 200, headers: { "Content-Type": "application/json", "content-length": String(new TextEncoder().encode(body).length) } });
+    },
+  });
+  await provider.generateStructured(
+    { systemPrompt: "A compact prompt.", prompt: "Business outcome.", maxOutputTokens: 100 },
+    { ...context, stage: "business_outcome", onProviderAttempt: (event) => { attempt = event; } },
+  );
+  assert.equal(attempt?.stage, "business_outcome");
+  assert.ok((attempt?.requestBytes ?? 0) > 0);
+  assert.ok((attempt?.estimatedInputTokens ?? 0) > 0);
+  assert.equal(attempt?.contextWindowTokens, 131_072);
+  assert.ok((attempt?.maxSafeInputTokens ?? 0) < 131_072);
+});
+
+test("Groq GPT-OSS keeps JSON Object Mode and omits unsupported reasoning_format", async () => {
+  let requestBody: Record<string, unknown> | undefined;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"registrySteps":[],"edges":[]}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const result = await provider.generateStructured({ prompt: "Return JSON." }, context);
+  assert.deepEqual(result.output, { registrySteps: [], edges: [] });
+  assert.deepEqual(requestBody?.response_format, { type: "json_object" });
+  assert.equal(requestBody?.include_reasoning, false);
+  assert.equal(requestBody?.reasoning_effort, "medium");
+  assert.equal(requestBody?.reasoning_format, undefined);
+  assert.equal(requestBody?.temperature, 0.6);
+  assert.equal(requestBody?.max_completion_tokens, 4096);
+  const messages = requestBody?.messages as Array<{ role: string; content: string }>;
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].role, "user");
+  assert.match(messages[0].content, /Return exactly one valid JSON object/);
+});
+
+test("Groq retries one immediately retryable 429 once and then recovers", async () => {
+  let calls = 0;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return new Response(JSON.stringify({ error: { message: "rate limited", type: "rate_limit_error" } }), {
+        status: 429, headers: { "Retry-After": "0", "Content-Type": "application/json" },
+      });
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 9, completion_tokens: 2, total_tokens: 11 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const registry = new AIProviderRegistry();
+  registry.register(provider);
+  const gateway = createAIGateway(registry, {
+    NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b",
+    AI_PRIMARY_PROVIDER: "groq", AI_FAILOVER_ORDER: "",
+  }, new InMemoryCircuitBreakerStore());
+  const deadlineAt = Date.now() + 5_000;
+  const result = await gateway.generateStructured({ prompt: "Return JSON.", maxOutputTokens: 100 }, {
+    ...context,
+    attemptBudget: { remainingProviderAttempts: 3, totalProviderAttempts: 0, maxProviderAttempts: 3, maxAttemptsPerProvider: 2, deadlineAt },
+    deadlineAt,
+  });
+  assert.deepEqual(result.output, { ok: true });
+  assert.equal(calls, 2);
+});
+
+test("Groq does not sleep through a long Retry-After or issue repeated 429 requests", async () => {
+  let calls = 0;
+  const provider = createGroqProvider({
+    env: { NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b" },
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "rate limited", type: "rate_limit_error" } }), {
+        status: 429, headers: { "Retry-After": "5", "Content-Type": "application/json" },
+      });
+    },
+  });
+  const registry = new AIProviderRegistry();
+  registry.register(provider);
+  const gateway = createAIGateway(registry, {
+    NODE_ENV: "test", GROQ_API_KEY: "test-groq-secret", GROQ_AI_MODEL: "openai/gpt-oss-120b",
+    AI_PRIMARY_PROVIDER: "groq", AI_FAILOVER_ORDER: "",
+  }, new InMemoryCircuitBreakerStore());
+  const deadlineAt = Date.now() + 5_000;
+  await assert.rejects(gateway.generateText({ prompt: "Test." }, {
+    ...context,
+    attemptBudget: { remainingProviderAttempts: 3, totalProviderAttempts: 0, maxProviderAttempts: 3, maxAttemptsPerProvider: 2, deadlineAt },
+    deadlineAt,
+  }), (error: unknown) => error instanceof AIProviderError && error.code === "AI_RATE_LIMITED");
+  assert.equal(calls, 1);
+});
+
+test("Cloudflare rejects an oversized business-outcome prompt before network I/O", async () => {
+  let calls = 0;
+  const diagnostics: Array<{ status?: number; errorCode?: string }> = [];
+  const provider = createCloudflareProvider({
+    env: {
+      NODE_ENV: "test",
+      CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+      CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+      CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    },
+    fetchImpl: async () => {
+      calls += 1;
+      return fakeFetch({ choices: [{ message: { content: '{"ok":true}' } }] })();
+    },
+  });
+  await assert.rejects(provider.generateStructured({
+    systemPrompt: "x".repeat(100_000), prompt: "Create the workflow.", maxOutputTokens: 1_000,
+  }, {
+    ...context,
+    onProviderAttempt: (attempt) => diagnostics.push({ status: attempt.status, errorCode: attempt.errorCode }),
+  }), (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE");
+  assert.equal(calls, 0);
+  assert.deepEqual(diagnostics, [{ status: 413, errorCode: "AI_REQUEST_TOO_LARGE" }]);
+});
+
+test("Cloudflare HTTP 413 is not retried against the same oversized request", async () => {
+  let calls = 0;
+  const cloudflareEnv = {
+    NODE_ENV: "test",
+    CLOUDFLARE_ACCOUNT_ID: "c".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test-cloudflare-token",
+    CLOUDFLARE_AI_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  };
+  const registry = new AIProviderRegistry();
+  registry.register(createCloudflareProvider({
+    env: cloudflareEnv,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "request body too large" } }), {
+        status: 413, headers: { "Content-Type": "application/json" },
+      });
+    },
+  }));
+  const gateway = createAIGateway(registry, {
+    ...cloudflareEnv,
+    AI_PRIMARY_PROVIDER: "cloudflare",
+    AI_FAILOVER_ORDER: "",
+    AI_AUTO_FALLBACK_ENABLED: "false",
+  }, new InMemoryCircuitBreakerStore());
+  const deadlineAt = Date.now() + 5_000;
+  await assert.rejects(
+    gateway.generateStructured(
+      { systemPrompt: "Compact business outcome planner.", prompt: "Create a safe two-step plan.", maxOutputTokens: 100 },
+      {
+        ...context,
+        stage: "business_outcome",
+        attemptBudget: {
+          remainingProviderAttempts: 3, totalProviderAttempts: 0,
+          maxProviderAttempts: 3, maxAttemptsPerProvider: 3, deadlineAt,
+        },
+        deadlineAt,
+      },
+    ),
+    (error: unknown) => error instanceof AIProviderError && error.code === "AI_REQUEST_TOO_LARGE",
+  );
+  assert.equal(calls, 1);
+});
+
+
+test("qualification scheduler applies provider-specific pacing independently from context budgets", () => {
+  const groq = getQualificationSchedule("groq", [], [], {});
+  const cloudflare = getQualificationSchedule("cloudflare", [], [], {});
+  const gemini = getQualificationSchedule("gemini", [], [], {});
+
+  assert.equal(groq.minimumIntervalMs, 2_500);
+  assert.equal(groq.delayMs, 2_500);
+  assert.equal(cloudflare.minimumIntervalMs, 1_000);
+  assert.equal(cloudflare.delayMs, 1_000);
+  assert.equal(gemini.minimumIntervalMs, 500);
+  assert.equal(gemini.delayMs, 500);
+});
+
+test("qualification scheduler honors Retry-After even when it exceeds normal inline retry budgets", () => {
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 75_000 },
+  ], [], {});
+
+  assert.equal(schedule.retryAfterMs, 75_000);
+  assert.equal(schedule.rateLimitStreak, 1);
+  assert.equal(schedule.delayMs, 75_000);
+});
+
+test("qualification scheduler exponentially backs off repeated 429s and caps the wait", () => {
+  const twoRateLimits = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+  ], [], {});
+  assert.equal(twoRateLimits.rateLimitStreak, 2);
+  assert.equal(twoRateLimits.delayMs, 60_000);
+
+  const repeated = getQualificationSchedule("groq", Array.from({ length: 8 }, () => ({
+    status: 429, errorCode: "AI_RATE_LIMITED",
+  })), [], {});
+  assert.equal(repeated.delayMs, 120_000);
+});
+
+test("qualification scheduler resets a 429 streak after a different provider failure", () => {
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+    { status: 200, errorCode: "AI_UNSAFE_WORKFLOW" },
+    { status: 429, errorCode: "AI_RATE_LIMITED" },
+  ], [], {});
+  assert.equal(schedule.rateLimitStreak, 1);
+  assert.equal(schedule.delayMs, 30_000);
+});
+
+test("qualification scheduler accepts bounded provider-specific interval and 429 backoff overrides", () => {
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 4_000 },
+  ], [], {
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "5000",
+    AI_QUALIFICATION_GROQ_429_BACKOFF_MS: "7000",
+  });
+
+  assert.equal(schedule.minimumIntervalMs, 5_000);
+  assert.equal(schedule.retryAfterMs, 4_000);
+  assert.equal(schedule.delayMs, 7_000);
+});
+
+
+test("qualification scheduler observes rolling token and request usage separately from context capacity", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const usage = [0, 1, 2, 3].map((index) => ({
+    observedAt: new Date(now - 59_000 + index * 100).toISOString(),
+    inputTokens: 14_000,
+    outputTokens: 1_000,
+    requests: 1,
+  }));
+  const schedule = getQualificationSchedule("groq", [], usage, {
+    AI_QUALIFICATION_GROQ_SOFT_TOKENS_PER_MINUTE: "60000",
+    AI_QUALIFICATION_GROQ_SOFT_REQUESTS_PER_MINUTE: "4",
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "0",
+  }, now);
+
+  assert.equal(schedule.observedTokensLastMinute, 60_000);
+  assert.equal(schedule.observedRequestsLastMinute, 4);
+  assert.equal(schedule.projectedTokensNextRequest, 15_000);
+  assert.equal(schedule.quotaWaitMs, 1_000);
+  assert.equal(schedule.delayMs, 1_000);
+});
+
+test("a later successful provider attempt clears the recent 429 streak but keeps its token usage", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const attempts = [
+    {
+      observedAt: new Date(now - 2_000).toISOString(),
+      inputTokens: 18_000, outputTokens: 2_000, requests: 1,
+      status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 75_000,
+    },
+    {
+      observedAt: new Date(now - 1_000).toISOString(),
+      inputTokens: 12_000, outputTokens: 1_000, requests: 1,
+      status: 200,
+    },
+  ];
+  const schedule = getQualificationSchedule("groq", [
+    { status: 429, errorCode: "AI_RATE_LIMITED", retryAfterMs: 75_000 },
+  ], attempts, {}, now);
+
+  assert.equal(schedule.rateLimitStreak, 0);
+  assert.equal(schedule.retryAfterMs, 0);
+  assert.equal(schedule.observedTokensLastMinute, 33_000);
+  assert.equal(schedule.observedRequestsLastMinute, 2);
+  assert.equal(schedule.delayMs, 2_500);
+});
+
+test("qualification scheduler blocks a single observed request above the configured soft TPM", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const schedule = getQualificationSchedule("groq", [], [{
+    observedAt: new Date(now - 1_000).toISOString(),
+    inputTokens: 70_000,
+    outputTokens: 2_000,
+    requests: 1,
+    status: 200,
+  }], {
+    AI_QUALIFICATION_GROQ_SOFT_TOKENS_PER_MINUTE: "60000",
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "0",
+  }, now);
+
+  assert.equal(schedule.requestExceedsSoftTokenLimit, true);
+  assert.equal(schedule.projectedTokensNextRequest, 72_000);
+  assert.equal(schedule.quotaWaitMs, 0);
+});
+
+test("qualification scheduler allows another request when rolling usage is under both soft caps", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const usage = [{
+    observedAt: new Date(now - 20_000).toISOString(),
+    inputTokens: 10_000,
+    outputTokens: 2_000,
+    requests: 1,
+  }];
+  const schedule = getQualificationSchedule("groq", [], usage, {
+    AI_QUALIFICATION_GROQ_SOFT_TOKENS_PER_MINUTE: "60000",
+    AI_QUALIFICATION_GROQ_SOFT_REQUESTS_PER_MINUTE: "4",
+    AI_QUALIFICATION_GROQ_MIN_INTERVAL_MS: "0",
+  }, now);
+
+  assert.equal(schedule.quotaWaitMs, 0);
+  assert.equal(schedule.delayMs, 0);
 });

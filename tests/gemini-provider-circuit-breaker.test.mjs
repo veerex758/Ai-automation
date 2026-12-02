@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 const baseMigration = readFileSync(new URL("../supabase/migrations/20261128093949_rexnora_gemini_provider_circuit_breaker.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261128141608_rexnora_multi_provider_ai_circuit_breaker.sql", import.meta.url), "utf8");
 const gateway = readFileSync(new URL("../lib/ai/gateway.ts", import.meta.url), "utf8");
+const workspaceGateway = readFileSync(new URL("../lib/ai/workspace-gateway.ts", import.meta.url), "utf8");
+const scopedMigration = readFileSync(new URL("../supabase/migrations/20261130153000_rexnora_workspace_scoped_ai_provider_circuits.sql", import.meta.url), "utf8");
 const store = readFileSync(new URL("../lib/ai/circuit-breaker.ts", import.meta.url), "utf8");
 const route = readFileSync(new URL("../app/api/ai/generate-workflow/route.ts", import.meta.url), "utf8");
 
@@ -18,7 +20,10 @@ test("shared circuit state is persisted independently for every platform AI prov
   assert.match(migration, /on private\.ai_provider_circuit_events\(provider, occurred_at desc\)/);
   assert.match(migration, /alter table private\.ai_provider_circuit_events enable row level security/);
   assert.match(store, /class SupabaseCircuitBreakerStore/);
-  assert.match(gateway, /new SupabaseCircuitBreakerStore\(\)/);
+  assert.match(workspaceGateway, /new SupabaseCircuitBreakerStore\(circuitScopeKey\)/);
+  assert.match(gateway, /new SupabaseCircuitBreakerStore\(circuitScopeKey\)/);
+  assert.match(scopedMigration, /primary key \(scope_key, provider\)/i);
+  assert.match(scopedMigration, /p_scope_key/);
   assert.match(gateway, /new InMemoryCircuitBreakerStore\(\)/);
 });
 

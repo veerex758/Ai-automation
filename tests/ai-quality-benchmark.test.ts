@@ -65,3 +65,32 @@ test("benchmark migration restricts table and RPC access to service_role", () =>
   assert.match(sql, /grant execute on function public\.record_ai_model_evaluation\(jsonb\) to service_role/i);
   assert.match(sql, /grant execute on function public\.list_eligible_ai_models\(text,text\) to service_role/i);
 });
+
+test("workflow-generation benchmark cases match the registered webhook and email input contracts", () => {
+  const benchmarkCase = getAIQualityCases("workflow_generation")[0];
+  const expected = benchmarkCase.expected as {
+    registrySteps: Array<{ id: string; nodeId: string; operationId: string; kind: string; input: Record<string, unknown> }>;
+    edges: Array<{ id: string; source: string; target: string; label: string }>;
+  };
+  const trigger = expected.registrySteps[0];
+  const email = expected.registrySteps[1];
+  assert.equal(trigger.nodeId, "webhooks");
+  assert.equal(trigger.operationId, "receive_event");
+  assert.equal(trigger.kind, "trigger");
+  assert.deepEqual(Object.keys(trigger.input).sort(), ["eventId", "eventType", "payload", "receivedAt"]);
+  assert.equal(typeof trigger.input.eventId, "string");
+  assert.equal(typeof trigger.input.eventType, "string");
+  assert.equal(typeof trigger.input.receivedAt, "string");
+  assert.equal(typeof trigger.input.payload, "object");
+  assert.equal(email.nodeId, "email");
+  assert.equal(email.operationId, "send_email");
+  assert.equal(email.kind, "action");
+  assert.deepEqual(Object.keys(email.input).sort(), ["subject", "text", "to"]);
+  assert.equal(typeof email.input.to, "string");
+  assert.equal(typeof email.input.subject, "string");
+  assert.equal(typeof email.input.text, "string");
+  assert.equal("body" in email.input, false);
+  assert.equal(benchmarkCase.grade(expected).schemaValid, true);
+  assert.equal(benchmarkCase.grade(expected).taskCorrect, true);
+  assert.equal(benchmarkCase.grade(expected).workflowGraphCorrectness, true);
+});

@@ -65,11 +65,12 @@ function substituteVariableValues(value: unknown, schema: unknown): unknown {
   return value;
 }
 
-
-export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWorkflowStep[]; error?: string } {
+export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWorkflowStep[]; error?: string; validationIssues?: Array<{ path: string; code: string }>; invalidStepIds?: string[] } {
   if (!Array.isArray(value) || value.length < 1 || value.length > 30) return { error: "Registry workflows require between 1 and 30 steps." };
   const steps: RegisteredWorkflowStep[] = [];
   const seen = new Set<string>();
+  const invalidStepIds: string[] = [];
+  const validationIssues: Array<{ path: string; code: string }> = [];
   for (const candidate of value) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return { error: "Each registry step must be an object." };
     const step = candidate as Record<string, unknown>;
@@ -79,7 +80,7 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
     const connectionId = step.connectionId;
     if (connectionId !== undefined && (typeof connectionId !== "string" ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(connectionId))) {
-      return { error: "A selected connection must be a valid connection ID." };
+      return { error: "A selected connection must be a valid connection ID.", validationIssues: [{ path: `registrySteps.${steps.length}.connectionId`, code: "invalid_connection_id" }] };
     }
     if (typeof step.id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(step.id) || seen.has(step.id) ||
       typeof step.nodeId !== "string" || typeof step.operationId !== "string" ||
@@ -91,44 +92,104 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
         typeof (branchValue as Record<string, unknown>).route !== "string" ||
         !/^[a-zA-Z0-9_-]{1,64}$/.test((branchValue as Record<string, unknown>).fromStepId as string) ||
         !/^[a-zA-Z0-9_-]{1,40}$/.test((branchValue as Record<string, unknown>).route as string)))) {
-      return { error: "Registry steps must have unique IDs, a registered operation, a kind, and input." };
+      return { error: "Registry steps must have unique IDs, a registered operation, a kind, and input.", validationIssues: [{ path: `registrySteps.${steps.length}`, code: "invalid_step_shape" }] };
     }
     const branch = branchValue as { fromStepId: string; route: string } | undefined;
     const branchPaths = branchPathsValue as Array<Array<{ fromStepId: string; route: string }>> | undefined;
     const loop = loopValue as { sourceStepId: string; itemAs?: string; indexAs?: string; maxIterations?: number } | undefined;
-    if (loopValue !== undefined && (!loopValue || typeof loopValue !== "object" || Array.isArray(loopValue) || step.kind !== "action" || step.nodeId === "wait" || step.id.length > 50 || Object.keys(loopValue).some((key) => !["sourceStepId", "itemAs", "indexAs", "maxIterations"].includes(key)) || typeof loop?.sourceStepId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(loop.sourceStepId) || (loop.itemAs !== undefined && (typeof loop.itemAs !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(loop.itemAs))) || (loop.indexAs !== undefined && (typeof loop.indexAs !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(loop.indexAs))) || (loop.maxIterations !== undefined && (!Number.isInteger(loop.maxIterations) || loop.maxIterations < 1 || loop.maxIterations > 100)))) return { error: "Invalid loop configuration." };
-    if (loop && !steps.some((item) => item.id === loop.sourceStepId)) return { error: "Loop source must be an earlier step." };
+    if (loopValue !== undefined && (!loopValue || typeof loopValue !== "object" || Array.isArray(loopValue) || step.kind !== "action" || step.nodeId === "wait" || step.id.length > 50 || Object.keys(loopValue).some((key) => !["sourceStepId", "itemAs", "indexAs", "maxIterations"].includes(key)) || typeof loop?.sourceStepId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(loop.sourceStepId) || (loop.itemAs !== undefined && (typeof loop.itemAs !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(loop.itemAs))) || (loop.indexAs !== undefined && (typeof loop.indexAs !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(loop.indexAs))) || (loop.maxIterations !== undefined && (!Number.isInteger(loop.maxIterations) || loop.maxIterations < 1 || loop.maxIterations > 100)))) return { error: "Invalid loop configuration.", validationIssues: [{ path: `registrySteps.${steps.length}.loop`, code: "invalid_loop_configuration" }] };
+    if (loop && !steps.some((item) => item.id === loop.sourceStepId)) return { error: "Loop source must be an earlier step.", validationIssues: [{ path: `registrySteps.${steps.length}.loop.sourceStepId`, code: "loop_source_must_be_earlier" }] };
     const predicates = branchPaths?.flat() ?? (branch ? [branch] : []);
     for (const predicate of predicates) {
       const sourceStep = steps.find((item) => item.id === predicate.fromStepId);
-      if (!sourceStep || !["if", "switch"].includes(sourceStep.nodeId)) return { error: "Branch source must be an earlier IF or Switch step." };
+      if (!sourceStep || !["if", "switch"].includes(sourceStep.nodeId)) return { error: "Branch source must be an earlier IF or Switch step.", validationIssues: [{ path: `registrySteps.${steps.length}.branch`, code: "branch_source_must_be_earlier_if_or_switch" }] };
     }
     const operation = findOperation(step.nodeId, step.operationId, step.kind);
-    if (!operation) return { error: "Unknown registry operation: " + step.nodeId + "." + step.operationId + "." };
+    if (!operation) return { error: "Unknown registry operation: " + step.nodeId + "." + step.operationId + ".", validationIssues: [{ path: `registrySteps.${steps.length}.operationId`, code: "unknown_registry_operation" }] };
     const earlierStepIds = new Set(steps.map((item) => item.id));
     if (!validateVariableReferences(step.input, earlierStepIds)) {
-      return { error: "Invalid or unresolved variable reference in registry step " + step.id + "." };
+      invalidStepIds.push(step.id as string);
+      if (validationIssues.length < 8) {
+        validationIssues.push({
+          path: `registrySteps.${steps.length}.input`,
+          code: "invalid_variable_reference",
+        });
+      }
+      steps.push({
+        id: step.id as string,
+        nodeId: step.nodeId,
+        operationId: step.operationId,
+        kind: step.kind,
+        input: step.input as Record<string, unknown>,
+        ...(typeof connectionId === "string" ? { connectionId } : {}),
+        ...(branch ? { branch } : {}),
+        ...(branchPaths ? { branchPaths } : {}),
+        ...(loop ? { loop } : {}),
+      });
+      seen.add(step.id as string);
+      continue;
     }
+
     const parsed = operation.inputSchema.safeParse(step.input);
     let validatedInput: unknown;
     if (parsed.success) {
       validatedInput = parsed.data;
     } else {
-      // Validate templates against the field's expected type without replacing
-      // the original expression persisted for runtime resolution.
+      // Validate variable templates against the expected field types without
+      // replacing the original expressions persisted for runtime resolution.
       const schema = operation.inputSchema.toJSONSchema();
       const templateInput = substituteVariableValues(step.input, schema);
       const templateParsed = operation.inputSchema.safeParse(templateInput);
-      if (!templateParsed.success || !JSON.stringify(step.input).includes("{{")) {
-        return { error: "Invalid input for registry step " + step.id + "." };
+      if (templateParsed.success && JSON.stringify(step.input).includes("{{")) {
+        validatedInput = step.input;
+      } else {
+        invalidStepIds.push(step.id as string);
+        const issues = templateParsed.success ? parsed.error.issues : templateParsed.error.issues;
+        for (const issue of issues.slice(0, Math.max(1, 8 - validationIssues.length))) {
+          validationIssues.push({
+            path: `registrySteps.${steps.length}.input.${issue.path.map(String).join(".")}`.replace(/\\.$/, ""),
+            code: issue.code,
+          });
+        }
+        // Keep a structural placeholder only for earlier-step branch/loop checks.
+        // The caller receives no accepted steps while validation issues remain.
+        steps.push({
+          id: step.id as string,
+          nodeId: step.nodeId,
+          operationId: step.operationId,
+          kind: step.kind,
+          input: step.input as Record<string, unknown>,
+          ...(typeof connectionId === "string" ? { connectionId } : {}),
+          ...(branch ? { branch } : {}),
+          ...(branchPaths ? { branchPaths } : {}),
+          ...(loop ? { loop } : {}),
+        });
+        seen.add(step.id as string);
+        continue;
       }
-      validatedInput = step.input;
     }
-    steps.push({ id: step.id, nodeId: step.nodeId, operationId: step.operationId, kind: step.kind, input: validatedInput, ...(typeof connectionId === "string" ? { connectionId } : {}), ...(branch ? { branch } : {}), ...(branchPaths ? { branchPaths } : {}), ...(loop ? { loop } : {}) });
-    seen.add(step.id);
+    steps.push({
+      id: step.id,
+      nodeId: step.nodeId,
+      operationId: step.operationId,
+      kind: step.kind,
+      input: validatedInput as Record<string, unknown>,
+      ...(typeof connectionId === "string" ? { connectionId } : {}),
+      ...(branch ? { branch } : {}),
+      ...(branchPaths ? { branchPaths } : {}),
+      ...(loop ? { loop } : {}),
+    });
+    seen.add(step.id as string);
+  }
+  if (invalidStepIds.length) {
+    return {
+      error: "Invalid input for registered workflow steps.",
+      invalidStepIds,
+      validationIssues,
+    };
   }
   if (steps[0].kind !== "trigger" || steps.filter((step) => step.kind === "trigger").length !== 1) {
-    return { error: "A registry workflow must contain exactly one trigger as its first step." };
+    return { error: "A registry workflow must contain exactly one trigger as its first step.", validationIssues: [{ path: "registrySteps", code: "exactly_one_trigger_must_be_first" }] };
   }
   return { steps };
 }

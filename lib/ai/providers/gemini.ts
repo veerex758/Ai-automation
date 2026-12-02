@@ -1,6 +1,7 @@
 import { AIProviderError, classifyProviderError, normalizeProviderError } from "../errors";
 import { parseStructuredJson } from "../validation/workflow-schema";
 import { normalizeAIUsage, EMPTY_AI_USAGE } from "../usage";
+import { measureSerializedAIRequest } from "../context-budget";
 import type {
   AIProvider, AIRequestContext, AIResult, AIUsage, AITextRequest,
   AIStructuredRequest, AIToolRequest, AIToolOutput, AIToolCall,
@@ -9,6 +10,16 @@ import type {
 
 type GeminiEnv = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
+
+function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIRequest>) {
+  return {
+    requestBytes: budget.requestBytes,
+    ...(budget.maxRequestBytes !== undefined ? { maxRequestBytes: budget.maxRequestBytes } : {}),
+    estimatedInputTokens: budget.estimatedInputTokens,
+    ...(budget.contextWindowTokens !== undefined ? { contextWindowTokens: budget.contextWindowTokens } : {}),
+    ...(budget.maxSafeInputTokens !== undefined ? { maxSafeInputTokens: budget.maxSafeInputTokens } : {}),
+  };
+}
 
 function reportAttempt(context: AIRequestContext, attempt: AIProviderAttempt): void {
   try { context.onProviderAttempt?.(attempt); } catch {
@@ -39,7 +50,7 @@ export function createGeminiProvider(options: {
     body: Record<string, unknown>,
     context: AIRequestContext,
     requestedModel?: string,
-  ): Promise<{ payload: Record<string, unknown>; model: string; requestId?: string; status: number; durationMs: number; usage: ReturnType<typeof normalizeAIUsage> }> {
+  ): Promise<{ payload: Record<string, unknown>; model: string; requestId?: string; status: number; durationMs: number; usage: ReturnType<typeof normalizeAIUsage>; budget: ReturnType<typeof measureSerializedAIRequest> }> {
     const apiKey = env.GEMINI_API_KEY;
     if (!apiKey) throw new AIProviderError({ provider: "gemini", code: "AI_NOT_CONFIGURED", message: "Gemini is not configured." });
     if (context.signal?.aborted) throw new AIProviderError({ provider: "gemini", code: "AI_CANCELLED", message: "AI request was cancelled." });
@@ -59,6 +70,10 @@ export function createGeminiProvider(options: {
     const startedAt = Date.now();
     const attempt = context.providerAttempt ?? 1;
     const fallbackUsed = context.fallbackUsed === true;
+    const serializedBody = JSON.stringify({ model, ...body });
+    const outputTokenBudget = typeof body.max_tokens === "number" ? body.max_tokens as number : 2200;
+    const requestBudget = measureSerializedAIRequest("gemini", model, serializedBody, outputTokenBudget);
+    const sizingFields = requestBudgetFields(requestBudget);
     let timedOut = false;
     let attemptReported = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
@@ -66,6 +81,21 @@ export function createGeminiProvider(options: {
     context.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
+      if (!requestBudget.fitsContext) {
+        const error = new AIProviderError({
+          provider: "gemini",
+          code: "AI_REQUEST_TOO_LARGE",
+          status: 413,
+          providerModel: model,
+          message: "AI request exceeds the model safe context budget.",
+        });
+        reportAttempt(context, {
+          provider: "gemini", model, attempt, status: 413, stage: context.stage,
+          ...sizingFields, errorCode: "AI_REQUEST_TOO_LARGE", fallbackUsed,
+        });
+        attemptReported = true;
+        throw error;
+      }
       const response = await fetchImpl(baseUrl() + "/chat/completions", {
         method: "POST",
         headers: {
@@ -74,7 +104,7 @@ export function createGeminiProvider(options: {
           "X-Rexnora-Operation-Id": context.operationId,
         },
         signal: controller.signal,
-        body: JSON.stringify({ model, ...body }),
+        body: serializedBody,
         cache: "no-store",
       });
       const requestId = response.headers.get("x-goog-request-id") || response.headers.get("x-request-id") || undefined;
@@ -86,9 +116,10 @@ export function createGeminiProvider(options: {
           payload, providerRequestId: requestId, providerModel: model,
         });
         reportAttempt(context, {
-          model, attempt, status: response.status, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
+          model, attempt, status: response.status, stage: context.stage, ...sizingFields, durationMs: Math.max(0, Date.now() - startedAt), retryAfterMs: error.retryAfterMs,
           errorCode: error.code, providerReason: error.providerReason,
-          providerType: error.providerType, providerRequestId: error.providerRequestId,
+          providerType: error.providerType, providerParam: error.providerParam,
+          providerMessageCategory: error.providerMessageCategory, providerRequestId: error.providerRequestId,
           fallbackUsed,
         });
         attemptReported = true;
@@ -110,6 +141,7 @@ export function createGeminiProvider(options: {
         status: response.status,
         durationMs: Math.max(0, Date.now() - startedAt),
         usage: normalizeAIUsage(record.usage),
+        budget: requestBudget,
       };
     } catch (caught) {
       const error = normalizeProviderError(caught, "gemini", context.signal);
@@ -118,6 +150,7 @@ export function createGeminiProvider(options: {
           model,
           attempt,
           status: error.providerStatus ?? error.status ?? (error.code === "AI_TIMEOUT" ? 504 : 502),
+          stage: context.stage, ...sizingFields,
           durationMs: Math.max(0, Date.now() - startedAt),
           errorCode: error.code,
           retryAfterMs: error.retryAfterMs,
@@ -147,7 +180,7 @@ export function createGeminiProvider(options: {
 
   function reportOutputResult(
     context: AIRequestContext,
-    result: { model: string; requestId?: string; status: number; durationMs: number; usage: AIUsage },
+    result: { model: string; requestId?: string; status: number; durationMs: number; usage: AIUsage; budget: ReturnType<typeof measureSerializedAIRequest> },
     error?: unknown,
   ): void {
     const code = error instanceof AIProviderError ? error.code : undefined;
@@ -155,6 +188,8 @@ export function createGeminiProvider(options: {
       model: result.model,
       attempt: context.providerAttempt ?? 1,
       status: result.status,
+      stage: context.stage,
+      ...requestBudgetFields(result.budget),
       durationMs: result.durationMs,
       providerRequestId: result.requestId,
       inputTokens: result.usage.inputTokens,
@@ -164,6 +199,16 @@ export function createGeminiProvider(options: {
       ...(code ? { errorCode: code } : {}),
       fallbackUsed: context.fallbackUsed === true,
     });
+  }
+
+  function structuredRequestBody(input: AIStructuredRequest<unknown>): Record<string, unknown> {
+    const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
+    return {
+      temperature: input.temperature ?? 0.2,
+      max_tokens: input.maxOutputTokens ?? 2200,
+      response_format: { type: "json_object" },
+      messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
+    };
   }
 
   function contentFrom(payload: Record<string, unknown>): { text: string; finishReason?: string; toolCalls: AIToolCall[] } {
@@ -232,14 +277,17 @@ export function createGeminiProvider(options: {
       }
     },
 
+    serializeStructuredRequest(input: AIStructuredRequest<unknown>, model: string) {
+      return JSON.stringify({ model, ...structuredRequestBody({ ...input, model }) });
+    },
+
     async generateStructured<T = unknown>(input: AIStructuredRequest<T>, context: AIRequestContext): Promise<AIResult<T>> {
-      const schemaHint = input.schema ? "\n\nReturn JSON conforming to this schema:\n" + JSON.stringify(input.schema) : "";
-      const result = await request({
-        temperature: input.temperature ?? 0.2,
-        max_tokens: input.maxOutputTokens ?? 2200,
-        response_format: { type: "json_object" },
-        messages: messages({ ...input, systemPrompt: (input.systemPrompt ?? "") + schemaHint }),
-      }, context, input.model);
+      const model = input.model || env.GEMINI_AI_MODEL || "gemini-3.8-flash";
+      const result = await request(
+        structuredRequestBody({ ...input, model }),
+        context,
+        model,
+      );
       try {
         const content = contentFrom(result.payload);
         const output = parseStructuredJson<T>(content.text, "gemini", input.validate);
