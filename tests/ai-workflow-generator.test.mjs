@@ -345,6 +345,20 @@ test("provider diagnostics redact credentials and suppress echoed prompt content
     sanitizeProviderMessage("Authorization failed: Bearer abc.def.ghi", { prompt: "Create a task" }),
     "Authorization failed: Bearer [REDACTED]"
   );
+  assert.equal(
+    sanitizeProviderMessage("Invalid value for customer: Jane.Doe+sales@example.com", {
+      prompt: "Jane Doe sales example customer account",
+      apiKey: "test-secret",
+    }),
+    "Provider message withheld because it may contain request content."
+  );
+  assert.equal(
+    sanitizeProviderMessage("Invalid input: 0803-123-4567", {
+      prompt: "Contact 0803 123 4567 about the property",
+      apiKey: "test-secret",
+    }),
+    "Provider message withheld because it may contain request content."
+  );
 });
 
 
