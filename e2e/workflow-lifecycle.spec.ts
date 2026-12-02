@@ -105,6 +105,9 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
         description: "Start the workflow manually.",
         settings: { event: "manual" },
       }],
+      // Registry-backed workflow creation requires an explicit connection list,
+      // including an empty list for a single-node manual-trigger workflow.
+      edges: [],
     };
     const registrySteps = [{
       id: "manual-trigger",
@@ -117,8 +120,8 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
       data: { name, description: "Authenticated lifecycle E2E draft.", status: "draft", definition, registrySteps },
       headers: trustedHeaders,
     });
-    expect(created.status()).toBe(201);
     const createdBody = await created.json();
+    expect(created.status(), typeof createdBody.error === "string" ? createdBody.error : "Workflow creation must return 201.").toBe(201);
     workflowId = createdBody.workflow.id;
     expect(workflowId).toBeTruthy();
     expect(createdBody.workflow.status).toBe("Draft");
@@ -149,7 +152,7 @@ test("authenticated workflow draft save, reload, validate, dry-run and activatio
 
     const activation = await api.patch(`/api/workflows/${workflowId}`, { data: { status: "active" }, headers: trustedHeaders });
     expect(activation.status()).toBe(422);
-    const stillDraft = await api.get(`/api/workflows/${workflowId}/definition`);
+    const stillDraft = await api.get(`/api/workflows/${workflowId}/definition`, { headers: trustedHeaders });
     expect((await stillDraft.json()).workflow.status).toBe("draft");
   } finally {
     try {
