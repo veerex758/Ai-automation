@@ -9,6 +9,7 @@ import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-capability-guard.cjs";
 import { assessWorkflowFeasibility } from "@/lib/workflows/conversational-builder.cjs";
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
+import { conditionOperatorToSetting, conditionValueToSetting } from "@/lib/workflows/condition-operators.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { sanitizeProviderMessage } from "@/lib/ai/errors";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
@@ -547,11 +548,11 @@ export async function POST(request: NextRequest) {
         const provider = nodeCatalog.find((item) => item.id === step.nodeId);
         const operation = (step.kind === "trigger" ? provider?.triggers : provider?.actions)?.find((item) => item.id === step.operationId);
         const isCondition = step.nodeId === "if" && step.operationId === "evaluate";
-        const conditionOperator = step.input.operator === "exists" ? "is_set" : String(step.input.operator ?? "equals");
+        const conditionOperator = conditionOperatorToSetting(step.input.operator);
         const settings: Record<string, string> = step.kind === "trigger"
           ? { event: step.nodeId === "schedule" ? "schedule" : step.nodeId === "webhooks" ? "webhook" : "manual" }
           : isCondition
-            ? { field: String(step.input.value ?? ""), operator: conditionOperator, value: step.input.compareTo === undefined ? "" : String(step.input.compareTo) }
+            ? { field: String(step.input.value ?? ""), operator: String(conditionOperator ?? ""), value: Object.prototype.hasOwnProperty.call(step.input, "compareTo") ? conditionValueToSetting(step.input.compareTo) : "" }
             : { provider: "internal", operation: "create_task" };
         const position = graphPositions.get(step.id) ?? { x: 160, y: 330 };
         return {
@@ -753,6 +754,14 @@ export async function POST(request: NextRequest) {
         ? { providerReason: errorRecord.providerReason } : {}),
       ...(typeof errorRecord.providerType === "string" && /^[A-Z0-9_.-]{1,80}$/i.test(errorRecord.providerType)
         ? { providerType: errorRecord.providerType } : {}),
+      ...(typeof errorRecord.providerParam === "string" && /^[A-Za-z0-9_.-]{1,120}$/.test(errorRecord.providerParam)
+        ? { providerParam: errorRecord.providerParam } : {}),
+      ...(typeof errorRecord.providerMessageCategory === "string" &&
+          ["unsupported_parameter", "invalid_model", "invalid_message_format", "context_limit", "structured_output_rejected", "authentication_or_permission", "provider_rejected_request"].includes(errorRecord.providerMessageCategory)
+        ? { providerMessageCategory: errorRecord.providerMessageCategory } : {}),
+      ...(typeof errorRecord.providerMessageCode === "string" &&
+          ["unsupported_parameter", "unsupported_response_format", "unsupported_reasoning_format", "invalid_json_schema", "generated_json_schema_mismatch", "invalid_model", "context_window_exceeded", "invalid_message_role", "unknown_provider_rejection"].includes(errorRecord.providerMessageCode)
+        ? { providerMessageCode: errorRecord.providerMessageCode } : {}),
       ...(typeof errorRecord.providerRequestId === "string" && /^[A-Za-z0-9._:-]{1,100}$/.test(errorRecord.providerRequestId)
         ? { providerRequestId: errorRecord.providerRequestId } : {}),
       ...(typeof errorRecord.providerMessage === "string"

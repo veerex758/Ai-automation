@@ -90,7 +90,11 @@ test("activity list exposes only safe run metadata and scopes workflow names to 
   assert.match(listEndpoint, /\.select\("id, workflow_id, mode, status, workflow_version, created_at, duration_ms, error_message"\)/);
   assert.match(listEndpoint, /explainWorkflowFailure\(run\.error_message, stepResult\.error, stepResult\.message\)/);
   assert.match(listEndpoint, /\.from\("workflows"\)[\s\S]*?\.select\("id, name"\)[\s\S]*?\.eq\("workspace_id", workspace\.id\)/);
-  assert.doesNotMatch(listEndpoint, /error_message:\s*run\.error_message|provider_payload|secret_value|result:\s*step\.result|input:\s*step\.input/i);
+  const runProjection = listEndpoint.match(/return \{([\s\S]*?)\n        \};/);
+  assert.ok(runProjection, "activity list must explicitly project public run fields");
+  assert.doesNotMatch(runProjection[1], /\b(error_message|result|input|provider_payload|secret_value)\s*:/i);
+  assert.match(runProjection[1], /workflowName:\s*names\.get/);
+  assert.match(runProjection[1], /\.\.\.\(failure \? \{ failure \} : \{\}\)/);
 });
 
 test("activity list keeps unauthorized, successful, and failed responses private", () => {

@@ -34,7 +34,9 @@ test("activity response exposes metadata only and disables caching", () => {
   assert.doesNotMatch(endpoint, /\.select\([^\n]*(input|secret|payload)/i);
   assert.doesNotMatch(endpoint, /run\.input|run\.payload|error_message:\s*run\.error_message/);
   assert.match(endpoint, /explainWorkflowFailure\(run\.error_message, stepResult\.error, stepResult\.message\)/);
-  assert.doesNotMatch(endpoint, /result:\s*step\.result|error_message:\s*run\.error_message/);
+  const runProjection = endpoint.match(/return \{([\s\S]*?)\n        \};/);
+  assert.ok(runProjection, "activity response must explicitly project public run fields");
+  assert.doesNotMatch(runProjection[1], /\b(error_message|result|input|provider_payload|secret_value)\s*:/i);
 });
 
 test("activity UI supports status filtering and links runs to secure detail pages", () => {
