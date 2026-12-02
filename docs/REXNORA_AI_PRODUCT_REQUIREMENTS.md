@@ -85,3 +85,13 @@ The assistant is the user's operating interface. It is not a second workflow eng
 - The workflow editor remains the single place to review, dry-test, grant permissions, and explicitly activate a workflow.
 - The assistant can show recent failed runs and explain recognized failure categories without exposing raw error details.
 - Existing test, lint, type-check, production-build, migration-replay, and authenticated staging acceptance gates remain mandatory before merge or deployment.
+
+
+## Intelligent workflow feasibility assessment
+
+- Assess each registry-validated plan before customer credit settlement using deterministic workflow-shape metrics, not an unverified model claim.
+- Flag plans that exceed the current advisory complexity envelope (more than 18 steps, 6 decision branches, 2 looping stages, or 6 distinct external app integrations).
+- Explain the specific complexity drivers and recommend a smaller first workflow that delivers the most important end-to-end outcome.
+- A feasibility rejection happens before AI credit consumption; the existing reservation is released by the normal failure cleanup path.
+- Do not silently remove steps, branches, or requested outcomes to force a plan under the threshold.
+- Keep the thresholds advisory and versioned in code; revise them only when the underlying workflow engine and staging acceptance tests demonstrate a higher reliable capacity.

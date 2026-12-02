@@ -7,6 +7,7 @@ import { findOperation, getExecutableNodeCatalog } from "@/nodes/registry";
 import { buildRegistrySteps } from "@/lib/workflows/build-registry-steps";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import { getUnsupportedRequestedCapabilities } from "@/lib/workflows/ai-request-capability-guard.cjs";
+import { assessWorkflowFeasibility } from "@/lib/workflows/conversational-builder.cjs";
 import { calculateGraphPositions } from "@/lib/workflows/graph-layout.cjs";
 import { createAIGateway } from "@/lib/ai/gateway";
 import { sanitizeProviderMessage } from "@/lib/ai/errors";
@@ -360,6 +361,7 @@ export async function POST(request: NextRequest) {
       onPromptMeasure,
     });
     if (!("registrySteps" in result)) return jsonResponse({ error: "The AI provider did not return a registry-backed workflow plan." }, { status: 422 });
+    let workflowFeasibility: ReturnType<typeof assessWorkflowFeasibility> | null = null;
     const registrySteps = result.registrySteps as Array<{
       id: string; nodeId: string; operationId: string; kind: "trigger" | "action"; input: unknown;
       [key: string]: unknown;
@@ -582,6 +584,14 @@ export async function POST(request: NextRequest) {
       const checked = validateRegisteredSteps(rebuilt);
       if (!checked.steps) return jsonResponse({ error: checked.error || "The generated graph did not pass registry validation." }, { status: 422 });
       executableSteps = checked.steps;
+      workflowFeasibility = assessWorkflowFeasibility({ steps: executableSteps });
+      if (!workflowFeasibility.feasible) {
+        return jsonResponse({
+          error: "This automation is currently too complex for Rexnora to build and run reliably as one workflow. No Rexnora AI credit was charged.",
+          errorCode: "AI_WORKFLOW_TOO_COMPLEX",
+          feasibility: workflowFeasibility,
+        }, { status: 422 });
+      }
     }
     if (providerSettings.billingMode === "rexnora_credits") {
     // Preserve the post-validation billing invariant. Every provider attempt and
@@ -659,7 +669,7 @@ export async function POST(request: NextRequest) {
       providerOutputTokens: providerUsage?.outputTokens,
       providerTotalTokens: providerUsage?.totalTokens,
     });
-    return jsonResponse({ ...publicResult, definition, registrySteps: executableSteps, missingConnections: [], connectionStatusAvailable: false, readyToTest: false }, { headers: { "Cache-Control": "private, no-store" } });
+    return jsonResponse({ ...publicResult, definition, registrySteps: executableSteps, feasibility: workflowFeasibility, missingConnections: [], connectionStatusAvailable: false, readyToTest: false }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const rawCode = error && typeof error === "object" && "code" in error
       ? (error as { code?: unknown }).code : undefined;
