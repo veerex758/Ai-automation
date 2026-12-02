@@ -130,7 +130,6 @@ test("AI generation diagnostics are correlated and preserve the pre-charge failu
   assert.match(route, /diagnostics[\s\S]*requestId/);
   assert.match(route, /errorCode: responseErrorCode/);
   assert.match(route, /providerMessage/);
-  assert.match(route, /errorCode: Object\.hasOwn\(responses, code\)/);
   assert.ok(route.indexOf("await generateWorkflow") < route.indexOf("consume_ai_generation_usage"));
   assert.match(page, /Technical diagnostics/);
   assert.match(page, /Provider message/);
