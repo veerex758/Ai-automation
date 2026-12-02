@@ -89,7 +89,6 @@ select is(
   'rejected active Playbook creates no workflow row'
 );
 
-create temporary table atomic_workflow_result as
 select *
 from public.create_workflow_with_definition(
   'd1220000-0000-4000-8000-000000000002',
@@ -111,24 +110,47 @@ from public.create_workflow_with_definition(
   }'::jsonb
 );
 
-select is((select count(*)::integer from atomic_workflow_result), 1,
-  'valid Playbook returns a confirmed saved workflow record');
-select is((select workflow_status from atomic_workflow_result), 'draft',
-  'new Playbook persists with inactive draft status');
-select is((select workflow_definition->'playbook'->>'schema' from atomic_workflow_result), 'rexnora.playbook',
-  'saved workflow definition includes the Playbook policy envelope');
+select is(
+  (select count(*)::integer from public.workflows
+   where workspace_id='d1220000-0000-4000-8000-000000000002'
+     and name='Saved Playbook'),
+  1,
+  'valid Playbook returns a confirmed saved workflow record'
+);
+select is(
+  (select status from public.workflows
+   where workspace_id='d1220000-0000-4000-8000-000000000002'
+     and name='Saved Playbook'),
+  'draft',
+  'new Playbook persists with inactive draft status'
+);
+select is(
+  (select definition->'playbook'->>'schema' from public.workflows
+   where workspace_id='d1220000-0000-4000-8000-000000000002'
+     and name='Saved Playbook'),
+  'rexnora.playbook',
+  'saved workflow definition includes the Playbook policy envelope'
+);
 select is(
   (select count(*)::integer
    from public.workflow_versions v
-   join atomic_workflow_result r on r.workflow_id=v.workflow_id),
+   where v.workflow_id=(
+     select id from public.workflows
+     where workspace_id='d1220000-0000-4000-8000-000000000002'
+       and name='Saved Playbook'
+   )),
   1,
   'first validated definition and version history commit together'
 );
 select is(
   (select count(*)::integer
    from public.audit_events a
-   join atomic_workflow_result r on a.resource_id=r.workflow_id::text
-   where a.event_type='workflow.definition_saved'),
+   where a.resource_id=(
+     select id::text from public.workflows
+     where workspace_id='d1220000-0000-4000-8000-000000000002'
+       and name='Saved Playbook'
+   )
+     and a.event_type='workflow.definition_saved'),
   1,
   'first definition save emits its audit event in the same transaction'
 );
