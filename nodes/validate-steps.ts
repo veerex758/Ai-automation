@@ -71,6 +71,7 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
   const seen = new Set<string>();
   const invalidStepIds: string[] = [];
   const validationIssues: Array<{ path: string; code: string }> = [];
+  let invalidVariableReference = false;
   for (const candidate of value) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return { error: "Each registry step must be an object." };
     const step = candidate as Record<string, unknown>;
@@ -108,6 +109,7 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
     if (!operation) return { error: "Unknown registry operation: " + step.nodeId + "." + step.operationId + ".", validationIssues: [{ path: `registrySteps.${steps.length}.operationId`, code: "unknown_registry_operation" }] };
     const earlierStepIds = new Set(steps.map((item) => item.id));
     if (!validateVariableReferences(step.input, earlierStepIds)) {
+      invalidVariableReference = true;
       invalidStepIds.push(step.id as string);
       if (validationIssues.length < 8) {
         validationIssues.push({
@@ -183,7 +185,9 @@ export function validateRegisteredSteps(value: unknown): { steps?: RegisteredWor
   }
   if (invalidStepIds.length) {
     return {
-      error: "Invalid input for registered workflow steps.",
+      error: invalidVariableReference
+        ? "Invalid or unresolved variable reference in registered workflow steps."
+        : "Invalid input for registered workflow steps.",
       invalidStepIds,
       validationIssues,
     };
