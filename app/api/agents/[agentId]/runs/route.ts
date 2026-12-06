@@ -10,7 +10,7 @@ import { executeAgentTool, getAgentToolByName, getAgentTools } from "@/lib/agent
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
-const DEFAULT_AGENT_MODEL = "gemini-3.8-flash";
+const DEFAULT_AGENT_MODEL = process.env.GEMINI_AI_MODEL?.trim() || "gemini-3.8-flash";
 type Context = { params: Promise<{ agentId: string }> };
 
 async function auth() {
