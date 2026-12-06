@@ -26,6 +26,12 @@ test("workflow list tool is scoped to the current workspace and applies status f
   assert.ok(calls.some(([key, value]) => key === "status" && value === "active"));
 });
 
+test("read-only tools reject unexpected arguments rather than ignoring them", async () => {
+  const supabase = { from() { throw new Error("unexpected database query"); } } as never;
+  await assert.rejects(() => executeAgentTool(supabase, "workspace-123", "workflow.list", { status: "active", delete_all: true }), /AGENT_TOOL_INVALID_ARGUMENT/);
+  await assert.rejects(() => executeAgentTool(supabase, "workspace-123", "workflow.get", { workflow_id: "10000000-0000-4000-8000-000000001001", extra: true }), /AGENT_TOOL_INVALID_ARGUMENT/);
+  await assert.rejects(() => executeAgentTool(supabase, "workspace-123", "integrations.list", { include_secrets: true }), /AGENT_TOOL_INVALID_ARGUMENT/);
+});
 test("workflow get rejects malformed IDs before querying workspace data", async () => {
   let queried = false;
   const supabase = { from() { queried = true; throw new Error("must not query"); } } as never;
