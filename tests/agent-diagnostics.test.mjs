@@ -16,7 +16,9 @@ test("agent failure responses include Rexnora and sanitized provider correlation
 
 test("agent dashboard displays only safe error codes and correlation IDs", () => {
   assert.match(dashboard, /payload\.errorCode \? "Code: "/);
-  assert.match(dashboard, /payload\.requestId \? "Rexnora ID: "/);
+  assert.match(dashboard, /payload\.requestId \? "Rexnora Request ID: "/);
+  assert.match(dashboard, /payload\.run_id \? "Run ID: "/);
+  assert.match(dashboard, /if \(payload\.run_id\) await loadRuns\(selected\.id\)/);
   assert.match(dashboard, /payload\.providerRequestId \? "Provider ID: "/);
   assert.doesNotMatch(dashboard, /providerMessage|rawProviderResponse|apiKey/);
 });
