@@ -27,7 +27,7 @@ test("provider dashboard API requires workspace operations.manage and uses aggre
  assert.match(source,/hasWorkspacePermission\(supabase,workspace\.id,user\.id,"operations\.manage"\)/);
  assert.match(source,/get_ai_provider_health_metrics/);
  assert.match(source,/r.provider==="platform"\&\&r.task==="workflow_generation"/);
- assert.match(source,/agentCreditsCharged/);
+ assert.match(source,/agentRunSuccessEvents/);
  assert.match(source,/private, no-store/);
  assert.doesNotMatch(source,/select\(["'][^"']*(prompt|lead|email|credential|api_key)/i);
 });
