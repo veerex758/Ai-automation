@@ -11,6 +11,15 @@ import type {
 type GeminiEnv = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
 
+/** Gemini function-calling schemas use a narrower provider dialect than the canonical schemas. */
+function geminiToolParameters(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(geminiToolParameters);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => key !== "additionalProperties")
+    .map(([key, nested]) => [key, geminiToolParameters(nested)]));
+}
+
 function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIRequest>) {
   return {
     requestBytes: budget.requestBytes,
@@ -338,7 +347,7 @@ export function createGeminiProvider(options: {
         messages: messages(input),
         tools: input.tools.map((tool) => ({
           type: "function",
-          function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+          function: { name: tool.name, description: tool.description, parameters: geminiToolParameters(tool.parameters) },
         })),
         tool_choice: input.toolChoice ?? "auto",
       }, context, input.model);
