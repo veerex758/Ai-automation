@@ -14,8 +14,15 @@ type WorkflowNode = {
 };
 type RegistryStep = { id: string; nodeId: string; operationId: string; kind: "trigger" | "action"; input: Record<string, unknown> };
 type GeneratedDraft = {
+  status?: "ready" | "needs_clarification";
+  clarificationQuestions?: string[];
   definition?: { version: 1; nodes: WorkflowNode[]; edges?: Array<{ id: string; source: string; target: string; label: "next" | "true" | "false" }> };
   registrySteps?: RegistryStep[]; summary?: string; saved?: boolean; executed?: boolean;
+};
+type WorkflowFeasibility = {
+  reasons?: string[];
+  recommendation?: string;
+  suggestedSimplification?: string;
 };
 type DraftAnalysis = {
   missingConnections: Array<{ provider: string; nodeId: string; name: string }>;
@@ -40,7 +47,7 @@ const GOOGLE_NODE_PRODUCTS: Record<string, string> = {
   youtube: "youtube",
   google_contacts: "contacts",
 };
-const { getClarificationQuestions, analyzeDraftRequirements, createDraftSavePayload } = builderUtils;
+const { analyzeDraftRequirements, createDraftSavePayload } = builderUtils;
 
 const welcomeMessage: Message = {
   id: "rexnora-welcome",
@@ -138,8 +145,52 @@ export default function ConversationalAutomationBuilderPage() {
         body: JSON.stringify({ prompt }),
       });
       const payload = await readJson(response);
-      if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Rexnora could not generate a safe workflow draft.");
+      if (!response.ok) {
+        if (payload.errorCode === "AI_WORKFLOW_TOO_COMPLEX") {
+          const feasibility = payload.feasibility && typeof payload.feasibility === "object"
+            ? payload.feasibility as WorkflowFeasibility
+            : {};
+          const reasons = Array.isArray(feasibility.reasons)
+            ? feasibility.reasons.filter((reason): reason is string => typeof reason === "string").slice(0, 4)
+            : [];
+          const recommendation = typeof feasibility.recommendation === "string" ? feasibility.recommendation : "";
+          const simplification = typeof feasibility.suggestedSimplification === "string" ? feasibility.suggestedSimplification : "";
+          const guidance = [
+            "This request is too complex to build reliably as one workflow.",
+            ...(reasons.length ? ["What makes it complex: " + reasons.join(" ")] : []),
+            ...(simplification ? ["A safer first version: " + simplification] : []),
+            ...(recommendation ? ["Suggested sequence: " + recommendation] : []),
+            "No workflow draft was saved, activated or executed. Send a narrower first outcome and Rexnora will build that version.",
+          ].join("\n\n");
+          setError(typeof payload.error === "string" ? payload.error : "The workflow needs to be simplified.");
+          setMessages([...conversation, {
+            id: "assistant-simplify-" + Date.now(),
+            role: "assistant",
+            content: guidance,
+          }]);
+          return;
+        }
+        throw new Error(typeof payload.error === "string" ? payload.error : "Rexnora could not generate a safe workflow draft.");
+      }
       const generated = payload as unknown as GeneratedDraft;
+      if (generated.status === "needs_clarification") {
+        const questions = Array.isArray(generated.clarificationQuestions)
+          ? generated.clarificationQuestions.filter((question): question is string =>
+              typeof question === "string" && question.trim().length >= 8 && question.trim().length <= 400).slice(0, 3)
+          : [];
+        if (generated.saved !== false || generated.executed !== false || questions.length < 1) {
+          throw new Error("Rexnora returned an incomplete clarification response. No workflow draft was saved or activated.");
+        }
+        setMessages([...conversation, {
+          id: "assistant-clarify-" + Date.now(),
+          role: "assistant",
+          content: "Before I prepare the draft, I need to confirm a detail that changes how it should work:\n\n" +
+            questions.map((question, index) => (index + 1) + ". " + question).join("\n") +
+            "\n\nAnswer in your own words. You can also tell Rexnora to choose a sensible default where it is safe to do so.",
+        }]);
+        setNotice("No workflow draft was created, saved, activated or executed. No Rexnora generation credit was consumed for this clarification turn.");
+        return;
+      }
       if (generated.saved !== false || generated.executed !== false || !generated.definition || !Array.isArray(generated.definition.nodes) ||
           !Array.isArray(generated.registrySteps) || generated.registrySteps.length === 0) {
         throw new Error("The AI response did not contain a complete registered workflow. Nothing was saved or activated.");
@@ -190,21 +241,16 @@ export default function ConversationalAutomationBuilderPage() {
     if (!content || generating || saving) return;
     const userMessage: Message = { id: "user-" + Date.now(), role: "user", content };
     const nextConversation = [...messages, userMessage];
-    const prompt = nextConversation.filter((message) => message.role === "user").map((message) => message.content).join("\n\n");
+    const intakeMessages = nextConversation.filter((message) =>
+      message.id.startsWith("user-") || message.id.startsWith("assistant-clarify-"));
+    const prompt = intakeMessages.map((message) =>
+      (message.role === "user" ? "User: " : "Rexnora clarification: ") + message.content).join("\n\n");
     setMessages(nextConversation);
     setInput("");
     setDraft(null);
     setAnalysis(null);
     setNotice("");
     setError("");
-    const questions = getClarificationQuestions(prompt);
-    if (questions.length > 0) {
-      const clarification = "Before I draft this, I need a little more detail:\n\n" +
-        questions.map((question, index) => (index + 1) + ". " + question.question + "\n" + question.hint).join("\n\n") +
-        "\n\nReply in your own words. You can also say “choose a sensible default” when you want Rexnora to decide.";
-      setMessages([...nextConversation, { id: "assistant-clarify-" + Date.now(), role: "assistant", content: clarification }]);
-      return;
-    }
     await generateWorkflow(prompt, nextConversation);
   }
 
