@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const route = readFileSync(new URL("../app/api/agents/[agentId]/runs/route.ts", import.meta.url), "utf8");
+const dashboard = readFileSync(new URL("../app/dashboard/agents/page.tsx", import.meta.url), "utf8");
+
+test("agent failure responses include Rexnora and sanitized provider correlation IDs", () => {
+  assert.match(route, /const requestId = randomUUID\(\)/);
+  assert.match(route, /error instanceof AIProviderError \? error\.providerRequestId : undefined/);
+  assert.match(route, /request_id: requestId/);
+  assert.match(route, /provider_request_id: providerRequestId/);
+  assert.match(route, /providerRequestId \? \{ providerRequestId \} : \{\}/);
+  assert.match(route, /errorCode,/);
+});
+
+test("agent dashboard displays only safe error codes and correlation IDs", () => {
+  assert.match(dashboard, /payload\.errorCode \? "Code: "/);
+  assert.match(dashboard, /payload\.requestId \? "Rexnora ID: "/);
+  assert.match(dashboard, /payload\.providerRequestId \? "Provider ID: "/);
+  assert.doesNotMatch(dashboard, /providerMessage|rawProviderResponse|apiKey/);
+});
