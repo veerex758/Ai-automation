@@ -82,6 +82,7 @@ function statusForAgentError(code: string): number {
   if (code === "AI_TIMEOUT" || code === "AI_DEADLINE_EXCEEDED") return 504;
   if (code === "AI_PROVIDER_AUTH_ERROR") return 502;
   if (code === "AGENT_TOOL_NOT_ALLOWED") return 403;
+  if (code === "AGENT_TOOL_INVALID_ARGUMENT") return 422;
   return 502;
 }
 
@@ -93,6 +94,7 @@ function messageForAgentError(code: string): string {
   if (code === "AI_TIMEOUT" || code === "AI_DEADLINE_EXCEEDED") return "The agent reached its response time limit. Reduce the request or retry.";
   if (code === "AI_PROVIDER_AUTH_ERROR") return "Gemini rejected the configured credential. Re-test the Gemini connection in AI Providers.";
   if (code === "AGENT_TOOL_NOT_ALLOWED") return "The agent requested a tool that is not permitted.";
+  if (code === "AGENT_TOOL_INVALID_ARGUMENT") return "The AI requested unsupported arguments for a read-only workspace tool. No operation was run; narrow the request and try again.";
   if (code === "AGENT_TOOL_LIMIT_REACHED") return "The agent reached its read-only tool-call limit.";
   if (code === "AGENT_TOOL_AUDIT_FAILED") return "Rexnora could not record a required tool audit event. The run was stopped.";
   if (code === "AGENT_TOOL_OUTPUT_TOO_LARGE") return "A workspace tool returned too much data. Narrow the request and try again.";
