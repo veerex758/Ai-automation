@@ -71,9 +71,9 @@ test("workflow generation uses the shared workspace gateway before making a sing
   const reserve = route.indexOf('rpc("reserve_ai_generation_usage"');
   assert.ok(settings >= 0, "workspace AI provider settings must be loaded through the shared gateway");
   assert.ok(reserve > settings, "provider policy must be read before any credit reservation");
-  assert.match(gateway, /AI_PRIMARY_PROVIDER:\s*settings\.primaryProvider/);
-  assert.match(gateway, /AI_AUTO_FALLBACK_ENABLED:\s*settings\.autoFallbackEnabled\s*\?\s*"true"\s*:\s*"false"/);
-  assert.match(gateway, /AI_FAILOVER_ORDER:\s*settings\.fallbackOrder\.join\(","\)/);
+  assert.match(gateway, /AI_PRIMARY_PROVIDER:\s*options\.primaryProvider\s*\?\?\s*settings\.primaryProvider/);
+  assert.match(gateway, /AI_AUTO_FALLBACK_ENABLED:\s*options\.disableFallback\s*\?\s*"false"\s*:\s*settings\.autoFallbackEnabled\s*\?\s*"true"\s*:\s*"false"/);
+  assert.match(gateway, /AI_FAILOVER_ORDER:\s*options\.disableFallback\s*\?\s*""\s*:\s*settings\.fallbackOrder\.join\(","\)/);
   assert.match(route, /providerSettings\.billingMode === "rexnora_credits"/);
   assert.match(route, /BYOK requests are billed directly by the selected provider/);
 });

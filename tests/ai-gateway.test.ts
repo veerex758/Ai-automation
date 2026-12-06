@@ -156,30 +156,58 @@ test("Groq records token usage when structured-output validation rejects malform
   }]);
 });
 
-test("Gemini adapter supports tool calls without executing them", async () => {
+test("Gemini adapter strips unsupported schema keywords from tools while preserving server-side validation", async () => {
+  let requestBody: Record<string, unknown> | undefined;
   const provider = createGeminiProvider({
     env,
-    fetchImpl: fakeFetch({
-      choices: [{
-        message: {
-          content: null,
-          tool_calls: [{
-            id: "call_1",
-            type: "function",
-            function: { name: "workflow.list", arguments: '{"limit":5}' },
-          }],
-        },
-        finish_reason: "tool_calls",
-      }],
-      usage: { prompt_tokens: 4, completion_tokens: 3 },
-    }),
+    fetchImpl: async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: null,
+            tool_calls: [{
+              id: "call_1",
+              type: "function",
+              function: { name: "workflow.list", arguments: '{"limit":5}' },
+            }],
+          },
+          finish_reason: "tool_calls",
+        }],
+        usage: { prompt_tokens: 4, completion_tokens: 3 },
+      }), { status: 200 });
+    },
   });
 
   const result = await provider.generateWithTools({
     prompt: "List recent workflows.",
-    tools: [{ name: "workflow.list", description: "List workflows", parameters: { type: "object" } }],
+    tools: [{
+      name: "workflow.list",
+      description: "List workflows",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          filter: {
+            type: "object",
+            additionalProperties: false,
+            properties: { status: { type: "string" } },
+          },
+        },
+      },
+    }, {
+      name: "integration_list",
+      description: "List app connection status",
+      parameters: { type: "object", additionalProperties: false, properties: {} },
+    }],
   }, { ...context, task: "agent_tool_calling" });
 
+  const sentTools = requestBody?.tools as Array<{ function?: { parameters?: Record<string, unknown> } }>;
+  const sentParameters = sentTools[0]?.function?.parameters as Record<string, unknown>;
+  const sentFilter = (sentParameters.properties as Record<string, Record<string, unknown>>).filter;
+  assert.equal("additionalProperties" in sentParameters, false);
+  assert.equal("additionalProperties" in sentFilter, false);
+  assert.equal("parameters" in (sentTools[1]?.function ?? {}), false);
   assert.equal(result.output.toolCalls.length, 1);
   assert.equal(result.output.toolCalls[0].name, "workflow.list");
   assert.deepEqual(result.output.toolCalls[0].arguments, { limit: 5 });

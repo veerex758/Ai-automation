@@ -1,56 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { redactSensitiveData } from "@/lib/integrations/redact-sensitive";
 
-type ToolDefinition = {
-  id: string;
-  name: string;
-  description: string;
-  parameters: Record<string, unknown>;
-};
-
-const definitions: ToolDefinition[] = [
-  {
-    id: "workflow.list",
-    name: "workflow_list",
-    description: "List workflows in the current workspace. Read-only.",
-    parameters: {
-      type: "object",
-      properties: {
-        status: { type: "string", enum: ["draft", "active", "paused", "archived"], description: "Optional workflow status filter." },
-      },
-    },
-  },
-  {
-    id: "workflow.get",
-    name: "workflow_get",
-    description: "Read one workflow in the current workspace by its UUID. Read-only.",
-    parameters: {
-      type: "object",
-      properties: { workflow_id: { type: "string", description: "Workflow UUID." } },
-      required: ["workflow_id"],
-    },
-  },
-  {
-    id: "integrations.list",
-    name: "integration_list",
-    description: "List connected integrations and verification status for the current workspace. Never returns credentials or tokens.",
-    parameters: { type: "object", properties: {} },
-  },
-];
-
-const byId = new Map(definitions.map((tool) => [tool.id, tool]));
-const byName = new Map(definitions.map((tool) => [tool.name, tool]));
-
-export function getAgentTools(ids: string[]) {
-  const selected = [...new Set(ids)];
-  const unknown = selected.filter((id) => !byId.has(id));
-  if (unknown.length) throw new Error("AGENT_TOOL_NOT_ALLOWED");
-  return selected.map((id) => byId.get(id)!);
-}
-
-export function getAgentToolByName(name: string) {
-  return byName.get(name);
-}
+export { getAgentTools, getAgentToolByName } from "./tool-definitions";
 
 export async function executeAgentTool(
   supabase: SupabaseClient,
@@ -60,7 +11,8 @@ export async function executeAgentTool(
 ): Promise<Record<string, unknown>> {
   if (toolId === "workflow.list") {
     const status = args.status;
-    if (status !== undefined && !["draft", "active", "paused", "archived"].includes(String(status))) {
+    if (Object.keys(args).some((key) => key !== "status") ||
+        (status !== undefined && !["draft", "active", "paused", "archived"].includes(String(status)))) {
       throw new Error("AGENT_TOOL_INVALID_ARGUMENT");
     }
     let query = supabase.from("workflows")
@@ -74,7 +26,7 @@ export async function executeAgentTool(
   }
 
   if (toolId === "workflow.get") {
-    const id = typeof args.workflow_id === "string" ? args.workflow_id : "";
+    const id = Object.keys(args).length === 1 && typeof args.workflow_id === "string" ? args.workflow_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
       throw new Error("AGENT_TOOL_INVALID_ARGUMENT");
     }
@@ -87,6 +39,7 @@ export async function executeAgentTool(
   }
 
   if (toolId === "integrations.list") {
+    if (Object.keys(args).length !== 0) throw new Error("AGENT_TOOL_INVALID_ARGUMENT");
     const [workspace, google] = await Promise.all([
       supabase.from("workspace_integrations")
         .select("provider,status,last_test_status,updated_at")

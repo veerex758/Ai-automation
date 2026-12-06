@@ -8,7 +8,7 @@ type Agent = { id: string; name: string; description: string; instructions: stri
 type Activity = { id: string; agent_id: string; event_type: string; details: Record<string, unknown>; created_at: string };
 type Run = { id: string; status: string; input: string; output: string | null; error_code: string | null; created_at: string };
 type AgentForm = { name: string; description: string; instructions: string; model_provider: "gemini"; model_name: string; tool_ids: string[]; status: "draft" | "ready" | "paused" };
-const blank: AgentForm = { name: "", description: "", instructions: "", model_provider: "gemini", model_name: "gemini-2.5-flash", tool_ids: [], status: "draft" };
+const blank: AgentForm = { name: "", description: "", instructions: "", model_provider: "gemini", model_name: "gemini-3.8-flash", tool_ids: [], status: "draft" };
 
 export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -52,7 +52,7 @@ export default function AgentsPage() {
 
   function selectAgent(agent: Agent) {
     setSelected(agent); setCreating(false); setInput(""); setOutput("");
-    setForm({ name: agent.name, description: agent.description, instructions: agent.instructions, model_provider: "gemini", model_name: agent.model_provider === "gemini" ? agent.model_name : "gemini-2.5-flash", tool_ids: agent.tool_ids ?? [], status: agent.status as AgentForm["status"] });
+    setForm({ name: agent.name, description: agent.description, instructions: agent.instructions, model_provider: "gemini", model_name: "gemini-3.8-flash", tool_ids: agent.tool_ids ?? [], status: agent.status as AgentForm["status"] });
     void loadRuns(agent.id);
   }
 
@@ -95,8 +95,25 @@ export default function AgentsPage() {
     setBusy(true); setError(""); setOutput("");
     try {
       const response = await fetch(`/api/agents/${selected.id}/runs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input }) });
-      const payload = await response.json() as { run?: { output?: string | null }; error?: string };
-      if (!response.ok) throw new Error(payload.error || "Agent run failed.");
+      const payload = await response.json() as {
+        run?: { output?: string | null };
+        error?: string;
+        errorCode?: string;
+        requestId?: string;
+        providerRequestId?: string;
+        run_id?: string;
+      };
+      if (!response.ok) {
+        if (payload.run_id) await loadRuns(selected.id);
+        const diagnostics = [
+          payload.error || "Agent run failed.",
+          payload.errorCode ? "Code: " + payload.errorCode : "",
+          payload.requestId ? "Rexnora Request ID: " + payload.requestId : "",
+          payload.run_id ? "Run ID: " + payload.run_id : "",
+          payload.providerRequestId ? "Provider ID: " + payload.providerRequestId : "",
+        ].filter(Boolean);
+        throw new Error(diagnostics.join(" · "));
+      }
       setOutput(payload.run?.output ?? "The model returned an empty response.");
       await loadRuns(selected.id); await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Agent run failed."); }
@@ -139,7 +156,7 @@ export default function AgentsPage() {
               <label>Agent name<input value={form.name} maxLength={80} onChange={e => setForm({...form,name:e.target.value})} placeholder="Lead qualification"/></label>
               <label>Description<input value={form.description} maxLength={500} onChange={e => setForm({...form,description:e.target.value})} placeholder="What should this agent help with?"/></label>
               <label>Instructions<textarea rows={6} maxLength={12000} value={form.instructions} onChange={e => setForm({...form,instructions:e.target.value})} placeholder="Role, goals, constraints, tone, and when to ask a human."/></label>
-              <div className="agent-form-row"><label>AI provider<input value="Google Gemini" readOnly aria-readonly="true"/></label><label>Model<input value={form.model_name} onChange={e => setForm({...form,model_name:e.target.value})}/></label></div>
+              <div className="agent-form-row"><label>AI provider<input value="Google Gemini" readOnly aria-readonly="true"/></label><label>Model<input value="Managed by Rexnora" readOnly aria-readonly="true"/></label></div><small>Rexnora maintains the model used by this agent. Configure provider access and billing under Workspace → AI Providers; each run records the model actually used.</small>
               <label>Lifecycle<select value={form.status} onChange={e => setForm({...form,status:e.target.value as AgentForm["status"]})}><option value="draft">Draft</option><option value="ready">Ready (model-only)</option><option value="paused">Paused</option></select></label>
               <label>Read-only tools<input value={form.tool_ids.join(", ")} onChange={e => setForm({...form,tool_ids:e.target.value.split(",").map(v=>v.trim()).filter(Boolean)})} placeholder="workflow.list, workflow.get, integrations.list"/></label>
               <div className="agent-boundary"><strong>Execution boundary</strong><p>Ready agents can use the approved read-only workspace tools: workflow.list, workflow.get, and integrations.list. Tool calls are permission-checked and audited. External actions, writes, workflow activation, and message sending remain disabled.</p></div>

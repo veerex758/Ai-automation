@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AI_QUALITY_BENCHMARK_CASES, AI_QUALITY_TASKS, getAIQualityCases } from "../lib/ai/quality/benchmark-dataset";
+import { getAgentTools } from "../lib/agents/tool-definitions";
 import { benchmarkDatasetSha256, qualifyBenchmark, summarizeBenchmark } from "../scripts/ai-quality-benchmark";
 import type { BenchmarkObservation } from "../scripts/ai-quality-benchmark";
 
@@ -16,6 +17,25 @@ test("each AI task has twenty deterministic, independently gradable benchmark ca
     }
   }
 });
+
+test("agent tool benchmarks use the exact registered read-only workspace tools", () => {
+  const definitions = getAgentTools(["workflow.list", "workflow.get", "integrations.list"])
+    .map(({ name, description, parameters }) => ({ name, description, parameters }));
+  const cases = getAIQualityCases("agent_tool_calling");
+  assert.equal(cases.length, 20);
+  for (const benchmarkCase of cases) {
+    assert.equal(benchmarkCase.mode, "tools");
+    assert.deepEqual(benchmarkCase.tools, definitions, benchmarkCase.id);
+    assert.equal(benchmarkCase.grade(benchmarkCase.expected).taskCorrect, true, benchmarkCase.id);
+    const expected = benchmarkCase.expected as { toolCalls: Array<{ name: string; arguments: Record<string, unknown> }> };
+    for (const call of expected.toolCalls) {
+      assert.ok(definitions.some((tool) => tool.name === call.name), benchmarkCase.id + " must use a registered tool");
+    }
+  }
+  assert.equal(cases.filter((item) => (item.expected as { toolCalls: unknown[] }).toolCalls.length === 0).length, 5);
+  assert.equal(cases.some((item) => JSON.stringify(item.tools).includes("create_approval_request")), false);
+});
+
 test("workflow graph grader rejects cycles even when every step is connected", () => {
   const benchmarkCase = getAIQualityCases("workflow_generation")[0];
   const expected = benchmarkCase.expected as { registrySteps: Array<{ id: string }>; edges: Array<{ id: string; source: string; target: string; label: string }> };

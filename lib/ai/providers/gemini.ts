@@ -11,6 +11,22 @@ import type {
 type GeminiEnv = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
 
+/** Gemini function-calling schemas use a narrower provider dialect than the canonical schemas. */
+function geminiToolParameters(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(geminiToolParameters);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => key !== "additionalProperties")
+    .map(([key, nested]) => [key, geminiToolParameters(nested)]));
+}
+
+function geminiToolHasParameters(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const properties = (value as Record<string, unknown>).properties;
+  return Boolean(properties && typeof properties === "object" &&
+    !Array.isArray(properties) && Object.keys(properties).length > 0);
+}
+
 function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIRequest>) {
   return {
     requestBytes: budget.requestBytes,
@@ -336,10 +352,17 @@ export function createGeminiProvider(options: {
         temperature: input.temperature ?? 0.2,
         max_tokens: input.maxOutputTokens ?? 1800,
         messages: messages(input),
-        tools: input.tools.map((tool) => ({
-          type: "function",
-          function: { name: tool.name, description: tool.description, parameters: tool.parameters },
-        })),
+        tools: input.tools.map((tool) => {
+          const parameters = geminiToolParameters(tool.parameters);
+          return {
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              ...(geminiToolHasParameters(parameters) ? { parameters } : {}),
+            },
+          };
+        }),
         tool_choice: input.toolChoice ?? "auto",
       }, context, input.model);
       try {
