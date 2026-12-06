@@ -252,7 +252,7 @@ export default function ConversationalAutomationBuilderPage() {
         : message.id.startsWith("assistant-clarify-")
           ? "Rexnora clarification"
           : "Rexnora simplification guidance";
-      return speaker + ": " + message.content;
+      return speaker + ": " + JSON.stringify(message.content);
     }).join("\n\n");
     setMessages(nextConversation);
     setInput("");
