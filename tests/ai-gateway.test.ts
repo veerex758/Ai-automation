@@ -12,6 +12,7 @@ import { createGeminiProvider } from "../lib/ai/providers/gemini";
 import { createGroqProvider } from "../lib/ai/providers/groq";
 import { createCloudflareProvider } from "../lib/ai/providers/cloudflare";
 import { measureSerializedAIRequest } from "../lib/ai/context-budget";
+import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "../lib/ai/validation/workflow-schema";
 import { AI_QUALITY_BENCHMARK_VERSION, AI_QUALITY_THRESHOLDS } from "../lib/ai/quality/policy";
 import { getAIQualityDatasetSha256 } from "../lib/ai/quality/benchmark-dataset";
 import { getQualificationSchedule } from "../lib/ai/quality/provider-scheduler";
@@ -36,6 +37,36 @@ function fakeFetch(payload: unknown, status = 200, extraHeaders: Record<string, 
     headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 }
+
+test("workflow planner schema accepts clarification-only responses but rejects partial graphs", () => {
+  const clarification = {
+    status: "needs_clarification",
+    registrySteps: [],
+    edges: [],
+    clarificationQuestions: ["Which event should start the workflow?"],
+  };
+  assert.deepEqual(validateWorkflowPlannerEnvelope(clarification, "registry", "gemini"), clarification);
+  assert.equal(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.required.includes("status"), true);
+  assert.equal(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.required.includes("clarificationQuestions"), true);
+
+  assert.throws(() => validateWorkflowPlannerEnvelope({
+    ...clarification,
+    registrySteps: [{ id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} }],
+  }, "registry", "gemini"));
+
+  assert.throws(() => validateWorkflowPlannerEnvelope({
+    ...clarification,
+    clarificationQuestions: [],
+  }, "registry", "gemini"));
+
+  const ready = {
+    status: "ready",
+    registrySteps: [{ id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} }],
+    edges: [],
+    clarificationQuestions: [],
+  };
+  assert.deepEqual(validateWorkflowPlannerEnvelope(ready, "registry", "gemini"), ready);
+});
 
 test("workflow generator delegates to the gateway without reading provider credentials itself", async () => {
   const { generateWorkflow } = await import("../lib/workflows/ai-workflow-generator.cjs");
