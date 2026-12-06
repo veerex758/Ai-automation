@@ -22,3 +22,12 @@ test("agent dashboard displays only safe error codes and correlation IDs", () =>
   assert.match(dashboard, /payload\.providerRequestId \? "Provider ID: "/);
   assert.doesNotMatch(dashboard, /providerMessage|rawProviderResponse|apiKey/);
 });
+
+
+test("agent run history GET does not depend on the POST request correlation ID", () => {
+  const getHandler = route.slice(route.indexOf("export async function GET"), route.indexOf("export async function POST"));
+  const postHandler = route.slice(route.indexOf("export async function POST"));
+  assert.match(getHandler, /const a = await auth\(\)/);
+  assert.doesNotMatch(getHandler, /auth\(requestId\)/);
+  assert.match(postHandler, /const requestId = randomUUID\(\);[\s\S]*const a = await auth\(requestId\)/);
+});
