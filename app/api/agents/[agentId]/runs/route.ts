@@ -14,10 +14,10 @@ const headers = { "Cache-Control": "private, no-store" };
 const DEFAULT_AGENT_MODEL = process.env.GEMINI_AI_MODEL?.trim() || "gemini-3.8-flash";
 type Context = { params: Promise<{ agentId: string }> };
 
-async function auth() {
+async function auth(requestId?: string) {
   const supabase = await createClient();
   const { data: { user }, error } = await supabase.auth.getUser();
-  if (error || !user) return { response: NextResponse.json({ error: "Authentication required." }, { status: 401, headers }) };
+  if (error || !user) return { response: NextResponse.json({ error: "Authentication required.", ...(requestId ? { requestId } : {}) }, { status: 401, headers }) };
   return { supabase, user };
 }
 
@@ -101,7 +101,7 @@ function messageForAgentError(code: string): string {
 }
 
 export async function GET(_request: NextRequest, context: Context) {
-  const a = await auth();
+  const a = await auth(requestId);
   if ("response" in a) return a.response;
   const { agentId } = await context.params;
   const { data: runs, error } = await a.supabase.from("agent_runs")
@@ -117,28 +117,28 @@ export async function POST(request: NextRequest, context: Context) {
   if ("response" in a) return a.response;
   const { agentId } = await context.params;
   let body: unknown;
-  try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid JSON." }, { status: 400, headers }); }
+  try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid JSON.", requestId }, { status: 400, headers }); }
   const input = body && typeof body === "object" && "input" in body && typeof body.input === "string" ? body.input.trim() : "";
-  if (!input || input.length > 12000) return NextResponse.json({ error: "Input must be 1–12,000 characters." }, { status: 400, headers });
+  if (!input || input.length > 12000) return NextResponse.json({ error: "Input must be 1–12,000 characters.", requestId }, { status: 400, headers });
 
   const { data: agent, error: agentError } = await a.supabase.from("agents")
     .select("id,workspace_id,name,instructions,model_provider,model_name,status,permissions,tool_ids")
     .eq("id", agentId).single();
-  if (agentError || !agent) return NextResponse.json({ error: "Agent not found." }, { status: 404, headers });
-  if (agent.model_provider !== "gemini") return NextResponse.json({ error: "Rexnora agents currently run on Gemini only. Update this agent configuration before running." }, { status: 409, headers });
-  if (agent.status !== "ready") return NextResponse.json({ error: "Set this agent to Ready before running it." }, { status: 409, headers });
-  if (!agent.instructions?.trim()) return NextResponse.json({ error: "Add agent instructions before running." }, { status: 422, headers });
+  if (agentError || !agent) return NextResponse.json({ error: "Agent not found.", requestId }, { status: 404, headers });
+  if (agent.model_provider !== "gemini") return NextResponse.json({ error: "Rexnora agents currently run on Gemini only. Update this agent configuration before running.", requestId }, { status: 409, headers });
+  if (agent.status !== "ready") return NextResponse.json({ error: "Set this agent to Ready before running it.", requestId }, { status: 409, headers });
+  if (!agent.instructions?.trim()) return NextResponse.json({ error: "Add agent instructions before running.", requestId }, { status: 422, headers });
 
   const permissions = isRecord(agent.permissions) ? agent.permissions : {};
   const configuredToolIds = Array.isArray(agent.tool_ids) ? agent.tool_ids.filter((id): id is string => typeof id === "string") : [];
   let toolDefinitions: ReturnType<typeof getAgentTools>;
   try {
     if (configuredToolIds.length && (permissions.mode !== "read_only" || permissions.allow_external_actions !== false)) {
-      return NextResponse.json({ error: "Agent tools require read-only permissions. External actions are not enabled." }, { status: 403, headers });
+      return NextResponse.json({ error: "Agent tools require read-only permissions. External actions are not enabled.", requestId }, { status: 403, headers });
     }
     toolDefinitions = getAgentTools(configuredToolIds);
   } catch {
-    return NextResponse.json({ error: "This agent includes a tool that is not in the approved tool registry." }, { status: 422, headers });
+    return NextResponse.json({ error: "This agent includes a tool that is not in the approved tool registry.", requestId }, { status: 422, headers });
   }
 
   let workspaceGateway: Awaited<ReturnType<typeof createWorkspaceAIGateway>>;
@@ -151,6 +151,7 @@ export async function POST(request: NextRequest, context: Context) {
     return NextResponse.json({
       error: "Rexnora could not load this workspace’s Gemini configuration. No agent run was started.",
       errorCode: "AI_PROVIDER_SETTINGS_UNAVAILABLE",
+      requestId,
     }, { status: 503, headers });
   }
 
@@ -161,20 +162,21 @@ export async function POST(request: NextRequest, context: Context) {
     return NextResponse.json({
       error: messageForAgentError("AI_NOT_CONFIGURED"),
       errorCode: "AI_NOT_CONFIGURED",
+      requestId,
     }, { status: 503, headers });
   }
 
   const { data: usage, error: usageError } = await a.supabase.rpc("consume_agent_run_usage", {
     p_workspace_id: agent.workspace_id, p_agent_id: agent.id, p_idempotency_key: randomUUID(),
   });
-  if (usageError) return NextResponse.json({ error: "Usage metering unavailable. Apply Phase 5 billing migration." }, { status: 503, headers });
-  if (!usage?.allowed) return NextResponse.json({ error: "Monthly agent run limit reached. Upgrade your plan.", entitlement: usage }, { status: 402, headers });
+  if (usageError) return NextResponse.json({ error: "Usage metering unavailable. Apply Phase 5 billing migration.", requestId }, { status: 503, headers });
+  if (!usage?.allowed) return NextResponse.json({ error: "Monthly agent run limit reached. Upgrade your plan.", entitlement: usage, requestId }, { status: 402, headers });
 
   const { data: run, error: insertError } = await a.supabase.from("agent_runs").insert({
     workspace_id: agent.workspace_id, agent_id: agent.id, actor_user_id: a.user.id,
     status: "running", input, model_provider: "gemini", model_name: DEFAULT_AGENT_MODEL,
   }).select("id").single();
-  if (insertError || !run) return NextResponse.json({ error: "Could not create agent run." }, { status: 500, headers });
+  if (insertError || !run) return NextResponse.json({ error: "Could not create agent run.", requestId }, { status: 500, headers });
 
   const pendingMetrics: Promise<void>[] = [];
   const onProviderAttempt = (attempt: AIProviderAttempt) => {
