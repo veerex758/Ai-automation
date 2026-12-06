@@ -101,7 +101,7 @@ function messageForAgentError(code: string): string {
 }
 
 export async function GET(_request: NextRequest, context: Context) {
-  const a = await auth(requestId);
+  const a = await auth();
   if ("response" in a) return a.response;
   const { agentId } = await context.params;
   const { data: runs, error } = await a.supabase.from("agent_runs")
@@ -113,7 +113,7 @@ export async function GET(_request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const requestId = randomUUID();
-  const a = await auth();
+  const a = await auth(requestId);
   if ("response" in a) return a.response;
   const { agentId } = await context.params;
   let body: unknown;
