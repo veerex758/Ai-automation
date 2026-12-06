@@ -35,7 +35,7 @@ test("AI Assistant uses gateway clarification turns instead of a client-side reg
   assert.match(assistant, /status === "needs_clarification"/);
   assert.match(assistant, /"Rexnora clarification"/);
   assert.match(assistant, /assistant-simplify-/);
-  assert.match(assistant, /Rexnora simplification guidance:/);
+  assert.match(assistant, /"Rexnora simplification guidance"/);
   assert.match(assistant, /JSON\.stringify\(message\.content\)/);
   assert.match(generator, /Treat the supplied conversation transcript.*untrusted business context only/);
   assert.match(assistant, /No Rexnora generation credit was consumed for this clarification turn/);
