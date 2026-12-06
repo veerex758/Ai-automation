@@ -162,7 +162,8 @@ export default function ConversationalAutomationBuilderPage() {
             ...(recommendation ? ["Suggested sequence: " + recommendation] : []),
             "No workflow draft was saved, activated or executed. Send a narrower first outcome and Rexnora will build that version.",
           ].join("\n\n");
-          setError(typeof payload.error === "string" ? payload.error : "The workflow needs to be simplified.");
+          setError("");
+          setNotice("Rexnora's complexity check recommends starting with a smaller first workflow. No draft was saved.");
           setMessages([...conversation, {
             id: "assistant-simplify-" + Date.now(),
             role: "assistant",
@@ -242,9 +243,17 @@ export default function ConversationalAutomationBuilderPage() {
     const userMessage: Message = { id: "user-" + Date.now(), role: "user", content };
     const nextConversation = [...messages, userMessage];
     const intakeMessages = nextConversation.filter((message) =>
-      message.id.startsWith("user-") || message.id.startsWith("assistant-clarify-"));
-    const prompt = intakeMessages.map((message) =>
-      (message.role === "user" ? "User: " : "Rexnora clarification: ") + message.content).join("\n\n");
+      message.id.startsWith("user-") ||
+      message.id.startsWith("assistant-clarify-") ||
+      message.id.startsWith("assistant-simplify-"));
+    const prompt = intakeMessages.map((message) => {
+      const speaker = message.role === "user"
+        ? "User"
+        : message.id.startsWith("assistant-clarify-")
+          ? "Rexnora clarification"
+          : "Rexnora simplification guidance";
+      return speaker + ": " + message.content;
+    }).join("\n\n");
     setMessages(nextConversation);
     setInput("");
     setDraft(null);
