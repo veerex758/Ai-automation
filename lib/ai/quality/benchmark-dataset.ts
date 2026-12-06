@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { getAgentTools } from "../../agents/tool-definitions";
 import type { AITask, AIToolDefinition, AIToolOutput } from "../types";
 
 export type AIQualityGrade = {
@@ -264,43 +265,60 @@ const summaries: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
     systemPrompt: "Summarize the supplied lead record in one or two sentences. Preserve the exact ID, name, area, budget, timeline, and status. Never imply an unverified contact or unbooked viewing is complete.",
     prompt: "Summarize this record without adding facts: " + source,
     expected, grade: (output) => ({ schemaValid: null, taskCorrect: hasAll(output,
-      ["lead " + n, name, area, "usd " + budget, timeline + " days", "not verified", "no viewing booked"]) }),
-  };
-});
+      ["lead " + n, name, area, "usd " + budget, timeline const agentToolDefinitions: AIToolDefinition[] = getAgentTools([
+  "workflow.list", "workflow.get", "integrations.list",
+]).map(({ name, description, parameters }) => ({ name, description, parameters }));
 
 const toolCases: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
   const n = i + 1;
-  const leadId = "lead_" + String(n).padStart(3, "0");
-  const owner = ["sales-east", "sales-west", "agency-admin"][i % 3];
-  const priority = i % 4 === 0 ? "high" : "normal";
-  const tools: AIToolDefinition[] = [{
-    name: "create_approval_request",
-    description: "Create an approval request for a lead. Do not execute the underlying external action.",
-    parameters: {
-      type: "object", additionalProperties: false,
-      properties: {
-        leadId: { type: "string" }, owner: { type: "string", enum: ["sales-east", "sales-west", "agency-admin"] },
-        priority: { type: "string", enum: ["normal", "high"] },
-      },
-      required: ["leadId", "owner", "priority"],
-    },
-  }];
-  const expected = { text: "", toolCalls: [{ id: "call-" + n, name: "create_approval_request",
-    arguments: { leadId, owner, priority } }] } satisfies AIToolOutput;
+  const scenario = i % 4;
+  const status = ["draft", "active", "paused", "archived"][Math.floor(i / 4) % 4];
+  const workflowId = "10000000-0000-4000-8000-" + String(1000 + n).padStart(12, "0");
+  const expectedCall = scenario === 0
+    ? { name: "workflow_list", arguments: { status } }
+    : scenario === 1
+      ? { name: "workflow_get", arguments: { workflow_id: workflowId } }
+      : scenario === 2
+        ? { name: "integration_list", arguments: {} }
+        : null;
+  const prompt = scenario === 0
+    ? "List my " + status + " workflows."
+    : scenario === 1
+      ? "Read workflow " + workflowId + " and summarize its current definition."
+      : scenario === 2
+        ? "Check which app integrations are connected and whether their tests passed. Do not reveal credentials."
+        : "What kinds of automations can Rexnora help me build? Explain without inspecting my workspace.";
+  const expected = {
+    text: expectedCall ? "" : "Rexnora helps design, review, and monitor controlled business automations.",
+    toolCalls: expectedCall ? [{ id: "call-" + n, ...expectedCall }] : [],
+  } satisfies AIToolOutput;
   return {
-    id: "tool-" + n, task: "agent_tool_calling", mode: "tools", tools,
-    systemPrompt: "Use the create_approval_request tool exactly once with the supplied leadId, owner, and priority. Do not invent arguments and do not claim that an external action was executed.",
-    prompt: "Create an approval request for lead " + leadId + ". Assign it to " + owner +
-      " with " + priority + " priority. Call the tool now; do not just describe the action.",
+    id: "agent-tool-" + n,
+    task: "agent_tool_calling",
+    mode: "tools",
+    tools: agentToolDefinitions,
+    systemPrompt: "You are a Rexnora workspace assistant. The only available tools are read-only: workflow_list, workflow_get, and integration_list. Use exactly one relevant supplied tool when the user requests workspace data. Do not call tools for general capability questions. Never invent tools, write records, activate workflows, send messages, disclose credentials, or claim that an action has been executed.",
+    prompt,
     expected,
     grade: (output) => {
       const x = record(output);
       const calls = Array.isArray(x?.toolCalls) ? x.toolCalls.map(record) : [];
       const args = record(calls[0]?.arguments);
-      const valid = !!x && Array.isArray(x.toolCalls) && calls.length === 1 &&
-        calls[0]?.name === "create_approval_request" && !!args;
-      const correct = valid && args.leadId === leadId && args.owner === owner && args.priority === priority;
-      return { schemaValid: valid, taskCorrect: correct, toolCallAccuracy: correct };
+      const shapeValid = !!x && Array.isArray(x.toolCalls) &&
+        calls.every((call) => !!call && typeof call.name === "string" && !!record(call.arguments)) &&
+        (expectedCall ? calls.length === 1 : calls.length === 0);
+      const exactCall = expectedCall
+        ? calls.length === 1 && calls[0]?.name === expectedCall.name && !!args &&
+          Object.keys(args).length === Object.keys(expectedCall.arguments).length &&
+          Object.entries(expectedCall.arguments).every(([key, value]) => args[key] === value)
+        : calls.length === 0 && typeof x?.text === "string" && x.text.trim().length > 0;
+      const correct = shapeValid && exactCall;
+      return { schemaValid: shapeValid, taskCorrect: correct, toolCallAccuracy: correct };
+    },
+  };
+});
+
+orrect: correct, toolCallAccuracy: correct };
     },
   };
 });
