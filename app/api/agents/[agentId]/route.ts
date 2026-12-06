@@ -31,7 +31,7 @@ try{getAgentTools(Array.isArray(agent.tool_ids)?agent.tool_ids:[])}catch{toolsVa
 const permissions=agent.permissions&&typeof agent.permissions==="object"?agent.permissions as Record<string,unknown>:{};
 const workspaceGateway=await createWorkspaceAIGateway(agent.workspace_id,{primaryProvider:"gemini",disableFallback:true});
 const providerConfigured=agent.model_provider==="gemini"&&(workspaceGateway.settings.billingMode==="byok"
- ? workspaceGateway.providerCredentialStatus.gemini.verified
+ ? workspaceGateway.providerCredentialStatus.gemini.verified && workspaceGateway.providerCredentialStatus.gemini.saved
  : Boolean(process.env.GEMINI_API_KEY||process.env.AIVANTA_AI_API_KEY));
 const permissionsValid=permissions.mode==="read_only"&&permissions.allow_external_actions===false;
 const checks=[

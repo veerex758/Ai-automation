@@ -153,7 +153,7 @@ export async function POST(request: NextRequest, context: Context) {
   }
 
   const geminiCredentialReady = workspaceGateway.settings.billingMode === "byok"
-    ? workspaceGateway.providerCredentialStatus.gemini.verified
+    ? workspaceGateway.providerCredentialStatus.gemini.verified && workspaceGateway.providerCredentialStatus.gemini.saved
     : Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.AIVANTA_AI_API_KEY?.trim());
   if (!geminiCredentialReady) {
     return NextResponse.json({

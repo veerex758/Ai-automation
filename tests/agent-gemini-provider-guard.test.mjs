@@ -16,7 +16,7 @@ test("agent creation rejects non-Gemini providers instead of silently switching 
 test("agent updates and readiness checks require configured Gemini credentials", () => {
   assert.match(updateRoute, /update\.model_provider!=="gemini"/);
   assert.match(updateRoute, /createWorkspaceAIGateway/);
-  assert.match(updateRoute, /workspaceGateway\.providerCredentialStatus\.gemini\.verified/);
+  assert.match(updateRoute, /workspaceGateway\.providerCredentialStatus\.gemini\.verified\s*&&\s*workspaceGateway\.providerCredentialStatus\.gemini\.saved/);
 });
 
 test("agent execution fails closed for legacy non-Gemini records before usage is consumed", () => {
@@ -35,6 +35,7 @@ test("agent dashboard presents Gemini as the only selectable provider", () => {
   assert.match(dashboard, /value="Google Gemini" readOnly/);
   assert.match(dashboard, /gemini-3\.8-flash/);
   assert.match(dashboard, /Model selection is managed centrally/);
+  assert.match(dashboard, /value="Managed in AI Providers" readOnly/);
   assert.match(dashboard, /Tool-call trace/);
   assert.match(dashboard, /item\.details\.tool_id/);
   assert.doesNotMatch(dashboard, /<option value="openai">OpenAI<\/option>/);
