@@ -34,6 +34,8 @@ test("AI Assistant uses gateway clarification turns instead of a client-side reg
   assert.match(assistant, /assistant-clarify-/);
   assert.match(assistant, /status === "needs_clarification"/);
   assert.match(assistant, /Rexnora clarification:/);
+  assert.match(assistant, /assistant-simplify-/);
+  assert.match(assistant, /Rexnora simplification guidance:/);
   assert.match(assistant, /No Rexnora generation credit was consumed for this clarification turn/);
 });
 
@@ -42,6 +44,7 @@ test("AI Assistant presents server complexity reasons and the recommended smalle
   assert.match(assistant, /feasibility\.reasons/);
   assert.match(assistant, /feasibility\.suggestedSimplification/);
   assert.match(assistant, /A safer first version:/);
+  assert.match(assistant, /Rexnora's complexity check recommends starting with a smaller first workflow/);
 });
 
 test("clarification is returned before the workflow usage-settlement RPC", () => {
