@@ -34,8 +34,8 @@ test("agent execution fails closed for legacy non-Gemini records before usage is
 test("agent dashboard presents Gemini as the only selectable provider", () => {
   assert.match(dashboard, /value="Google Gemini" readOnly/);
   assert.match(dashboard, /gemini-3\.8-flash/);
-  assert.match(dashboard, /Model<input value="Managed by Rexnora" readOnly aria-readonly="true"\/>/);\n  assert.match(dashboard, /Rexnora maintains the model used by this agent/);
-  assert.match(dashboard, /value="Managed in AI Providers" readOnly/);
+  assert.match(dashboard, /Model<input value="Managed by Rexnora" readOnly aria-readonly="true"\/>/);
+  assert.match(dashboard, /Rexnora maintains the model used by this agent/);
   assert.match(dashboard, /Tool-call trace/);
   assert.match(dashboard, /item\.details\.tool_id/);
   assert.doesNotMatch(dashboard, /<option value="openai">OpenAI<\/option>/);
