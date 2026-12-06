@@ -21,10 +21,10 @@ export async function GET(request:NextRequest){
   if(error)throw new Error("AI_PROVIDER_HEALTH_QUERY_FAILED");
   const rows=(Array.isArray(data)?data:[]) as Row[];
   const byProvider=new Map<string,ProviderBucket>();
-  let creditsCharged=0,creditsRolledBack=0,agentCreditsCharged=0;
+  let creditsCharged=0,creditsRolledBack=0,agentRunSuccessEvents=0;
   for(const r of rows){
    if(r.provider==="platform"&&r.task==="workflow_generation"){creditsCharged+=n(r.credits_charged);creditsRolledBack+=n(r.credits_rolled_back);}
-   if(r.provider!=="platform"&&r.task==="agent_tool_calling")agentCreditsCharged+=n(r.credits_charged);
+   if(r.provider!=="platform"&&r.task==="agent_tool_calling")agentRunSuccessEvents+=n(r.credits_charged);
    if(r.provider==="platform"||n(r.request_count)===0)continue;
    let p=byProvider.get(r.provider);
    if(!p){p={provider:r.provider,requests:0,successes:0,rateLimits:0,overloads:0,latency:0,fallbacks:0,schemaSamples:0,schemaFailures:0,inputTokens:0,outputTokens:0,charged:0,rolledBack:0,models:new Map()};byProvider.set(r.provider,p);}
@@ -50,7 +50,7 @@ export async function GET(request:NextRequest){
     inputTokens:m.inputTokens,outputTokens:m.outputTokens})),
   })).sort((a,b)=>a.provider.localeCompare(b.provider));
   const finalizedCredits=creditsCharged+creditsRolledBack;
-  return NextResponse.json({windowHours:hours,since:since.toISOString(),until:until.toISOString(),generatedAt:new Date().toISOString(),providers,creditsCharged,creditsRolledBack,agentCreditsCharged,creditRollbackRate:finalizedCredits?creditsRolledBack/finalizedCredits:null,
-   note:"Hourly aggregates only. Credit rollback rate is released workflow-generation reservations divided by all finalized workflow-generation reservations; it is not a refund of a consumed credit. Agent-run charges are reported separately."},{headers});
+  return NextResponse.json({windowHours:hours,since:since.toISOString(),until:until.toISOString(),generatedAt:new Date().toISOString(),providers,creditsCharged,creditsRolledBack,agentRunSuccessEvents,creditRollbackRate:finalizedCredits?creditsRolledBack/finalizedCredits:null,
+   note:"Hourly aggregates only. Credit rollback rate is released workflow-generation reservations divided by all finalized workflow-generation reservations; it is not a refund of a consumed credit. Agent-run allowance is metered at run start; agent run success events are separate provider telemetry, not a customer-credit debit."},{headers});
  }catch{return NextResponse.json({error:"Provider health metrics are temporarily unavailable."},{status:503,headers});}
 }
