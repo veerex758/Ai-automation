@@ -138,6 +138,8 @@ Completed-stage evidence is maintained in [REXNORA_ENGINEERING_BASELINE_2026-11-
 - Add prompt-injection and untrusted-data defenses for workflow content, provider responses and webhook payloads.
 - Ensure agents cannot activate workflows, send messages, modify credentials or trigger external side effects unless a separate, explicit approval path is implemented.
 - Provide test runs, tool-call traces, clear failure reasons and usage accounting.
+- Replace client-side keyword/regex clarification gates with a structured gateway planner response; carry clarification answers into the next planning turn.
+- Surface deterministic complexity reasons and a specific smaller-first-workflow recommendation instead of a generic generation error.
 - Expand to write/action tools only after approval, confirmation and rollback behavior are designed and tested.
 
 **Exit gate**
@@ -307,4 +309,13 @@ Do not advance a stage because code was written. Advance it when its exit gate i
 - **Authenticated staging smoke tests still required:** (1) save an AI-generated draft and reload it, confirming it remains inactive; (2) submit an underspecified request and confirm clarification handling; (3) choose a missing/unverified app and confirm the handoff opens the matching connection setup and returns to the saved draft; (4) load/refresh the assistant's execution monitor and verify recent runs and diagnosis links are workspace-scoped; (5) trigger or fixture recognized and unknown failures and confirm user-safe explanations with no raw provider text, secrets or stack leakage. The existing manual E2E workflow does not cover these journeys, and no post-merge authenticated run for them is recorded here.
 - **Provider/customer acceptance:** No provider live-send or agency acceptance was performed as part of PR #296. No workflow was activated by this verification.
 - **Exit decision:** **Not passed for feature-specific authenticated acceptance.** Keep the readiness score unchanged and do not claim the full AI Operations Assistant journey or any broader Stage 2/3/5 exit until the five staging checks above pass on the READY merge deployment.
+
+
+## 2026-12-06 — PR #300: unified AI Agent gateway and safety boundary
+
+- **Change:** PR #300 merged to the canonical staging branch only as `c993f625bf305914a531e6b8bb17d0aea9cfb3b5`. The AI Agent now uses the workspace AI gateway; agent tool definitions are shared by runtime and benchmark; only three workspace-scoped read-only tools are exposed; unexpected tool arguments are rejected before database access; provider diagnostics are safely correlated; and provider-success telemetry is no longer labelled as a customer-credit debit.
+- **Automated verification:** exact-head GitHub Actions passed workflow validation, lint, type-check and build. Supabase clean migration replay and pgTAP passed. The MySQL/MongoDB worker-adapter integration workflow passed.
+- **Staging deployment:** Vercel deployment `dpl_GvRu4XWar1vtof5WPEmejcCEoeFj` reached READY for the merged staging commit. The generated route manifest includes the Agent run API and AI workflow-generation API. A filtered error/fatal runtime-log query returned no matching entries for that deployment at verification time.
+- **Commercial and safety boundary:** no database migration, production deployment, live model request, customer external action or workflow activation was performed. Agent monthly run allowance accounting was deliberately left unchanged; telemetry wording was corrected without changing entitlement semantics.
+- **Acceptance limitation:** CI/build and deployment readiness do not prove authenticated UI behavior or provider inference. No live authenticated Agent model call was run because it would consume BYOK/API balance or workspace AI usage. The five authenticated acceptance journeys recorded under Stage 5/PR #296 remain open; do not increase the readiness score or claim the Stage 5 exit gate based on this merge alone.
 

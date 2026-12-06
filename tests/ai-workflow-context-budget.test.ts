@@ -739,10 +739,11 @@ test("Cloudflare request eligibility remains governed by its configured context 
 
 
 test("workflow planner schema and validator agree on the strict registry envelope", () => {
-  assert.deepEqual(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.required, ["registrySteps", "edges"]);
+  assert.deepEqual(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.required, ["status", "registrySteps", "edges", "clarificationQuestions"]);
   assert.equal(WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA.additionalProperties, false);
 
   const valid = validateWorkflowPlannerEnvelope({
+    status: "ready",
     registrySteps: [{
       id: "start",
       nodeId: "manual",
@@ -751,28 +752,31 @@ test("workflow planner schema and validator agree on the strict registry envelop
       input: {},
     }],
     edges: [],
+    clarificationQuestions: [],
   }, "registry", "cloudflare");
   assert.ok(valid && typeof valid === "object");
 
   let caught: unknown;
   try {
-    validateWorkflowPlannerEnvelope({ registrySteps: [], edges: [] }, "registry", "cloudflare");
+    validateWorkflowPlannerEnvelope({ status: "ready", registrySteps: [], edges: [], clarificationQuestions: [] }, "registry", "cloudflare");
   } catch (error) {
     caught = error;
   }
   assert.ok(caught instanceof Error);
   assert.equal((caught as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
   const issues = (caught as Error & { validationIssues?: Array<{ path: string; code: string }> }).validationIssues ?? [];
-  assert.ok(issues.some((issue) => issue.path === "registrySteps" && issue.code === "too_small"));
+  assert.ok(issues.some((issue) => issue.path === "registrySteps" && issue.code === "custom"));
 
   let malformedStep: unknown;
   try {
     validateWorkflowPlannerEnvelope({
+      status: "ready",
       registrySteps: [{
         id: "start", nodeId: "manual", operationId: "start",
         kind: "trigger", input: {}, inventedField: true,
       }],
       edges: [],
+      clarificationQuestions: [],
     }, "registry", "cloudflare");
   } catch (error) {
     malformedStep = error;
@@ -785,10 +789,12 @@ test("workflow planner schema and validator agree on the strict registry envelop
   let malformedEdge: unknown;
   try {
     validateWorkflowPlannerEnvelope({
+      status: "ready",
       registrySteps: [{
         id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {},
       }],
       edges: [{ id: "bad", source: "start", target: "missing", label: "sideways" }],
+      clarificationQuestions: [],
     }, "registry", "cloudflare");
   } catch (error) {
     malformedEdge = error;
@@ -932,9 +938,13 @@ test("workflow planner rejects disconnected nodes, cycles and invalid IF branch 
     input: { to: "ops@example.test", subject: "Lead", text: "New lead" },
   };
 
-  const rejectedIssues = (value: unknown) => {
+  const rejectedIssues = (value: Record<string, unknown>) => {
     try {
-      validateWorkflowPlannerEnvelope(value, "registry", "cloudflare");
+      validateWorkflowPlannerEnvelope({
+        status: "ready",
+        clarificationQuestions: [],
+        ...value,
+      }, "registry", "cloudflare");
       assert.fail("Expected the unsafe graph to be rejected");
     } catch (error) {
       assert.equal((error as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
@@ -972,6 +982,7 @@ test("workflow planner rejects disconnected nodes, cycles and invalid IF branch 
 
 test("workflow planner still accepts a minimal connected acyclic graph", () => {
   const accepted = validateWorkflowPlannerEnvelope({
+    status: "ready",
     registrySteps: [
       { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
       {
@@ -980,6 +991,7 @@ test("workflow planner still accepts a minimal connected acyclic graph", () => {
       },
     ],
     edges: [{ id: "next", source: "start", target: "notify", label: "next" }],
+    clarificationQuestions: [],
   }, "registry", "cloudflare");
   assert.ok(accepted && typeof accepted === "object");
 });

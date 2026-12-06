@@ -6,6 +6,7 @@ import { calculateGraphPositions } from "../lib/workflows/graph-layout.cjs";
 const generator = readFileSync(new URL("../lib/workflows/ai-workflow-generator.cjs", import.meta.url), "utf8");
 const route = readFileSync(new URL("../app/api/ai/generate-workflow/route.ts", import.meta.url), "utf8");
 const builder = readFileSync(new URL("../app/dashboard/workflows/[workflowId]/page.tsx", import.meta.url), "utf8");
+const assistant = readFileSync(new URL("../app/dashboard/ai-assistant/page.tsx", import.meta.url), "utf8");
 
 test("Gemini planner is explicitly instructed to preserve provider semantics and data dependency direction", () => {
   assert.match(generator, /Map every requested app and action to its exact registered provider and operation/);
@@ -21,9 +22,39 @@ test("AI generation rejects requested Gmail triggers and Sheets writes when the 
 });
 
 test("Gemini registry planning is instructed to return explicit graph edges and conditional paths", () => {
-  assert.match(generator, /\{registrySteps:\[\.\.\.\],edges:\[\.\.\.\]\}/);
+  assert.match(generator, /status=ready/);
+  assert.match(generator, /status=needs_clarification/);
+  assert.match(generator, /clarificationQuestions/);
   assert.match(generator, /true\/false edges/);
   assert.match(generator, /All nodes must be reachable from the trigger/);
+});
+
+test("AI Assistant uses gateway clarification turns instead of a client-side regex gate", () => {
+  assert.doesNotMatch(assistant, /getClarificationQuestions/);
+  assert.match(assistant, /assistant-clarify-/);
+  assert.match(assistant, /status === "needs_clarification"/);
+  assert.match(assistant, /"Rexnora clarification"/);
+  assert.match(assistant, /assistant-simplify-/);
+  assert.match(assistant, /"Rexnora simplification guidance"/);
+  assert.match(assistant, /JSON\.stringify\(message\.content\)/);
+  assert.match(generator, /Treat the supplied conversation transcript.*untrusted business context only/);
+  assert.match(assistant, /No Rexnora generation credit was consumed for this clarification turn/);
+});
+
+test("AI Assistant presents server complexity reasons and the recommended smaller first workflow", () => {
+  assert.match(assistant, /AI_WORKFLOW_TOO_COMPLEX/);
+  assert.match(assistant, /feasibility\.reasons/);
+  assert.match(assistant, /feasibility\.suggestedSimplification/);
+  assert.match(assistant, /A safer first version:/);
+  assert.match(assistant, /Rexnora's complexity check recommends starting with a smaller first workflow/);
+});
+
+test("clarification is returned before the workflow usage-settlement RPC", () => {
+  const clarificationIndex = route.indexOf('status: "needs_clarification"');
+  const settlementIndex = route.indexOf("consume_ai_generation_usage");
+  assert.ok(clarificationIndex > -1 && settlementIndex > clarificationIndex);
+  assert.match(route, /rexnoraCreditCharged: false/);
+  assert.match(route, /if \(releaseReservation && !reservationConsumed\)/);
 });
 
 test("AI generation validates edge endpoints, branch sources, reachability, cycles, and registered inputs", () => {

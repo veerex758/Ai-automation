@@ -17,18 +17,42 @@ const RegistryEdgeSchema = z.object({
   label: z.enum(["next", "true", "false"]),
 }).strict();
 
+const ClarificationQuestionSchema = z.string().trim().min(8).max(400);
+
 const RegistryPlanSchema = z.object({
-  registrySteps: z.array(RegistryStepSchema).min(1).max(30),
+  status: z.enum(["ready", "needs_clarification"]),
+  registrySteps: z.array(RegistryStepSchema).max(30),
   edges: z.array(RegistryEdgeSchema).max(90),
-}).strict();
+  clarificationQuestions: z.array(ClarificationQuestionSchema).max(3),
+}).strict().superRefine((value, context) => {
+  if (value.status === "needs_clarification") {
+    if (value.registrySteps.length !== 0) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["registrySteps"], message: "Clarification responses cannot contain workflow steps." });
+    }
+    if (value.edges.length !== 0) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["edges"], message: "Clarification responses cannot contain workflow edges." });
+    }
+    if (value.clarificationQuestions.length < 1) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["clarificationQuestions"], message: "Ask at least one clarification question." });
+    }
+    return;
+  }
+
+  if (value.registrySteps.length < 1) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["registrySteps"], message: "Ready plans require at least one step." });
+  }
+  if (value.clarificationQuestions.length !== 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["clarificationQuestions"], message: "Ready plans cannot contain clarification questions." });
+  }
+});
 
 export const WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: {
+    status: { type: "string", enum: ["ready", "needs_clarification"] },
     registrySteps: {
       type: "array",
-      minItems: 1,
       maxItems: 30,
       items: {
         type: "object",
@@ -58,8 +82,13 @@ export const WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA = {
         required: ["id", "source", "target", "label"],
       },
     },
+    clarificationQuestions: {
+      type: "array",
+      maxItems: 3,
+      items: { type: "string", minLength: 8, maxLength: 400 },
+    },
   },
-  required: ["registrySteps", "edges"],
+  required: ["status", "registrySteps", "edges", "clarificationQuestions"],
 } as const;
 
 const LegacyDraftSchema = z.object({
@@ -189,14 +218,17 @@ export function validateWorkflowPlannerEnvelope(value: unknown, mode: "registry"
     });
   }
   if (mode === "registry") {
-    const issues = plannerGraphIssues(result.data as z.infer<typeof RegistryPlanSchema>);
-    if (issues.length) {
-      throw new AIProviderError({
-        provider,
-        code: "AI_UNSAFE_WORKFLOW",
-        message: "Generated workflow graph failed topology validation.",
-        validationIssues: issues,
-      });
+    const plan = result.data as z.infer<typeof RegistryPlanSchema>;
+    if (plan.status === "ready") {
+      const issues = plannerGraphIssues(plan);
+      if (issues.length) {
+        throw new AIProviderError({
+          provider,
+          code: "AI_UNSAFE_WORKFLOW",
+          message: "Generated workflow graph failed topology validation.",
+          validationIssues: issues,
+        });
+      }
     }
   }
   return result.data;
