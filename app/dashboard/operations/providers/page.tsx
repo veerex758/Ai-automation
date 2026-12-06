@@ -130,8 +130,8 @@ type SmokeCheck = {
   httpStatus?: number;
 };
 type Model={model:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number};
-type Provider={provider:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number;totalTokens:number;creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;models:Model[]};
-type HealthData={windowHours:number;since:string;until:string;generatedAt:string;providers:Provider[];creditsCharged:number;creditsRolledBack:number;agentCreditsCharged:number;creditRollbackRate:number|null;note:string};
+type Provider={provider:string;requests:number;successRate:number|null;rateLimitCount:number;rateLimitRate:number|null;overloadCount:number;overloadRate:number|null;averageLatencyMs:number|null;fallbackRate:number|null;schemaFailureRate:number|null;inputTokens:number;outputTokens:number;totalTokens:number;creditsCharged:number;creditsRolledBack:number;creditRollbackRate:number|null;models:Model[]};
+type HealthData={windowHours:number;since:string;until:string;generatedAt:string;providers:Provider[];creditsCharged:number;creditsRolledBack:number;agentRunSuccessEvents:number;creditRollbackRate:number|null;note:string};
 const providerIds:ProviderId[]=["gemini","groq","cloudflare"];
 const label=(id:ProviderId)=>id==="cloudflare"?"Cloudflare Workers AI":id==="groq"?"Groq":"Gemini";
 const percent=(v:number|null)=>v===null?"—":(v*100).toFixed(1)+"%";
@@ -498,7 +498,7 @@ export default function AIProviderHealthPage(){
    <Metric label="GENERATION CREDITS CHARGED" value={fmt(charged)} hint="Validated workflow generations"/>
    <Metric label="RESERVATIONS RELEASED" value={fmt(rolled)} hint="Failed generations; no charge"/>
    <Metric label="GENERATION ROLLBACK RATE" value={percent(data?.creditRollbackRate??null)} hint="Released ÷ finalized reservations"/>
-   <Metric label="AGENT CREDITS CHARGED" value={fmt(data?.agentCreditsCharged??0)} hint="Agent runs charged at start"/>
+   <Metric label="AGENT RUN SUCCESS EVENTS" value={fmt(data?.agentRunSuccessEvents??0)} hint="Provider telemetry after successful agent runs"/>
    <Metric label="PROVIDERS OBSERVED" value={fmt(data?.providers.length??0)} hint="With attempts in this period"/>
   </section>
   {loading&&!data?<p>Loading provider metrics…</p>:<>
@@ -523,7 +523,7 @@ export default function AIProviderHealthPage(){
    }
    <section className="operations-panel"><h2>Definitions and data boundaries</h2>
     <p>Success rate counts each provider attempt, including retries. Average latency includes failed attempts. Fallback frequency counts attempts selected as a fallback. Schema failure uses only structured requests with validation active.</p>
-    <p>Credit rollback rate measures workflow-generation reservation holds released before charge divided by all finalized generation reservations. It is not a refund of credits already consumed. Agent-run charges are shown separately because the current agent billing path consumes credits at run start and does not use the workflow reservation release lifecycle.</p>
+    <p>Credit rollback rate measures workflow-generation reservation holds released before charge divided by all finalized generation reservations. It is not a refund of credits already consumed. Agent-run allowance is metered at run start. This separate counter records successful-run provider telemetry; it is not a customer-credit debit or refund.</p>
     <p>Stored diagnostics are allowlisted aggregate data. Prompts, API keys, credentials, user identifiers, lead information and raw provider responses are excluded.</p>
     <p>Period: {data?.since?new Date(data.since).toLocaleString():"—"} – {data?.until?new Date(data.until).toLocaleString():"—"} · Updated {data?.generatedAt?new Date(data.generatedAt).toLocaleString():"—"}</p>
    </section>
