@@ -20,6 +20,13 @@ function geminiToolParameters(value: unknown): unknown {
     .map(([key, nested]) => [key, geminiToolParameters(nested)]));
 }
 
+function geminiToolHasParameters(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const properties = (value as Record<string, unknown>).properties;
+  return Boolean(properties && typeof properties === "object" &&
+    !Array.isArray(properties) && Object.keys(properties).length > 0);
+}
+
 function requestBudgetFields(budget: ReturnType<typeof measureSerializedAIRequest>) {
   return {
     requestBytes: budget.requestBytes,
@@ -345,10 +352,17 @@ export function createGeminiProvider(options: {
         temperature: input.temperature ?? 0.2,
         max_tokens: input.maxOutputTokens ?? 1800,
         messages: messages(input),
-        tools: input.tools.map((tool) => ({
-          type: "function",
-          function: { name: tool.name, description: tool.description, parameters: geminiToolParameters(tool.parameters) },
-        })),
+        tools: input.tools.map((tool) => {
+          const parameters = geminiToolParameters(tool.parameters);
+          return {
+            type: "function",
+            function: {
+              name: tool.name,
+              description: tool.description,
+              ...(geminiToolHasParameters(parameters) ? { parameters } : {}),
+            },
+          };
+        }),
         tool_choice: input.toolChoice ?? "auto",
       }, context, input.model);
       try {
