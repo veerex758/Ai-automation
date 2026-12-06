@@ -31,3 +31,9 @@ test("agent run history GET does not depend on the POST request correlation ID",
   assert.doesNotMatch(getHandler, /auth\(requestId\)/);
   assert.match(postHandler, /const requestId = randomUUID\(\);[\s\S]*const a = await auth\(requestId\)/);
 });
+
+test("unsupported read-only tool arguments fail with a safe validation explanation", () => {
+  assert.match(route, /AGENT_TOOL_INVALID_ARGUMENT"\) return 422/);
+  assert.match(route, /unsupported arguments for a read-only workspace tool/);
+  assert.match(route, /No operation was run/);
+});
