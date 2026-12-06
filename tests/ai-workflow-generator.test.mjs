@@ -173,6 +173,38 @@ test("registry mode returns only a bounded node plan and never executes it", asy
   assert.equal(result.saved, false);
   assert.equal(result.executed, false);
 });
+test("registry mode returns a bounded clarification response without any partial workflow", async () => {
+  let capturedSystemPrompt = "";
+  const result = await generateWorkflow({
+    prompt: "Handle incoming enquiries and route them appropriately.",
+    nodeCatalog: [],
+    mode: "registry",
+    env: { NODE_ENV: "test" },
+    gatewayGenerateStructured: async (request) => {
+      capturedSystemPrompt = request.systemPrompt;
+      return {
+        parsed: {
+          status: "needs_clarification",
+          registrySteps: [],
+          edges: [],
+          clarificationQuestions: ["Which event should start the workflow: a website enquiry or a WhatsApp message?"],
+        },
+        modelUsed: "test-model",
+        fallbackUsed: false,
+        usage: { inputTokens: 10, outputTokens: 12, totalTokens: 22 },
+      };
+    },
+  });
+
+  assert.match(capturedSystemPrompt, /status=needs_clarification/);
+  assert.equal(result.status, "needs_clarification");
+  assert.equal(result.clarificationQuestions.length, 1);
+  assert.equal(result.saved, false);
+  assert.equal(result.executed, false);
+  assert.equal("registrySteps" in result, false);
+  assert.equal("edges" in result, false);
+});
+
 test("registry mode rejects unexpected top-level fields", async () => {
   const plan = { registrySteps: [{ id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} }], execute: true };
   await assert.rejects(generateWorkflow({ prompt: "Start manually", mode: "registry", env, fetchImpl: fakeFetch({ choices: [{ message: { content: JSON.stringify(plan) } }] }) }), /AI_UNSAFE_WORKFLOW/);
