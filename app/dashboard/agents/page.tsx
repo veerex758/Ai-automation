@@ -101,12 +101,15 @@ export default function AgentsPage() {
         errorCode?: string;
         requestId?: string;
         providerRequestId?: string;
+        run_id?: string;
       };
       if (!response.ok) {
+        if (payload.run_id) await loadRuns(selected.id);
         const diagnostics = [
           payload.error || "Agent run failed.",
           payload.errorCode ? "Code: " + payload.errorCode : "",
-          payload.requestId ? "Rexnora ID: " + payload.requestId : "",
+          payload.requestId ? "Rexnora Request ID: " + payload.requestId : "",
+          payload.run_id ? "Run ID: " + payload.run_id : "",
           payload.providerRequestId ? "Provider ID: " + payload.providerRequestId : "",
         ].filter(Boolean);
         throw new Error(diagnostics.join(" · "));
