@@ -363,6 +363,23 @@ export async function POST(request: NextRequest) {
       getRequestBudgets,
       onPromptMeasure,
     });
+    if ("status" in result && result.status === "needs_clarification") {
+      const questions = "clarificationQuestions" in result && Array.isArray(result.clarificationQuestions)
+        ? result.clarificationQuestions.filter((question): question is string =>
+            typeof question === "string" && question.trim().length >= 8 && question.trim().length <= 400)
+        : [];
+      if (questions.length < 1 || questions.length > 3) {
+        return jsonResponse({ error: "The AI clarification response did not pass Rexnora's response validation.", errorCode: "AI_UNSAFE_WORKFLOW" }, { status: 422 });
+      }
+      return jsonResponse({
+        status: "needs_clarification",
+        clarificationQuestions: questions,
+        saved: false,
+        executed: false,
+        rexnoraCreditCharged: false,
+        message: "Rexnora needs one or more material details before it can safely prepare a workflow draft.",
+      }, { status: 200 });
+    }
     if (!("registrySteps" in result)) return jsonResponse({ error: "The AI provider did not return a registry-backed workflow plan." }, { status: 422 });
     let workflowFeasibility: ReturnType<typeof assessWorkflowFeasibility> | null = null;
     const registrySteps = result.registrySteps as Array<{
