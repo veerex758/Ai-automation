@@ -95,8 +95,22 @@ export default function AgentsPage() {
     setBusy(true); setError(""); setOutput("");
     try {
       const response = await fetch(`/api/agents/${selected.id}/runs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input }) });
-      const payload = await response.json() as { run?: { output?: string | null }; error?: string };
-      if (!response.ok) throw new Error(payload.error || "Agent run failed.");
+      const payload = await response.json() as {
+        run?: { output?: string | null };
+        error?: string;
+        errorCode?: string;
+        requestId?: string;
+        providerRequestId?: string;
+      };
+      if (!response.ok) {
+        const diagnostics = [
+          payload.error || "Agent run failed.",
+          payload.errorCode ? "Code: " + payload.errorCode : "",
+          payload.requestId ? "Rexnora ID: " + payload.requestId : "",
+          payload.providerRequestId ? "Provider ID: " + payload.providerRequestId : "",
+        ].filter(Boolean);
+        throw new Error(diagnostics.join(" · "));
+      }
       setOutput(payload.run?.output ?? "The model returned an empty response.");
       await loadRuns(selected.id); await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Agent run failed."); }
