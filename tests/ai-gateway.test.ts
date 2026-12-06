@@ -195,6 +195,10 @@ test("Gemini adapter strips unsupported schema keywords from tools while preserv
           },
         },
       },
+    }, {
+      name: "integration_list",
+      description: "List app connection status",
+      parameters: { type: "object", additionalProperties: false, properties: {} },
     }],
   }, { ...context, task: "agent_tool_calling" });
 
@@ -203,6 +207,7 @@ test("Gemini adapter strips unsupported schema keywords from tools while preserv
   const sentFilter = (sentParameters.properties as Record<string, Record<string, unknown>>).filter;
   assert.equal("additionalProperties" in sentParameters, false);
   assert.equal("additionalProperties" in sentFilter, false);
+  assert.equal("parameters" in (sentTools[1]?.function ?? {}), false);
   assert.equal(result.output.toolCalls.length, 1);
   assert.equal(result.output.toolCalls[0].name, "workflow.list");
   assert.deepEqual(result.output.toolCalls[0].arguments, { limit: 5 });
