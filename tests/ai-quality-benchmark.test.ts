@@ -113,11 +113,11 @@ test("failed-sample spend can disqualify a model on cost per successful operatio
 
 test("benchmark runner prices every provider attempt and preserves attempt spend on task failure", () => {
   const source = readFileSync(join(process.cwd(), "scripts/run-ai-quality-benchmark.ts"), "utf8");
-  assert.match(source, /const onProviderAttempt = \\(attempt: AIProviderAttempt\\)/);
-  assert.match(source, /pricingFor\\(attempt\\.provider \\?\\? provider\\.id, attempt\\.model\\)/);
-  assert.match(source, /contextFor\\("workflow_generation", onProviderAttempt\\)/);
-  assert.match(source, /contextFor\\(benchmarkCase\\.task, onProviderAttempt\\)/);
-  assert.match(source, /costUsd: measuredCost\\(\\)/);
+  assert.ok(source.includes("const onProviderAttempt = (attempt: AIProviderAttempt)"));
+  assert.ok(source.includes("pricingFor(attempt.provider ?? provider.id, attempt.model)"));
+  assert.ok(source.includes('contextFor("workflow_generation", onProviderAttempt)'));
+  assert.ok(source.includes("contextFor(benchmarkCase.task, onProviderAttempt)"));
+  assert.ok(source.includes("costUsd: measuredCost()"));
 });
 test("benchmark migration restricts table and RPC access to service_role", () => {
   const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261128141629_rexnora_ai_model_quality_qualification.sql"), "utf8");
