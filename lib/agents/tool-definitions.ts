@@ -13,6 +13,7 @@ const definitions: AgentToolDefinition[] = [
     description: "List workflows in the current workspace. Read-only.",
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
         status: { type: "string", enum: ["draft", "active", "paused", "archived"], description: "Optional workflow status filter." },
       },
@@ -24,6 +25,7 @@ const definitions: AgentToolDefinition[] = [
     description: "Read one workflow in the current workspace by its UUID. Read-only.",
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: { workflow_id: { type: "string", description: "Workflow UUID." } },
       required: ["workflow_id"],
     },
@@ -32,7 +34,7 @@ const definitions: AgentToolDefinition[] = [
     id: "integrations.list",
     name: "integration_list",
     description: "List connected integrations and verification status for the current workspace. Never returns credentials or tokens.",
-    parameters: { type: "object", properties: {} },
+    parameters: { type: "object", additionalProperties: false, properties: {} },
   },
 ];
 
