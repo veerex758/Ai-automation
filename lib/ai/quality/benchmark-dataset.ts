@@ -265,7 +265,11 @@ const summaries: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
     systemPrompt: "Summarize the supplied lead record in one or two sentences. Preserve the exact ID, name, area, budget, timeline, and status. Never imply an unverified contact or unbooked viewing is complete.",
     prompt: "Summarize this record without adding facts: " + source,
     expected, grade: (output) => ({ schemaValid: null, taskCorrect: hasAll(output,
-      ["lead " + n, name, area, "usd " + budget, timeline const agentToolDefinitions: AIToolDefinition[] = getAgentTools([
+      ["lead " + n, name, area, "usd " + budget, timeline + " days", "not verified", "no viewing booked"]) }),
+  };
+});
+
+const agentToolDefinitions: AIToolDefinition[] = getAgentTools([
   "workflow.list", "workflow.get", "integrations.list",
 ]).map(({ name, description, parameters }) => ({ name, description, parameters }));
 
@@ -314,11 +318,6 @@ const toolCases: AIQualityCase[] = Array.from({ length: 20 }, (_, i) => {
         : calls.length === 0 && typeof x?.text === "string" && x.text.trim().length > 0;
       const correct = shapeValid && exactCall;
       return { schemaValid: shapeValid, taskCorrect: correct, toolCallAccuracy: correct };
-    },
-  };
-});
-
-orrect: correct, toolCallAccuracy: correct };
     },
   };
 });
