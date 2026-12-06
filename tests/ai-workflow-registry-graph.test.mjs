@@ -22,7 +22,9 @@ test("AI generation rejects requested Gmail triggers and Sheets writes when the 
 });
 
 test("Gemini registry planning is instructed to return explicit graph edges and conditional paths", () => {
-  assert.match(generator, /\{registrySteps:\[\.\.\.\],edges:\[\.\.\.\]\}/);
+  assert.match(generator, /status=ready/);
+  assert.match(generator, /status=needs_clarification/);
+  assert.match(generator, /clarificationQuestions/);
   assert.match(generator, /true\/false edges/);
   assert.match(generator, /All nodes must be reachable from the trigger/);
 });
