@@ -1,12 +1,13 @@
 import {NextResponse,type NextRequest} from "next/server";
 import {createClient} from "@/lib/supabase/server";
 import {getAgentTools} from "@/lib/agents/tool-runtime";
+import {createWorkspaceAIGateway} from "@/lib/ai/workspace-gateway";
 const headers={"Cache-Control":"private, no-store"};
 type Ctx={params:Promise<{agentId:string}>};
 async function setup(){const supabase=await createClient();const {data:{user},error}=await supabase.auth.getUser();if(error||!user)return {response:NextResponse.json({error:"Authentication required."},{status:401,headers})};return {supabase,user};}
 export async function GET(_r:NextRequest,ctx:Ctx){try{const a=await setup();if("response"in a)return a.response;const {agentId}=await ctx.params;const {data:agent,error}=await a.supabase.from("agents").select("*").eq("id",agentId).single();if(error||!agent)return NextResponse.json({error:"Agent not found."},{status:404,headers});const {data:activity}=await a.supabase.from("agent_activity").select("id,event_type,details,created_at").eq("agent_id",agentId).order("created_at",{ascending:false}).limit(100);return NextResponse.json({agent,activity:activity??[]},{headers});}catch{return NextResponse.json({error:"Could not load agent."},{status:500,headers});}}
 export async function PATCH(request:NextRequest,ctx:Ctx){try{const a=await setup();if("response"in a)return a.response;const {agentId}=await ctx.params;const raw=await request.text();if(new TextEncoder().encode(raw).byteLength>16384)return NextResponse.json({error:"Request exceeds 16 KiB."},{status:413,headers});let body:Record<string,unknown>;try{body=JSON.parse(raw)}catch{return NextResponse.json({error:"Invalid JSON."},{status:400,headers});}
-const allowed=["name","description","instructions","model_provider","model_name","tool_ids","status"];const update:Record<string,unknown>={};for(const key of allowed)if(key in body)update[key]=body[key];
+const allowed=["name","description","instructions","model_provider","tool_ids","status"];const update:Record<string,unknown>={};for(const key of allowed)if(key in body)update[key]=body[key];
 if("name"in update&&(typeof update.name!=="string"||!update.name.trim()||update.name.trim().length>80))return NextResponse.json({error:"Name must be 1–80 characters."},{status:400,headers});
 if("description"in update&&(typeof update.description!=="string"||update.description.length>500))return NextResponse.json({error:"Description too long."},{status:400,headers});
 if("instructions"in update&&(typeof update.instructions!=="string"||update.instructions.length>12000))return NextResponse.json({error:"Instructions too long."},{status:400,headers});
@@ -28,7 +29,10 @@ export async function POST(_r:NextRequest,ctx:Ctx){try{const a=await setup();if(
 let toolsValid=Array.isArray(agent.tool_ids);
 try{getAgentTools(Array.isArray(agent.tool_ids)?agent.tool_ids:[])}catch{toolsValid=false;}
 const permissions=agent.permissions&&typeof agent.permissions==="object"?agent.permissions as Record<string,unknown>:{};
-const providerConfigured=agent.model_provider==="gemini"&&Boolean(process.env.GEMINI_API_KEY||process.env.AIVANTA_AI_API_KEY);
+const workspaceGateway=await createWorkspaceAIGateway(agent.workspace_id,{primaryProvider:"gemini",disableFallback:true});
+const providerConfigured=agent.model_provider==="gemini"&&(workspaceGateway.settings.billingMode==="byok"
+ ? workspaceGateway.providerCredentialStatus.gemini.verified
+ : Boolean(process.env.GEMINI_API_KEY||process.env.AIVANTA_AI_API_KEY));
 const permissionsValid=permissions.mode==="read_only"&&permissions.allow_external_actions===false;
 const checks=[
 {key:"name",ok:agent.name.trim().length>0,message:"Agent has a name."},
