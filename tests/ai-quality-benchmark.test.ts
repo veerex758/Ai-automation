@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AI_QUALITY_BENCHMARK_CASES, AI_QUALITY_TASKS, getAIQualityCases } from "../lib/ai/quality/benchmark-dataset";
 import { getAgentTools } from "../lib/agents/tool-definitions";
-import { benchmarkDatasetSha256, qualifyBenchmark, summarizeBenchmark } from "../scripts/ai-quality-benchmark";
+import { benchmarkAttemptCost, benchmarkDatasetSha256, qualifyBenchmark, summarizeBenchmark } from "../scripts/ai-quality-benchmark";
 import type { BenchmarkObservation } from "../scripts/ai-quality-benchmark";
 
 test("each AI task has twenty deterministic, independently gradable benchmark cases", () => {
@@ -70,12 +70,54 @@ test("recovery rate uses all controlled probes as its denominator", () => {
   assert.equal(result.metrics.p95LatencyMs, 118, "recovery probes must not affect measured p95 latency");
   assert.ok(Math.abs((result.metrics.costPerSuccessfulOperationUsd ?? Number.POSITIVE_INFINITY) - .002) < 1e-12);
 });
-test("partial missing cost data cannot produce a falsely cheap per-success cost", () => {
+test("per-attempt cost prefers provider-reported spend and otherwise uses exact model token pricing", () => {
+  const pricing = { inputUsdPer1MTokens: 1, outputUsdPer1MTokens: 2 };
+  assert.equal(benchmarkAttemptCost({ providerCostUsd: .012, inputTokens: 10, outputTokens: 10 }, pricing), .012);
+  assert.equal(benchmarkAttemptCost({ inputTokens: 1000, outputTokens: 500 }, pricing), .002);
+  assert.equal(benchmarkAttemptCost({ inputTokens: 1000 }, pricing), null);
+  assert.equal(benchmarkAttemptCost({ inputTokens: 1000, outputTokens: 500 }, null), null);
+});
+
+test("cost per successful operation includes spend from failed samples", () => {
   const metrics = summarizeBenchmark([
-    { schemaValid: null, taskCorrect: true, latencyMs: 100, costUsd: .001 },
-    { schemaValid: null, taskCorrect: true, latencyMs: 110, costUsd: null },
+    { schemaValid: true, taskCorrect: true, latencyMs: 100, costUsd: .002 },
+    { schemaValid: false, taskCorrect: false, latencyMs: 500, costUsd: .01 },
+  ]);
+  assert.equal(metrics.successfulOperations, 1);
+  assert.ok(Math.abs((metrics.costPerSuccessfulOperationUsd ?? 0) - .012) < 1e-12);
+});
+
+test("unknown spend on a failed provider attempt blocks cost qualification", () => {
+  const metrics = summarizeBenchmark([
+    { schemaValid: true, taskCorrect: true, latencyMs: 100, costUsd: .002 },
+    { schemaValid: false, taskCorrect: false, latencyMs: 500, costUsd: null },
   ]);
   assert.equal(metrics.costPerSuccessfulOperationUsd, null);
+});
+
+test("failed-sample spend can disqualify a model on cost per successful operation", () => {
+  const observations: BenchmarkObservation[] = [
+    ...Array.from({ length: 20 }, () => ({
+      schemaValid: null, taskCorrect: true, latencyMs: 100, costUsd: .001,
+    })),
+    { schemaValid: null, taskCorrect: false, latencyMs: 200, costUsd: 1.01 },
+    ...Array.from({ length: 3 }, () => ({
+      schemaValid: null, taskCorrect: false, latencyMs: 0, costUsd: null,
+      recoveryProbeSucceeded: true,
+    })),
+  ];
+  const result = qualifyBenchmark("workflow_debugging", observations, "b".repeat(64));
+  assert.ok(result.metrics.costPerSuccessfulOperationUsd! > result.thresholds.maximumCostPerSuccessfulOperationUsd);
+  assert.ok(result.reasons.includes("cost_above_threshold"));
+});
+
+test("benchmark runner prices every provider attempt and preserves attempt spend on task failure", () => {
+  const source = readFileSync(join(process.cwd(), "scripts/run-ai-quality-benchmark.ts"), "utf8");
+  assert.ok(source.includes("const onProviderAttempt = (attempt: AIProviderAttempt)"));
+  assert.ok(source.includes("pricingFor(attempt.provider ?? provider.id, attempt.model)"));
+  assert.ok(source.includes('contextFor("workflow_generation", onProviderAttempt)'));
+  assert.ok(source.includes("contextFor(benchmarkCase.task, onProviderAttempt)"));
+  assert.ok(source.includes("costUsd: measuredCost()"));
 });
 test("benchmark migration restricts table and RPC access to service_role", () => {
   const sql = readFileSync(join(process.cwd(), "supabase/migrations/20261128141629_rexnora_ai_model_quality_qualification.sql"), "utf8");

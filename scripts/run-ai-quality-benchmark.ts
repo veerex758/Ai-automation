@@ -10,11 +10,11 @@ import { createDefaultAIProviderRegistry, AIProviderRegistry } from "../lib/ai/r
 import { routeAIRequests } from "../lib/ai/router";
 import { SupabaseAIModelQualityStore } from "../lib/ai/quality/store";
 import type { AIModelQualityStore } from "../lib/ai/quality/types";
-import type { AIProvider, AIProviderId, AIRequestContext, AITextRequest, AIStructuredRequest, AIToolRequest } from "../lib/ai/types";
+import type { AIProvider, AIProviderAttempt, AIProviderId, AIRequestContext, AITextRequest, AIStructuredRequest, AIToolRequest } from "../lib/ai/types";
 import type { AITask } from "../lib/ai/types";
 import type { AIQualityCase } from "../lib/ai/quality/benchmark-dataset";
 import { AI_QUALITY_TASKS, getAIQualityCases } from "../lib/ai/quality/benchmark-dataset";
-import { benchmarkDatasetSha256, qualifyBenchmark } from "./ai-quality-benchmark";
+import { benchmarkAttemptCost, benchmarkDatasetSha256, qualifyBenchmark } from "./ai-quality-benchmark";
 import type { BenchmarkObservation } from "./ai-quality-benchmark";
 
 type Pricing = { inputUsdPer1MTokens: number; outputUsdPer1MTokens: number };
@@ -77,7 +77,10 @@ function usageCost(usage: { inputTokens: number; outputTokens: number; providerC
     usage.outputTokens * pricing.outputUsdPer1MTokens) / 1_000_000;
 }
 
-function contextFor(task: AITask): AIRequestContext {
+function contextFor(
+  task: AITask,
+  onProviderAttempt?: (attempt: AIProviderAttempt) => void,
+): AIRequestContext {
   const deadlineAt = Date.now() + 45_000;
   return {
     task,
@@ -86,6 +89,7 @@ function contextFor(task: AITask): AIRequestContext {
     timeoutMs: 16_000,
     deadlineAt,
     attemptBudget: { remainingProviderAttempts: 4, totalProviderAttempts: 0, deadlineAt },
+    onProviderAttempt,
   };
 }
 
@@ -286,10 +290,37 @@ async function invokeGateway(gateway: ReturnType<typeof createAIGateway>, benchm
 }
 
 async function runObservation(
-  provider: AIProvider, model: string, benchmarkCase: AIQualityCase, pricing: Pricing | null,
+  provider: AIProvider, model: string, benchmarkCase: AIQualityCase,
   env: Record<string, string | undefined>,
 ): Promise<BenchmarkObservation> {
   const started = Date.now();
+  let observedAttempts = 0;
+  let totalAttemptCostUsd = 0;
+  let unknownAttemptCost = false;
+  const onProviderAttempt = (attempt: AIProviderAttempt) => {
+    observedAttempts += 1;
+    try {
+      // Price the actual model used on each attempt, including backup models.
+      const attemptPricing = pricingFor(attempt.provider ?? provider.id, attempt.model);
+      const cost = benchmarkAttemptCost(attempt, attemptPricing);
+      if (cost === null) unknownAttemptCost = true;
+      else totalAttemptCostUsd += cost;
+    } catch {
+      // Missing or malformed pricing must not understate provider spend.
+      unknownAttemptCost = true;
+    }
+  };
+  const measuredCost = (
+    fallbackUsage?: { inputTokens: number; outputTokens: number; providerCostUsd?: number },
+  ): number | null => {
+    if (unknownAttemptCost) return null;
+    if (observedAttempts > 0) return totalAttemptCostUsd;
+    // Compatibility fallback for providers that return usage but omit callbacks.
+    // A local preflight failure with no provider request is a zero-cost sample.
+    return fallbackUsage
+      ? usageCost(fallbackUsage, pricingFor(provider.id, model))
+      : 0;
+  };
   try {
     let result: { output: unknown; usage: { inputTokens: number; outputTokens: number; providerCostUsd?: number } };
     if (benchmarkCase.task === "workflow_generation") {
@@ -299,15 +330,19 @@ async function runObservation(
       const gateway = createAIGateway(
         registry, probeEnv, new InMemoryCircuitBreakerStore(), noQualificationStore,
       );
-      result = await invokeActualBusinessOutcome(gateway, benchmarkCase, contextFor("workflow_generation"));
+      result = await invokeActualBusinessOutcome(
+        gateway, benchmarkCase, contextFor("workflow_generation", onProviderAttempt),
+      );
     } else {
-      result = await invokeProvider(provider, model, benchmarkCase, contextFor(benchmarkCase.task));
+      result = await invokeProvider(
+        provider, model, benchmarkCase, contextFor(benchmarkCase.task, onProviderAttempt),
+      );
     }
     const grade = benchmarkCase.grade(result.output);
     return {
       ...grade,
       latencyMs: Math.max(0, Date.now() - started),
-      costUsd: usageCost(result.usage, pricing),
+      costUsd: measuredCost(result.usage),
     };
   } catch {
     return {
@@ -315,7 +350,8 @@ async function runObservation(
       taskCorrect: false,
       ...(benchmarkCase.task === "workflow_generation" ? { workflowGraphCorrectness: false } : {}),
       ...(benchmarkCase.task === "agent_tool_calling" ? { toolCallAccuracy: false } : {}),
-      latencyMs: Math.max(0, Date.now() - started), costUsd: null,
+      latencyMs: Math.max(0, Date.now() - started),
+      costUsd: measuredCost(),
     };
   }
 }
@@ -394,7 +430,7 @@ async function main(): Promise<void> {
     const pricing = pricingFor(cli.provider, model);
     const observations: BenchmarkObservation[] = [];
     for (const benchmarkCase of cases) {
-      observations.push(await runObservation(route.provider, model, benchmarkCase, pricing, benchmarkEnv));
+      observations.push(await runObservation(route.provider, model, benchmarkCase, benchmarkEnv));
     }
     for (let i = 0; i < cli.recoveryProbes; i += 1) {
       const recovered = await runRecoveryProbe(route.provider, model, cases[i % cases.length], env);
