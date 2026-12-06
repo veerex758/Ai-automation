@@ -938,9 +938,13 @@ test("workflow planner rejects disconnected nodes, cycles and invalid IF branch 
     input: { to: "ops@example.test", subject: "Lead", text: "New lead" },
   };
 
-  const rejectedIssues = (value: unknown) => {
+  const rejectedIssues = (value: Record<string, unknown>) => {
     try {
-      validateWorkflowPlannerEnvelope(value, "registry", "cloudflare");
+      validateWorkflowPlannerEnvelope({
+        status: "ready",
+        clarificationQuestions: [],
+        ...value,
+      }, "registry", "cloudflare");
       assert.fail("Expected the unsafe graph to be rejected");
     } catch (error) {
       assert.equal((error as Error & { code?: string }).code, "AI_UNSAFE_WORKFLOW");
@@ -978,6 +982,7 @@ test("workflow planner rejects disconnected nodes, cycles and invalid IF branch 
 
 test("workflow planner still accepts a minimal connected acyclic graph", () => {
   const accepted = validateWorkflowPlannerEnvelope({
+    status: "ready",
     registrySteps: [
       { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
       {
@@ -986,6 +991,7 @@ test("workflow planner still accepts a minimal connected acyclic graph", () => {
       },
     ],
     edges: [{ id: "next", source: "start", target: "notify", label: "next" }],
+    clarificationQuestions: [],
   }, "registry", "cloudflare");
   assert.ok(accepted && typeof accepted === "object");
 });
