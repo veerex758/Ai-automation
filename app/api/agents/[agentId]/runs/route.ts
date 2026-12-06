@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AIToolCall, AIRequestContext, AIProviderAttempt } from "@/lib/ai/types";
 import { createClient } from "@/lib/supabase/server";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
+import { AIProviderError } from "@/lib/ai/errors";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 import { executeAgentTool, getAgentToolByName, getAgentTools } from "@/lib/agents/tool-runtime";
 
@@ -111,6 +112,7 @@ export async function GET(_request: NextRequest, context: Context) {
 }
 
 export async function POST(request: NextRequest, context: Context) {
+  const requestId = randomUUID();
   const a = await auth();
   if ("response" in a) return a.response;
   const { agentId } = await context.params;
@@ -287,7 +289,7 @@ export async function POST(request: NextRequest, context: Context) {
     const { error: auditError } = await a.supabase.from("agent_activity").insert({
       workspace_id: agent.workspace_id, agent_id: agent.id, actor_user_id: a.user.id,
       event_type: "agent.run_completed",
-      details: { run_id: run.id, provider: "gemini", model: actualModel, tools_enabled: toolDefinitions.map((tool) => tool.id) },
+      details: { run_id: run.id, request_id: requestId, provider: "gemini", model: actualModel, tools_enabled: toolDefinitions.map((tool) => tool.id) },
     });
     if (auditError) throw new Error("AGENT_RUN_AUDIT_FAILED");
     await recordAIProviderCreditLifecycle({
@@ -298,19 +300,22 @@ export async function POST(request: NextRequest, context: Context) {
       action: "charged",
       credits: 1,
     }).catch(() => undefined);
-    return NextResponse.json({ run: { id: run.id, status: "completed", output, model: actualModel, provider: "gemini" } }, { headers });
+    return NextResponse.json({ run: { id: run.id, status: "completed", output, model: actualModel, provider: "gemini" }, requestId }, { headers });
   } catch (error) {
     await flushMetrics();
     errorCode = safeAgentErrorCode(error);
+    const providerRequestId = error instanceof AIProviderError ? error.providerRequestId : undefined;
     await a.supabase.from("agent_runs").update({ status: "failed", error_code: errorCode, finished_at: new Date().toISOString() }).eq("id", run.id);
     await a.supabase.from("agent_activity").insert({
       workspace_id: agent.workspace_id, agent_id: agent.id, actor_user_id: a.user.id,
-      event_type: "agent.run_failed", details: { run_id: run.id, error_code: errorCode },
+      event_type: "agent.run_failed", details: { run_id: run.id, request_id: requestId, error_code: errorCode, ...(providerRequestId ? { provider_request_id: providerRequestId } : {}) },
     });
     return NextResponse.json({
       error: messageForAgentError(errorCode),
       errorCode,
       run_id: run.id,
+      requestId,
+      ...(providerRequestId ? { providerRequestId } : {}),
     }, { status: statusForAgentError(errorCode), headers });
   }
 }
