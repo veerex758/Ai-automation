@@ -1,0 +1,134 @@
+begin;
+select plan(24);
+
+insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
+  ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
+  ('dd440000-0000-4000-8000-000000000002','authenticated','authenticated','business-b@example.invalid','',now(),now())
+on conflict (id) do nothing;
+
+insert into public.workspaces(id,name,owner_id) values
+  ('cc330000-0000-4000-8000-000000000101','Business A fixture','cc330000-0000-4000-8000-000000000001'),
+  ('dd440000-0000-4000-8000-000000000202','Business B fixture','dd440000-0000-4000-8000-000000000002')
+on conflict (id) do nothing;
+
+insert into public.workspace_business_requests(
+  id,workspace_id,industry,request_type,source,source_event_id,customer_name,email,
+  contact_preference,requested_service,service_area,request_summary,created_by
+) values (
+  'cc330000-0000-4000-8000-000000000301',
+  'cc330000-0000-4000-8000-000000000101',
+  'home_services','service_request','web_form','tenant-a-event-1',
+  'Tenant A Customer','a@example.invalid','email','HVAC repair',
+  'Central area','Air conditioner inspection requested.',
+  'cc330000-0000-4000-8000-000000000001'
+),(
+  'dd440000-0000-4000-8000-000000000302',
+  'dd440000-0000-4000-8000-000000000202',
+  'private_clinic','appointment_request','web_form','tenant-b-event-1',
+  'Tenant B Customer','b@example.invalid','email','Dental check-up',
+  null,null,'dd440000-0000-4000-8000-000000000002'
+);
+
+select ok(
+  (select relrowsecurity from pg_class where oid='public.workspace_business_requests'::regclass),
+  'business request table has row-level security enabled'
+);
+select ok(not has_table_privilege('anon','public.workspace_business_requests','SELECT'),
+  'anonymous users cannot read business requests');
+select ok(not has_table_privilege('authenticated','public.workspace_business_requests','DELETE'),
+  'workspace users cannot directly delete business requests');
+select ok(not has_table_privilege('authenticated','public.workspace_business_requests','TRUNCATE'),
+  'workspace users cannot truncate business requests');
+
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,request_summary)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Clinic Patient','patient@example.invalid','Dental appointment','Free text is not permitted')$q$,
+  '23514', null, 'clinic records cannot store free-text request summaries'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,service_area)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Clinic Patient','patient@example.invalid','Dental appointment','Area 1')$q$,
+  '23514', null, 'clinic records cannot store Home Services location fields'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,preferred_appointment_at)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','inspection_request','Home Customer','home@example.invalid','HVAC inspection',now())$q$,
+  '23514', null, 'Home Services records cannot store clinic appointment preferences'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','estimate_request','Clinic Patient','patient@example.invalid','Dental appointment')$q$,
+  '23514', null, 'clinic request types are restricted to appointment or callback requests'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','appointment_request','Home Customer','home@example.invalid','HVAC repair')$q$,
+  '23514', null, 'Home Services cannot use clinic appointment request types'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,requested_service)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','callback_request','Home Customer','HVAC repair')$q$,
+  '23514', null, 'each request must provide an email address or phone number'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,consent_status,consent_at)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','callback_request','Home Customer','home@example.invalid','HVAC repair','unknown',now())$q$,
+  '23514', null, 'unknown consent cannot claim a consent timestamp'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,consent_status,consent_at)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','callback_request','Home Customer','home@example.invalid','HVAC repair','granted',now())$q$,
+  '23514', null, 'granted consent requires the exact consent wording'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,source,source_event_id,customer_name,email,requested_service)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','service_request','web_form','tenant-a-event-1','Duplicate Customer','duplicate@example.invalid','HVAC repair')$q$,
+  '23505', null, 'the same source event cannot create duplicate requests in one workspace'
+);
+
+select ok(
+  has_table_privilege('authenticated','public.workspace_business_requests','SELECT')
+  and has_table_privilege('authenticated','public.workspace_business_requests','INSERT')
+  and has_table_privilege('authenticated','public.workspace_business_requests','UPDATE'),
+  'authenticated workspace members have request read/create/update privileges'
+);
+select ok(
+  has_table_privilege('service_role','public.workspace_business_requests','SELECT')
+  and has_table_privilege('service_role','public.workspace_business_requests','INSERT'),
+  'trusted server-side processing can read and create business requests'
+);
+select ok(
+  exists(select 1 from pg_indexes where schemaname='public' and indexname='workspace_business_requests_source_event_uidx'),
+  'source event idempotency index exists'
+);
+
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"cc330000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+
+select is((select count(*)::integer from public.workspace_business_requests),1,
+  'Tenant A reads only its own request');
+select is((select count(*)::integer from public.workspace_business_requests where id='dd440000-0000-4000-8000-000000000302'),0,
+  'Tenant A cannot read Tenant B request by known ID');
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,created_by)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Forged Patient','forged@example.invalid','Appointment','cc330000-0000-4000-8000-000000000001')$q$,
+  '42501', null, 'Tenant A cannot create a request in Tenant B workspace'
+);
+insert into public.workspace_business_requests(
+  workspace_id,industry,request_type,customer_name,email,requested_service,created_by
+) values (
+  'cc330000-0000-4000-8000-000000000101','home_services','callback_request',
+  'Tenant A Second Customer','second@example.invalid','Plumbing',
+  'cc330000-0000-4000-8000-000000000001'
+);
+select is((select count(*)::integer from public.workspace_business_requests),2,
+  'Tenant A can create a request in its own workspace');
+
+select set_config('request.jwt.claims','{"sub":"dd440000-0000-4000-8000-000000000002","role":"authenticated"}',true);
+select is((select count(*)::integer from public.workspace_business_requests),1,
+  'Tenant B reads only its own request');
+select is((select count(*)::integer from public.workspace_business_requests where id='cc330000-0000-4000-8000-000000000301'),0,
+  'Tenant B cannot read Tenant A request by known ID');
+
+select * from finish();
+rollback;
