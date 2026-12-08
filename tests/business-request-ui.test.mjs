@@ -32,7 +32,7 @@ test("Clinic intake remains administrative and excludes Home Services free-text 
   assert.match(page, /form\.industry === "private_clinic"/);
   assert.match(page, /Administrative intake only/);
   assert.match(page, /symptoms, diagnoses, medication, treatment notes/);
-  assert.match(page, /request\\.industry === "home_services" && request\\.request_summary/);
+  assert.match(page, /request\.industry === "home_services" && request\.request_summary/);
 });
 
 test("business request API returns the consent evidence required by the inbox", () => {
