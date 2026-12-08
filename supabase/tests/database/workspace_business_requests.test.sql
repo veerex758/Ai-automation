@@ -1,5 +1,5 @@
 begin;
-select plan(30);
+select plan(32);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
@@ -102,25 +102,26 @@ select throws_ok(
 );
 
 select ok(
-  has_table_privilege('authenticated','public.workspace_business_requests','SELECT')
-  and has_column_privilege('authenticated','public.workspace_business_requests','workspace_id','INSERT')
-  and has_column_privilege('authenticated','public.workspace_business_requests','created_by','INSERT'),
-  'authenticated workspace members can read requests and insert only granted intake columns'
+  not has_table_privilege('authenticated','public.workspace_business_requests','SELECT')
+  and not has_table_privilege('authenticated','public.workspace_business_requests','INSERT'),
+  'authenticated clients cannot bypass API-level operations permissions'
 );
 select ok(
   not has_column_privilege('authenticated','public.workspace_business_requests','status','INSERT')
   and not has_column_privilege('authenticated','public.workspace_business_requests','workflow_run_id','INSERT')
   and not has_column_privilege('authenticated','public.workspace_business_requests','created_at','INSERT')
   and not has_column_privilege('authenticated','public.workspace_business_requests','updated_at','INSERT'),
-  'authenticated intake cannot set operational status, run links or timestamps'
+  'authenticated clients cannot set status, run links or timestamps'
 );
-select ok(not has_table_privilege('authenticated','public.workspace_business_requests','UPDATE'),
-  'authenticated clients cannot directly change request or booking status'
+select ok(
+  not has_table_privilege('authenticated','public.workspace_business_requests','UPDATE')
+  and not has_table_privilege('authenticated','public.workspace_business_requests','DELETE'),
+  'authenticated clients cannot directly alter or delete business requests'
 );
 select ok(
   has_table_privilege('service_role','public.workspace_business_requests','SELECT')
   and has_table_privilege('service_role','public.workspace_business_requests','INSERT'),
-  'trusted server-side processing can read and create business requests'
+  'trusted server-side processing can access business requests after API authorization'
 );
 select ok(
   exists(select 1 from pg_indexes where schemaname='public' and indexname='workspace_business_requests_source_event_uidx'),
@@ -139,41 +140,47 @@ select ok(
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"cc330000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 
+-- A workspace member without the application operations permission cannot
+-- bypass the permission-checked API by querying Supabase directly.
 select throws_ok(
-  $q$insert into public.workspace_business_requests(
-       workspace_id,industry,request_type,customer_name,email,requested_service,created_by,status
-     ) values (
-       'cc330000-0000-4000-8000-000000000101','home_services','callback_request',
-       'Forged Approval','forged@example.invalid','hvac',
-       'cc330000-0000-4000-8000-000000000001','approved'
-     )$q$,
-  '42501', null, 'authenticated intake cannot set an approved or scheduled status'
+  $q$select * from public.workspace_business_requests where id='cc330000-0000-4000-8000-000000000301'$q$,
+  '42501', null, 'Tenant A cannot read even its own requests through direct table access'
 );
-
-select is((select count(*)::integer from public.workspace_business_requests),1,
-  'Tenant A reads only its own request');
-select is((select count(*)::integer from public.workspace_business_requests where id='dd440000-0000-4000-8000-000000000302'),0,
-  'Tenant A cannot read Tenant B request by known ID');
+select throws_ok(
+  $q$select * from public.workspace_business_requests where id='dd440000-0000-4000-8000-000000000302'$q$,
+  '42501', null, 'Tenant A cannot read Tenant B requests through direct table access'
+);
 select throws_ok(
   $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,created_by)
-     values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Forged Patient','forged@example.invalid','dental','cc330000-0000-4000-8000-000000000001')$q$,
-  '42501', null, 'Tenant A cannot create a request in Tenant B workspace'
+     values ('cc330000-0000-4000-8000-000000000101','home_services','callback_request','Direct Insert A','direct-a@example.invalid','hvac','cc330000-0000-4000-8000-000000000001')$q$,
+  '42501', null, 'Tenant A cannot insert requests outside the permission-checked API'
 );
-insert into public.workspace_business_requests(
-  workspace_id,industry,request_type,customer_name,email,requested_service,created_by
-) values (
-  'cc330000-0000-4000-8000-000000000101','home_services','callback_request',
-  'Tenant A Second Customer','second@example.invalid','plumbing',
-  'cc330000-0000-4000-8000-000000000001'
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,created_by)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Direct Insert B','direct-b@example.invalid','dental','cc330000-0000-4000-8000-000000000001')$q$,
+  '42501', null, 'Tenant A cannot insert into Tenant B even with a known workspace ID'
 );
-select is((select count(*)::integer from public.workspace_business_requests),2,
-  'Tenant A can create a request in its own workspace');
 
 select set_config('request.jwt.claims','{"sub":"dd440000-0000-4000-8000-000000000002","role":"authenticated"}',true);
-select is((select count(*)::integer from public.workspace_business_requests),1,
-  'Tenant B reads only its own request');
-select is((select count(*)::integer from public.workspace_business_requests where id='cc330000-0000-4000-8000-000000000301'),0,
-  'Tenant B cannot read Tenant A request by known ID');
+select throws_ok(
+  $q$select * from public.workspace_business_requests where id='dd440000-0000-4000-8000-000000000302'$q$,
+  '42501', null, 'Tenant B cannot bypass the operations permission check for its own requests'
+);
+select throws_ok(
+  $q$select * from public.workspace_business_requests where id='cc330000-0000-4000-8000-000000000301'$q$,
+  '42501', null, 'Tenant B cannot read Tenant A requests through direct table access'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,created_by)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Direct Insert B2','direct-b2@example.invalid','dental','dd440000-0000-4000-8000-000000000002')$q$,
+  '42501', null, 'Tenant B cannot create requests by bypassing the permission-checked API'
+);
+
+reset role;
+select is((select count(*)::integer from public.workspace_business_requests where workspace_id='cc330000-0000-4000-8000-000000000101'),1,
+  'Tenant A data remains isolated by explicit workspace query scope');
+select is((select count(*)::integer from public.workspace_business_requests where workspace_id='dd440000-0000-4000-8000-000000000202'),1,
+  'Tenant B data remains isolated by explicit workspace query scope');
 
 select * from finish();
 rollback;
