@@ -86,32 +86,19 @@ create index if not exists workspace_business_requests_run_workspace_idx
 
 alter table public.workspace_business_requests enable row level security;
 
-create policy workspace_business_requests_select
-  on public.workspace_business_requests for select to authenticated
-  using (private.is_workspace_member(workspace_id));
-create policy workspace_business_requests_insert
-  on public.workspace_business_requests for insert to authenticated
-  with check (
-    private.is_workspace_member(workspace_id)
-    and created_by = (select auth.uid())
-  );
+-- Only the permission-checked server route may access this table. Its server-only
+-- service client receives the workspace ID only after operations.view/manage checks.
+-- Do not grant table access to authenticated users: an RLS membership policy alone
+-- would let members bypass the application's custom-role operations permissions.
+drop policy if exists workspace_business_requests_select on public.workspace_business_requests;
+drop policy if exists workspace_business_requests_insert on public.workspace_business_requests;
 drop trigger if exists workspace_business_requests_set_updated_at
   on public.workspace_business_requests;
 create trigger workspace_business_requests_set_updated_at
   before update on public.workspace_business_requests
   for each row execute function public.set_updated_at();
 
-revoke all on public.workspace_business_requests from public, anon;
-revoke insert, update, delete, truncate, references, trigger on public.workspace_business_requests from authenticated;
-grant select on public.workspace_business_requests to authenticated;
--- Authenticated clients may create intake rows but cannot choose operational status,
--- link arbitrary workflow runs, or backdate created/updated timestamps.
-grant insert (
-  workspace_id, industry, request_type, source, source_event_id,
-  customer_name, email, phone, contact_preference,
-  consent_status, consent_at, consent_text, requested_service,
-  service_area, request_summary, preferred_appointment_at, created_by
-) on public.workspace_business_requests to authenticated;
+revoke all on public.workspace_business_requests from public, anon, authenticated;
 grant all on public.workspace_business_requests to service_role;
 
 comment on table public.workspace_business_requests is
