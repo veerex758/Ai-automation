@@ -113,6 +113,7 @@ test("industry-specific request types are enforced", () => {
   const result = businessRequestInputSchema.safeParse({
     ...base,
     industry: "private_clinic",
+    requestedService: "dental",
     requestType: "estimate_request",
   });
   assert.equal(result.success, false);
@@ -122,6 +123,7 @@ test("callback requests cannot claim a preferred appointment slot", () => {
   const result = businessRequestInputSchema.safeParse({
     ...base,
     industry: "private_clinic",
+    requestedService: "dental",
     requestType: "callback_request",
     preferredAppointmentAt: "2026-12-18T10:00:00Z",
   });
@@ -138,6 +140,7 @@ test("preferred appointment date is clinic-only and timezone-aware", () => {
   const clinicRequest = businessRequestInputSchema.safeParse({
     ...base,
     industry: "private_clinic",
+    requestedService: "dental",
     requestType: "appointment_request",
     preferredAppointmentAt: "not-a-date",
   });
