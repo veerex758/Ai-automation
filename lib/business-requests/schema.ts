@@ -5,7 +5,7 @@ const contactFields = {
   sourceEventId: z.string().trim().min(1).max(200).optional(),
   customerName: z.string().trim().min(1).max(160),
   email: z.string().trim().email().max(254).optional(),
-  phone: z.string().trim().min(7).max(40).regex(/^\+?[0-9][0-9()\s-]{5,38}$/).optional(),
+  phone: z.string().trim().min(7).max(40).regex(/^\+?[0-9][0-9() -]{5,38}$/).optional(),
   contactPreference: z.enum(["email", "phone", "whatsapp"]).default("email"),
   consentStatus: z.enum(["unknown", "granted", "withdrawn"]).default("unknown"),
   consentAt: z.string().datetime({ offset: true }).optional(),
