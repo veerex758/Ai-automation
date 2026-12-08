@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
 
     let query = db.from("workspace_business_requests")
       .select(
-        "id,industry,request_type,source,customer_name,email,phone,contact_preference,consent_status,requested_service,urgency,service_area,request_summary,preferred_appointment_at,status,workflow_run_id,created_at,updated_at",
+        "id,industry,request_type,source,customer_name,email,phone,contact_preference,consent_status,consent_at,consent_text,requested_service,urgency,service_area,request_summary,preferred_appointment_at,status,workflow_run_id,created_at,updated_at",
         { count: "exact" },
       )
       .eq("workspace_id", workspace.id)
