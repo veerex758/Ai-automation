@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
 
     let query = db.from("workspace_business_requests")
       .select(
-        "id,industry,request_type,source,customer_name,email,phone,contact_preference,consent_status,requested_service,service_area,request_summary,preferred_appointment_at,status,workflow_run_id,created_at,updated_at",
+        "id,industry,request_type,source,customer_name,email,phone,contact_preference,consent_status,requested_service,urgency,service_area,request_summary,preferred_appointment_at,status,workflow_run_id,created_at,updated_at",
         { count: "exact" },
       )
       .eq("workspace_id", workspace.id)
@@ -137,6 +137,7 @@ export async function POST(request: NextRequest) {
       consent_at: input.consentAt ?? null,
       consent_text: input.consentText ?? null,
       requested_service: input.requestedService,
+      urgency: input.industry === "home_services" ? input.urgency : null,
       service_area: input.industry === "home_services" ? input.serviceArea ?? null : null,
       request_summary: input.industry === "home_services" ? input.requestSummary ?? null : null,
       preferred_appointment_at: input.industry === "private_clinic" && input.preferredAppointmentAt
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
 
     const { data: created, error } = await db.from("workspace_business_requests")
       .insert(row)
-      .select("id,industry,request_type,status,customer_name,requested_service,created_at")
+      .select("id,industry,request_type,status,customer_name,requested_service,urgency,created_at")
       .single();
 
     if (error?.code === "23505" && input.sourceEventId) {
