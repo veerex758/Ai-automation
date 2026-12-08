@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import DashboardSidebar from "../dashboard-sidebar";
 import "./business-requests.css";
@@ -121,6 +121,7 @@ export default function BusinessRequestsPage() {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<RequestForm>(emptyForm);
+  const submissionIdRef = useRef<string | null>(null);
 
   const fetchRequests = useCallback(async (offset: number, append: boolean) => {
     if (append) setLoadingMore(true);
@@ -171,10 +172,12 @@ export default function BusinessRequestsPage() {
   const pendingCount = requests.filter((request) => request.status === "new" || request.status === "needs_review").length;
 
   function updateForm<K extends keyof RequestForm>(key: K, value: RequestForm[K]) {
+    submissionIdRef.current = null;
     setForm((current) => ({ ...current, [key]: value }));
   }
 
   function changeIndustry(value: Industry) {
+    submissionIdRef.current = null;
     setForm((current) => value === "home_services"
       ? { ...current, industry: value, requestType: "service_request", requestedService: "hvac", preferredAppointmentAt: "" }
       : { ...current, industry: value, requestType: "appointment_request", requestedService: "dental", urgency: "standard", serviceArea: "", requestSummary: "" });
@@ -203,8 +206,15 @@ export default function BusinessRequestsPage() {
     setSaving(true);
     setError("");
     setNotice("");
+    if (!submissionIdRef.current) {
+      const generatedId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+      submissionIdRef.current = "staff-manual-" + generatedId;
+    }
     const payload: Record<string, unknown> = {
       source: "manual",
+      sourceEventId: submissionIdRef.current,
       industry: form.industry,
       requestType: form.requestType,
       customerName: form.customerName.trim(),
@@ -236,6 +246,7 @@ export default function BusinessRequestsPage() {
         throw new Error(details || result.error || "Could not save this request.");
       }
       setNotice(result.duplicate ? "This request was already recorded; the existing record was kept." : "Business request recorded.");
+      submissionIdRef.current = null;
       setForm(emptyForm);
       setShowForm(false);
       await fetchRequests(0, false);
