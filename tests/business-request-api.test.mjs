@@ -36,6 +36,8 @@ test("authenticated Supabase clients cannot bypass custom-role operations permis
 
 test("business request API validates through the single shared industry schema", () => {
   assert.match(route, /businessRequestInputSchema\.safeParse\(body\)/);
+  assert.match(route, /urgency: input\.industry === "home_services" \? input\.urgency : null/);
+  assert.match(route, /requested_service,urgency,service_area/);
   assert.doesNotMatch(route, /raw_enquiry|medical_notes|diagnosis|symptoms/i);
 });
 
