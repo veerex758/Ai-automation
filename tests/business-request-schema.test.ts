@@ -20,6 +20,7 @@ test("accepts a bounded Home Services service request", () => {
     requestSummary: "Air conditioner is not cooling.",
   });
   assert.equal(result.industry, "home_services");
+  assert.equal(result.urgency, "standard");
 });
 
 test("accepts a minimal Private Clinic appointment request", () => {
@@ -50,6 +51,17 @@ test("clinic service category cannot contain free-text clinical information", ()
     industry: "private_clinic",
     requestedService: "tooth pain and medication",
     requestType: "appointment_request",
+  });
+  assert.equal(result.success, false);
+});
+
+test("clinic requests cannot provide Home Services urgency", () => {
+  const result = businessRequestInputSchema.safeParse({
+    ...base,
+    industry: "private_clinic",
+    requestedService: "dental",
+    requestType: "appointment_request",
+    urgency: "emergency",
   });
   assert.equal(result.success, false);
 });
