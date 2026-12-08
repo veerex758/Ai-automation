@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-type ActivePage = "overview" | "workflows" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces" | "dashboards" | "operations" | "providers" | "recovery" | "marketplace-review";
+type ActivePage = "overview" | "workflows" | "business-requests" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces" | "dashboards" | "operations" | "providers" | "recovery" | "marketplace-review";
 
 const groups = [
   { label: "WORKSPACE", items: [
@@ -8,6 +8,7 @@ const groups = [
     { label: "Workflows", icon: "↗", href: "/dashboard#workflows", key: "workflows" },
     { label: "Dashboards", icon: "▥", href: "/dashboard/dashboards", key: "dashboards" },
     { label: "Activity logs", icon: "◷", href: "/dashboard/activity", key: "activity" },
+    { label: "Business requests", icon: "▤", href: "/dashboard/business-requests", key: "business-requests" },
   ] },
   { label: "BUILD", items: [
     { label: "Playbooks", icon: "◇", href: "/dashboard/playbooks", key: "playbooks" },
