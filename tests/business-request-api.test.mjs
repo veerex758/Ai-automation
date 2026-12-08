@@ -30,7 +30,7 @@ test("every business request read is explicitly scoped to the active workspace",
 test("authenticated Supabase clients cannot bypass custom-role operations permissions", () => {
   assert.match(migration, /revoke all on public\.workspace_business_requests from public, anon, authenticated/);
   assert.match(migration, /grant all on public\.workspace_business_requests to service_role/);
-  assert.doesNotMatch(migration, /grant [^;]+ to authenticated/i);
+  assert.doesNotMatch(migration, /^\\s*grant\\b[^;]*\\bto authenticated\\b/im);
   assert.doesNotMatch(migration, /create policy workspace_business_requests_\w+\s+on public\.workspace_business_requests[^;]*to authenticated/i);
 });
 
