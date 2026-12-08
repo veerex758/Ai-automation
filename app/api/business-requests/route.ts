@@ -3,6 +3,7 @@ import { businessRequestInputSchema } from "@/lib/business-requests/schema";
 import { createClient } from "@/lib/supabase/server";
 import { getOrCreateDefaultWorkspace } from "@/lib/supabase/workspace";
 import { hasWorkspacePermission } from "@/lib/supabase/permissions";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store, max-age=0" };
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Workspace operations.view permission required." }, { status: 403, headers });
     }
 
-    const params = request.nextUrl.searchParams;
+    // The authenticated user is authorized above. Use the server-only client because\n    // authenticated clients have no direct table privileges; every query is workspace-scoped.\n    const db = createAdminClient();\n    const params = request.nextUrl.searchParams;
     const industry = params.get("industry");
     const status = params.get("status");
     if (industry && !industries.includes(industry as typeof industries[number])) {
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
     const limit = Math.max(1, Math.min(100, Number(params.get("limit") ?? 50) || 50));
     const offset = Math.max(0, Math.min(10000, Number(params.get("offset") ?? 0) || 0));
 
-    let query = supabase.from("workspace_business_requests")
+    let query = db.from("workspace_business_requests")
       .select(
         "id,industry,request_type,source,customer_name,email,phone,contact_preference,consent_status,requested_service,service_area,request_summary,preferred_appointment_at,status,workflow_run_id,created_at,updated_at",
         { count: "exact" },
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Workspace operations.manage permission required." }, { status: 403, headers });
     }
 
-    const raw = await request.text();
+    // Permission is checked before this privileged client is created or used.\n    const db = createAdminClient();\n    const raw = await request.text();
     if (Buffer.byteLength(raw, "utf8") > 8192) {
       return NextResponse.json({ error: "Business request input exceeds 8 KiB." }, { status: 413, headers });
     }
@@ -107,7 +108,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "This endpoint accepts staff-entered requests only." }, { status: 400, headers });
     }
     if (input.sourceEventId) {
-      const { data: prior, error: priorError } = await supabase.from("workspace_business_requests")
+      const { data: prior, error: priorError } = await db.from("workspace_business_requests")
         .select("id,industry,request_type,status,created_at")
         .eq("workspace_id", workspace.id)
         .eq("source", input.source)
@@ -138,13 +139,13 @@ export async function POST(request: NextRequest) {
       created_by: user.id,
     };
 
-    const { data: created, error } = await supabase.from("workspace_business_requests")
+    const { data: created, error } = await db.from("workspace_business_requests")
       .insert(row)
       .select("id,industry,request_type,status,customer_name,requested_service,created_at")
       .single();
 
     if (error?.code === "23505" && input.sourceEventId) {
-      const { data: prior, error: priorError } = await supabase.from("workspace_business_requests")
+      const { data: prior, error: priorError } = await db.from("workspace_business_requests")
         .select("id,industry,request_type,status,created_at")
         .eq("workspace_id", workspace.id)
         .eq("source", input.source)
