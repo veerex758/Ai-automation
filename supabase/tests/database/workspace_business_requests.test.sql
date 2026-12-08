@@ -102,6 +102,15 @@ select ok(
   'source event idempotency index exists'
 );
 
+select ok(
+  exists(select 1 from pg_constraint where conname='workspace_business_requests_run_workspace_fk'),
+  'a workflow run can only be linked from the same workspace'
+);
+select ok(
+  exists(select 1 from pg_trigger where tgname='workspace_business_requests_set_updated_at' and not tgisinternal),
+  'request updates maintain the updated_at timestamp'
+);
+
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"cc330000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 
