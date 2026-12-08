@@ -1,5 +1,5 @@
 begin;
-select plan(34);
+select plan(35);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
@@ -59,6 +59,11 @@ select throws_ok(
   $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,urgency)
      values ('cc330000-0000-4000-8000-000000000101','home_services','service_request','Home Customer','home@example.invalid','hvac','unbounded')$q$,
   '23514', null, 'Home Services urgency is restricted to the controlled enum'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,urgency)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','service_request','Home Customer','home@example.invalid','hvac',null)$q$,
+  '23514', null, 'Home Services requests require an explicit or defaulted urgency value'
 );
 select throws_ok(
   $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,service_area)
