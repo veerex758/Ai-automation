@@ -1,5 +1,5 @@
 begin;
-select plan(24);
+select plan(26);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
@@ -69,6 +69,16 @@ select throws_ok(
   $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,requested_service)
      values ('cc330000-0000-4000-8000-000000000101','home_services','callback_request','Home Customer','HVAC repair')$q$,
   '23514', null, 'each request must provide an email address or phone number'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,contact_preference)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','callback_request','Home Customer','home@example.invalid','HVAC repair','whatsapp')$q$,
+  '23514', null, 'contact preference must have the matching email or phone channel'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,preferred_appointment_at)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','callback_request','Clinic Patient','clinic@example.invalid','Dental appointment',now())$q$,
+  '23514', null, 'only clinic appointment requests can carry a preferred time'
 );
 select throws_ok(
   $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,consent_status,consent_at)
