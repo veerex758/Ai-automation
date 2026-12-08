@@ -71,8 +71,6 @@ create table if not exists public.workspace_business_requests (
     on delete set null (workflow_run_id)
 );
 
-create unique index if not exists workspace_business_requests_id_workspace_uidx
-  on public.workspace_business_requests(id, workspace_id);
 create unique index if not exists workspace_business_requests_source_event_uidx
   on public.workspace_business_requests(workspace_id, source, source_event_id)
   where source_event_id is not null;
