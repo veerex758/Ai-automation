@@ -3,21 +3,39 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const route = readFileSync(new URL("../app/api/business-requests/route.ts", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../supabase/migrations/20261208235900_rexnora_shared_business_requests.sql", import.meta.url), "utf8");
 
-test("business request API authenticates and applies workspace permissions", () => {
-  assert.match(route, /supabase\.auth\.getUser\(\)/);
-  assert.match(route, /operations\.view/);
-  assert.match(route, /operations\.manage/);
-  assert.match(route, /getOrCreateDefaultWorkspace\(supabase\)/);
+test("business request API authenticates and applies workspace permissions before privileged access", () => {
+  assert.match(route, /supabase\\.auth\\.getUser\\(\\)/);
+  assert.match(route, /operations\\.view/);
+  assert.match(route, /operations\\.manage/);
+  assert.match(route, /getOrCreateDefaultWorkspace\\(supabase\\)/);
+  const getRoute = route.slice(route.indexOf("export async function GET"), route.indexOf("export async function POST"));
+  assert.ok(getRoute.indexOf('"operations.view"') < getRoute.indexOf("createAdminClient()"));
+  const postRoute = route.slice(route.indexOf("export async function POST"));
+  assert.ok(postRoute.indexOf('"operations.manage"') < postRoute.indexOf("createAdminClient()"));
 });
 
-test("business request API scopes reads and writes to the resolved workspace", () => {
-  assert.match(route, /\.eq\("workspace_id", workspace\.id\)/);
-  assert.match(route, /workspace_id: workspace\.id/);
+test("business request rows are accessed only by the permission-checked server client", () => {
+  assert.match(route, /import \\{ createAdminClient \\} from "@\\/lib\\/supabase\\/admin"/);
+  assert.equal((route.match(/supabase\\.from\\("workspace_business_requests"\\)/g) ?? []).length, 0);
+  assert.equal((route.match(/db\\.from\\("workspace_business_requests"\\)/g) ?? []).length, 4);
+});
+
+test("every business request read is explicitly scoped to the active workspace", () => {
+  assert.ok((route.match(/\\.eq\\("workspace_id", workspace\\.id\\)/g) ?? []).length >= 3);
+  assert.match(route, /workspace_id: workspace\\.id/);
+});
+
+test("authenticated Supabase clients cannot bypass custom-role operations permissions", () => {
+  assert.match(migration, /revoke all on public\\.workspace_business_requests from public, anon, authenticated/);
+  assert.match(migration, /grant all on public\\.workspace_business_requests to service_role/);
+  assert.doesNotMatch(migration, /grant [^;]+ to authenticated/i);
+  assert.doesNotMatch(migration, /create policy workspace_business_requests_\\w+\\s+on public\\.workspace_business_requests[^;]*to authenticated/i);
 });
 
 test("business request API validates through the single shared industry schema", () => {
-  assert.match(route, /businessRequestInputSchema\.safeParse\(body\)/);
+  assert.match(route, /businessRequestInputSchema\\.safeParse\\(body\\)/);
   assert.doesNotMatch(route, /raw_enquiry|medical_notes|diagnosis|symptoms/i);
 });
 
@@ -29,7 +47,7 @@ test("business request API bounds payload size and handles duplicate source even
 });
 
 test("authenticated intake accepts staff-entered manual requests only", () => {
-  assert.match(route, /input\.source !== "manual"/);
+  assert.match(route, /input\\.source !== "manual"/);
   assert.match(route, /Future public/);
   assert.match(route, /separately verified server-side path/);
 });
