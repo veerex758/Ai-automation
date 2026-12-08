@@ -48,6 +48,9 @@ const homeServicesRequestSchema = z.object({
   industry: z.literal("home_services"),
   requestType: z.enum(["service_request", "estimate_request", "inspection_request", "callback_request"]),
   requestedService: z.enum(["hvac", "roofing", "plumbing", "solar"]),
+  // A customer-reported routing signal only. "emergency" always requires
+  // staff assessment; it is not triage or an authorization to execute.
+  urgency: z.enum(["standard", "urgent", "emergency"]).default("standard"),
   serviceArea: z.string().trim().min(1).max(200).optional(),
   requestSummary: z.string().trim().min(1).max(1000).optional(),
   preferredAppointmentAt: z.never().optional(),
