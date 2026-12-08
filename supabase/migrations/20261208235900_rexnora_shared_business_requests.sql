@@ -33,6 +33,13 @@ create table if not exists public.workspace_business_requests (
     check (email is not null or phone is not null),
   constraint workspace_business_requests_email
     check (email is null or (email = btrim(email) and email ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$')),
+  constraint workspace_business_requests_phone
+    check (phone is null or (phone = btrim(phone) and phone ~ '^[+]?[0-9][0-9() -]{5,38}$')),
+  constraint workspace_business_requests_contact_preference
+    check (
+      (contact_preference = 'email' and email is not null)
+      or (contact_preference in ('phone','whatsapp') and phone is not null)
+    ),
   constraint workspace_business_requests_industry_type
     check (
       (industry = 'home_services' and request_type in ('service_request','estimate_request','inspection_request','callback_request'))
@@ -41,8 +48,11 @@ create table if not exists public.workspace_business_requests (
     ),
   constraint workspace_business_requests_home_fields
     check (industry = 'home_services' or (service_area is null and request_summary is null)),
-  constraint workspace_business_requests_clinic_time
-    check (industry = 'private_clinic' or preferred_appointment_at is null),
+  constraint workspace_business_requests_appointment_preference
+    check (
+      preferred_appointment_at is null
+      or (industry = 'private_clinic' and request_type = 'appointment_request')
+    ),
   constraint workspace_business_requests_consent
     check (
       (consent_status = 'unknown' and consent_at is null and consent_text is null)
