@@ -106,8 +106,8 @@ select throws_ok(
   '23514', null, 'granted consent requires the exact consent wording'
 );
 select throws_ok(
-  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,source,source_event_id,customer_name,email,requested_service)
-     values ('cc330000-0000-4000-8000-000000000101','home_services','service_request','web_form','tenant-a-event-1','Duplicate Customer','duplicate@example.invalid','hvac')$q$,
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,source,source_event_id,customer_name,email,requested_service,urgency)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','service_request','web_form','tenant-a-event-1','Duplicate Customer','duplicate@example.invalid','hvac','standard')$q$,
   '23505', null, 'the same source event cannot create duplicate requests in one workspace'
 );
 
