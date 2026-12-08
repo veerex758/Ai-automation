@@ -1,5 +1,5 @@
 begin;
-select plan(32);
+select plan(34);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
@@ -13,12 +13,12 @@ on conflict (id) do nothing;
 
 insert into public.workspace_business_requests(
   id,workspace_id,industry,request_type,source,source_event_id,customer_name,email,
-  contact_preference,requested_service,service_area,request_summary,created_by
+  contact_preference,requested_service,urgency,service_area,request_summary,created_by
 ) values (
   'cc330000-0000-4000-8000-000000000301',
   'cc330000-0000-4000-8000-000000000101',
   'home_services','service_request','web_form','tenant-a-event-1',
-  'Tenant A Customer','a@example.invalid','email','hvac',
+  'Tenant A Customer','a@example.invalid','email','hvac','standard',
   'Central area','Air conditioner inspection requested.',
   'cc330000-0000-4000-8000-000000000001'
 ),(
@@ -49,6 +49,16 @@ select throws_ok(
   $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,request_summary)
      values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Clinic Patient','patient@example.invalid','dental','Free text is not permitted')$q$,
   '23514', null, 'clinic records cannot store free-text request summaries'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,urgency)
+     values ('dd440000-0000-4000-8000-000000000202','private_clinic','appointment_request','Clinic Patient','patient@example.invalid','dental','urgent')$q$,
+  '23514', null, 'clinic requests cannot store a Home Services urgency signal'
+);
+select throws_ok(
+  $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,urgency)
+     values ('cc330000-0000-4000-8000-000000000101','home_services','service_request','Home Customer','home@example.invalid','hvac','unbounded')$q$,
+  '23514', null, 'Home Services urgency is restricted to the controlled enum'
 );
 select throws_ok(
   $q$insert into public.workspace_business_requests(workspace_id,industry,request_type,customer_name,email,requested_service,service_area)
