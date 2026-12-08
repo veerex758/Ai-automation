@@ -19,6 +19,7 @@ create table if not exists public.workspace_business_requests (
   consent_at timestamptz,
   consent_text varchar(500),
   requested_service varchar(120) not null check (length(trim(requested_service)) between 1 and 120),
+  urgency text,
   service_area varchar(200),
   request_summary varchar(1000),
   preferred_appointment_at timestamptz,
@@ -51,6 +52,11 @@ create table if not exists public.workspace_business_requests (
       (industry = 'home_services' and requested_service in ('hvac','roofing','plumbing','solar'))
       or
       (industry = 'private_clinic' and requested_service in ('dental','medspa','physiotherapy','general_appointment'))
+    ),
+  constraint workspace_business_requests_urgency
+    check (
+      (industry = 'home_services' and urgency is not null and urgency in ('standard','urgent','emergency'))
+      or (industry = 'private_clinic' and urgency is null)
     ),
   constraint workspace_business_requests_home_fields
     check (industry = 'home_services' or (service_area is null and request_summary is null)),
