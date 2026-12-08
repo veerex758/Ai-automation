@@ -390,7 +390,7 @@ export default function BusinessRequestsPage() {
                     <span>Preferred: {titleCase(request.contact_preference)}</span>
                     <span>Consent: {titleCase(request.consent_status)}{request.consent_at ? " · " + formatDate(request.consent_at) : ""}</span>
                     {request.consent_text && <span className="br-consent-wording">Recorded consent: “{request.consent_text}”</span>}
-                    {request.industry === "home_services" && <span>Reported urgency: {titleCase(request.urgency ?? "standard")}</span>}
+                    {request.industry === "home_services" && <span className={request.urgency === "emergency" ? "br-urgency-reported-emergency" : ""}>Customer-reported urgency: {titleCase(request.urgency ?? "standard")}</span>}
                     {request.industry === "home_services" && request.service_area && <span>Service area: {request.service_area}</span>}
                     {request.industry === "private_clinic" && request.preferred_appointment_at && <span>Requested time: {formatDate(request.preferred_appointment_at)}</span>}
                   </div>
