@@ -17,6 +17,8 @@ test("shared inbox reads and creates requests through the permission-checked API
   assert.match(page, /fetch\("\/api\/business-requests"/);
   assert.match(page, /method: "POST"/);
   assert.match(page, /source: "manual"/);
+  assert.match(page, /sourceEventId: submissionIdRef\.current/);
+  assert.match(page, /submissionIdRef\.current = null/);
 });
 
 test("Home Services intake exposes controlled services, request types and urgency", () => {
