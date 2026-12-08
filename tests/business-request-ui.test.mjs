@@ -25,6 +25,7 @@ test("Home Services intake exposes controlled services, request types and urgenc
   assert.match(page, /form\.industry === "home_services"/);
   assert.match(page, /form\.urgency/);
   assert.match(page, /Emergency is a customer-reported flag only/);
+  assert.match(page, /Customer-reported urgency/);
 });
 
 test("Clinic intake remains administrative and excludes Home Services free-text fields", () => {
