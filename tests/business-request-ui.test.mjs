@@ -34,6 +34,13 @@ test("Clinic intake remains administrative and excludes Home Services free-text 
   assert.match(page, /form\.industry === "home_services" && request\.request_summary/);
 });
 
+test("recorded consent wording and timestamp are visible in the shared request record", () => {
+  assert.match(page, /consent_at: string \| null/);
+  assert.match(page, /consent_text: string \| null/);
+  assert.match(page, /Recorded consent:/);
+  assert.match(page, /consent_at \? " · " \+ formatDate/);
+});
+
 test("Clinic appointment preferences are explicitly not confirmations", () => {
   assert.match(page, /Preferred appointment time \(request only\)/);
   assert.match(page, /not an available slot or confirmed booking/);
