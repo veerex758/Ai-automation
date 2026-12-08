@@ -230,8 +230,11 @@ export default function BusinessRequestsPage() {
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(payload),
       });
-      const result = await response.json() as { error?: string; duplicate?: boolean };
-      if (!response.ok) throw new Error(result.error || "Could not save this request.");
+      const result = await response.json() as { error?: string; duplicate?: boolean; issues?: Array<{ path?: string; message?: string }> };
+      if (!response.ok) {
+        const details = Array.isArray(result.issues) ? result.issues.map((issue) => [issue.path, issue.message].filter(Boolean).join(": ")).filter(Boolean).join(" · ") : "";
+        throw new Error(details || result.error || "Could not save this request.");
+      }
       setNotice(result.duplicate ? "This request was already recorded; the existing record was kept." : "Business request recorded.");
       setForm(emptyForm);
       setShowForm(false);
