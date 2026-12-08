@@ -1,5 +1,5 @@
 begin;
-select plan(28);
+select plan(29);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
@@ -103,8 +103,16 @@ select throws_ok(
 
 select ok(
   has_table_privilege('authenticated','public.workspace_business_requests','SELECT')
-  and has_table_privilege('authenticated','public.workspace_business_requests','INSERT'),
-  'authenticated workspace members have request read/create privileges'
+  and has_column_privilege('authenticated','public.workspace_business_requests','workspace_id','INSERT')
+  and has_column_privilege('authenticated','public.workspace_business_requests','created_by','INSERT'),
+  'authenticated workspace members can read requests and insert only granted intake columns'
+);
+select ok(
+  not has_column_privilege('authenticated','public.workspace_business_requests','status','INSERT')
+  and not has_column_privilege('authenticated','public.workspace_business_requests','workflow_run_id','INSERT')
+  and not has_column_privilege('authenticated','public.workspace_business_requests','created_at','INSERT')
+  and not has_column_privilege('authenticated','public.workspace_business_requests','updated_at','INSERT'),
+  'authenticated intake cannot set operational status, run links or timestamps'
 );
 select ok(not has_table_privilege('authenticated','public.workspace_business_requests','UPDATE'),
   'authenticated clients cannot directly change request or booking status'
