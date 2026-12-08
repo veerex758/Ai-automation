@@ -13,6 +13,7 @@ import { dataNodes } from "./data";
 import { ifNode, switchNode, mergeNode } from "./core-logic";
 import { httpRequestNode } from "./http-request";
 import { waitNode } from "./wait";
+import { approvalNode } from "./approval";
 import { scheduleNode } from "./schedule";
 import { loopNode } from "./loop";
 import { javascriptNode } from "./javascript";
@@ -31,7 +32,7 @@ import { sqlDocumentDatabaseNodes } from "./sql-document-databases";
 export const nodes: NodeDefinition[] = [
   manualNode, webhooksNode, openaiNode, geminiNode, slackNode, emailNode,
   gmailNode, sheetsNode, notionNode, hubspotNode, twilioNode, shopifyNode, stripeNode, linearNode,
-  ...dataNodes, logicNode, dataNode, ifNode, switchNode, mergeNode, httpRequestNode, waitNode, scheduleNode, loopNode, javascriptNode, ...utilityPack, ...providerPack, ...catalogueAiNodes, ...catalogueCrmNodes, ...catalogueGoogleNodes, ...catalogueProductivityNodes, ...catalogueCommerceSupportNodes, ...catalogueMarketingNodes, ...catalogueDatabaseNodes, ...sqlDocumentDatabaseNodes,
+  ...dataNodes, logicNode, dataNode, ifNode, switchNode, mergeNode, httpRequestNode, waitNode, approvalNode, scheduleNode, loopNode, javascriptNode, ...utilityPack, ...providerPack, ...catalogueAiNodes, ...catalogueCrmNodes, ...catalogueGoogleNodes, ...catalogueProductivityNodes, ...catalogueCommerceSupportNodes, ...catalogueMarketingNodes, ...catalogueDatabaseNodes, ...sqlDocumentDatabaseNodes,
 ];
 
 export function findNode(nodeId: string): NodeDefinition | undefined {
