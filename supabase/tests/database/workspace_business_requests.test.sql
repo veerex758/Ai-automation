@@ -26,7 +26,7 @@ insert into public.workspace_business_requests(
   'dd440000-0000-4000-8000-000000000202',
   'private_clinic','appointment_request','web_form','tenant-b-event-1',
   'Tenant B Customer','b@example.invalid','email','dental',
-  null,null,'dd440000-0000-4000-8000-000000000002'
+  null,null,null,'dd440000-0000-4000-8000-000000000002'
 );
 
 select ok(
