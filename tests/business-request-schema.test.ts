@@ -108,6 +108,16 @@ test("industry-specific request types are enforced", () => {
   assert.equal(result.success, false);
 });
 
+test("callback requests cannot claim a preferred appointment slot", () => {
+  const result = businessRequestInputSchema.safeParse({
+    ...base,
+    industry: "private_clinic",
+    requestType: "callback_request",
+    preferredAppointmentAt: "2026-12-18T10:00:00Z",
+  });
+  assert.equal(result.success, false);
+});
+
 test("preferred appointment date is clinic-only and timezone-aware", () => {
   const homeRequest = businessRequestInputSchema.safeParse({
     ...base,
