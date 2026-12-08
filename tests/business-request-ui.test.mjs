@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
 const sidebar = readFileSync(new URL("../app/dashboard/dashboard-sidebar.tsx", import.meta.url), "utf8");
+const api = readFileSync(new URL("../app/api/business-requests/route.ts", import.meta.url), "utf8");
 
 test("business requests are reachable from workspace navigation", () => {
   assert.match(sidebar, /"business-requests"/);
@@ -32,6 +33,11 @@ test("Clinic intake remains administrative and excludes Home Services free-text 
   assert.match(page, /Administrative intake only/);
   assert.match(page, /symptoms, diagnoses, medication, treatment notes/);
   assert.match(page, /form\.industry === "home_services" && request\.request_summary/);
+});
+
+test("business request API returns the consent evidence required by the inbox", () => {
+  assert.match(api, /consent_status,consent_at,consent_text,requested_service/);
+  assert.match(page, /Recorded consent:/);
 });
 
 test("recorded consent wording and timestamp are visible in the shared request record", () => {
