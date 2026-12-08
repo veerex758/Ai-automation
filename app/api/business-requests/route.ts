@@ -25,7 +25,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Workspace operations.view permission required." }, { status: 403, headers });
     }
 
-    // The authenticated user is authorized above. Use the server-only client because\n    // authenticated clients have no direct table privileges; every query is workspace-scoped.\n    const db = createAdminClient();\n    const params = request.nextUrl.searchParams;
+    // The authenticated user is authorized above. Use the server-only client because
+    // authenticated clients have no direct table privileges; every query is workspace-scoped.
+    const db = createAdminClient();
+    const params = request.nextUrl.searchParams;
     const industry = params.get("industry");
     const status = params.get("status");
     if (industry && !industries.includes(industry as typeof industries[number])) {
@@ -76,7 +79,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Workspace operations.manage permission required." }, { status: 403, headers });
     }
 
-    // Permission is checked before this privileged client is created or used.\n    const db = createAdminClient();\n    const raw = await request.text();
+    // Permission is checked before this privileged client is created or used.
+    const db = createAdminClient();
+    const raw = await request.text();
     if (Buffer.byteLength(raw, "utf8") > 8192) {
       return NextResponse.json({ error: "Business request input exceeds 8 KiB." }, { status: 413, headers });
     }
