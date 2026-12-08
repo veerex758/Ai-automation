@@ -95,11 +95,6 @@ create policy workspace_business_requests_insert
     private.is_workspace_member(workspace_id)
     and created_by = (select auth.uid())
   );
-create policy workspace_business_requests_update
-  on public.workspace_business_requests for update to authenticated
-  using (private.is_workspace_member(workspace_id))
-  with check (private.is_workspace_member(workspace_id));
-
 drop trigger if exists workspace_business_requests_set_updated_at
   on public.workspace_business_requests;
 create trigger workspace_business_requests_set_updated_at
@@ -107,8 +102,8 @@ create trigger workspace_business_requests_set_updated_at
   for each row execute function public.set_updated_at();
 
 revoke all on public.workspace_business_requests from public, anon;
-revoke delete, truncate, references, trigger on public.workspace_business_requests from authenticated;
-grant select, insert, update on public.workspace_business_requests to authenticated;
+revoke update, delete, truncate, references, trigger on public.workspace_business_requests from authenticated;
+grant select, insert on public.workspace_business_requests to authenticated;
 grant all on public.workspace_business_requests to service_role;
 
 comment on table public.workspace_business_requests is
