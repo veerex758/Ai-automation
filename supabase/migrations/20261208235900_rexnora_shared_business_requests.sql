@@ -102,8 +102,16 @@ create trigger workspace_business_requests_set_updated_at
   for each row execute function public.set_updated_at();
 
 revoke all on public.workspace_business_requests from public, anon;
-revoke update, delete, truncate, references, trigger on public.workspace_business_requests from authenticated;
-grant select, insert on public.workspace_business_requests to authenticated;
+revoke insert, update, delete, truncate, references, trigger on public.workspace_business_requests from authenticated;
+grant select on public.workspace_business_requests to authenticated;
+-- Authenticated clients may create intake rows but cannot choose operational status,
+-- link arbitrary workflow runs, or backdate created/updated timestamps.
+grant insert (
+  workspace_id, industry, request_type, source, source_event_id,
+  customer_name, email, phone, contact_preference,
+  consent_status, consent_at, consent_text, requested_service,
+  service_area, request_summary, preferred_appointment_at, created_by
+) on public.workspace_business_requests to authenticated;
 grant all on public.workspace_business_requests to service_role;
 
 comment on table public.workspace_business_requests is
