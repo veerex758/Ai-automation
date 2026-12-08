@@ -1,5 +1,5 @@
 begin;
-select plan(29);
+select plan(30);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
@@ -138,6 +138,17 @@ select ok(
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"cc330000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+
+select throws_ok(
+  $q$insert into public.workspace_business_requests(
+       workspace_id,industry,request_type,customer_name,email,requested_service,created_by,status
+     ) values (
+       'cc330000-0000-4000-8000-000000000101','home_services','callback_request',
+       'Forged Approval','forged@example.invalid','hvac',
+       'cc330000-0000-4000-8000-000000000001','approved'
+     )$q$,
+  '42501', null, 'authenticated intake cannot set an approved or scheduled status'
+);
 
 select is((select count(*)::integer from public.workspace_business_requests),1,
   'Tenant A reads only its own request');
