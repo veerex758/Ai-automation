@@ -1,5 +1,5 @@
 begin;
-select plan(27);
+select plan(28);
 
 insert into auth.users(id,aud,role,email,encrypted_password,created_at,updated_at) values
   ('cc330000-0000-4000-8000-000000000001','authenticated','authenticated','business-a@example.invalid','',now(),now()),
@@ -103,9 +103,11 @@ select throws_ok(
 
 select ok(
   has_table_privilege('authenticated','public.workspace_business_requests','SELECT')
-  and has_table_privilege('authenticated','public.workspace_business_requests','INSERT')
-  and has_table_privilege('authenticated','public.workspace_business_requests','UPDATE'),
-  'authenticated workspace members have request read/create/update privileges'
+  and has_table_privilege('authenticated','public.workspace_business_requests','INSERT'),
+  'authenticated workspace members have request read/create privileges'
+);
+select ok(not has_table_privilege('authenticated','public.workspace_business_requests','UPDATE'),
+  'authenticated clients cannot directly change request or booking status'
 );
 select ok(
   has_table_privilege('service_role','public.workspace_business_requests','SELECT')
