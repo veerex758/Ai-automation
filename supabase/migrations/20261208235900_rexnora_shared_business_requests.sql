@@ -46,6 +46,12 @@ create table if not exists public.workspace_business_requests (
       or
       (industry = 'private_clinic' and request_type in ('appointment_request','callback_request'))
     ),
+  constraint workspace_business_requests_service_category
+    check (
+      (industry = 'home_services' and requested_service in ('hvac','roofing','plumbing','solar'))
+      or
+      (industry = 'private_clinic' and requested_service in ('dental','medspa','physiotherapy','general_appointment'))
+    ),
   constraint workspace_business_requests_home_fields
     check (industry = 'home_services' or (service_area is null and request_summary is null)),
   constraint workspace_business_requests_appointment_preference
