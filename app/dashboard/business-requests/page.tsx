@@ -16,6 +16,8 @@ type BusinessRequest = {
   phone: string | null;
   contact_preference: string;
   consent_status: string;
+  consent_at: string | null;
+  consent_text: string | null;
   requested_service: string;
   urgency: string | null;
   service_area: string | null;
@@ -383,7 +385,8 @@ export default function BusinessRequestsPage() {
                     {request.email && <span>{request.email}</span>}
                     {request.phone && <span>{request.phone}</span>}
                     <span>Preferred: {titleCase(request.contact_preference)}</span>
-                    <span>Consent: {titleCase(request.consent_status)}</span>
+                    <span>Consent: {titleCase(request.consent_status)}{request.consent_at ? " · " + formatDate(request.consent_at) : ""}</span>
+                    {request.consent_text && <span className="br-consent-wording">Recorded consent: “{request.consent_text}”</span>}
                     {request.industry === "home_services" && <span>Reported urgency: {titleCase(request.urgency ?? "standard")}</span>}
                     {request.industry === "home_services" && request.service_area && <span>Service area: {request.service_area}</span>}
                     {request.industry === "private_clinic" && request.preferred_appointment_at && <span>Requested time: {formatDate(request.preferred_appointment_at)}</span>}
