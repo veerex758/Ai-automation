@@ -101,6 +101,11 @@ export async function POST(request: NextRequest) {
     }
 
     const input = parsed.data;
+    // This authenticated route is for staff-entered requests only. Future public
+    // web-form/webhook ingress must use a separately verified server-side path.
+    if (input.source !== "manual") {
+      return NextResponse.json({ error: "This endpoint accepts staff-entered requests only." }, { status: 400, headers });
+    }
     if (input.sourceEventId) {
       const { data: prior, error: priorError } = await supabase.from("workspace_business_requests")
         .select("id,industry,request_type,status,created_at")
