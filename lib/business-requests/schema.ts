@@ -58,7 +58,16 @@ const privateClinicRequestSchema = z.object({
   industry: z.literal("private_clinic"),
   requestType: z.enum(["appointment_request", "callback_request"]),
   preferredAppointmentAt: z.string().datetime({ offset: true }).optional(),
-}).strict().superRefine(validateCommon);
+}).strict().superRefine((value, context) => {
+  validateCommon(value, context);
+  if (value.requestType !== "appointment_request" && value.preferredAppointmentAt) {
+    context.addIssue({
+      code: "custom",
+      path: ["preferredAppointmentAt"],
+      message: "Only appointment requests can include a preferred appointment time.",
+    });
+  }
+});
 
 /**
  * Strict common intake contract for the first two Rexnora verticals.
