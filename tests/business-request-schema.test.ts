@@ -8,7 +8,7 @@ const base = {
   email: "alex@example.com",
   contactPreference: "email",
   consentStatus: "unknown",
-  requestedService: "Air conditioning repair",
+  requestedService: "hvac",
 };
 
 test("accepts a bounded Home Services service request", () => {
@@ -26,7 +26,7 @@ test("accepts a minimal Private Clinic appointment request", () => {
   const result = businessRequestInputSchema.parse({
     ...base,
     industry: "private_clinic",
-    requestedService: "Dental check-up",
+    requestedService: "dental",
     requestType: "appointment_request",
     preferredAppointmentAt: "2026-12-18T10:00:00+01:00",
   });
@@ -37,9 +37,19 @@ test("clinic submissions reject free-text clinical notes and unknown fields", ()
   const result = businessRequestInputSchema.safeParse({
     ...base,
     industry: "private_clinic",
-    requestedService: "Dental appointment",
+    requestedService: "dental",
     requestType: "appointment_request",
     symptoms: "untrusted free-text health detail",
+  });
+  assert.equal(result.success, false);
+});
+
+test("clinic service category cannot contain free-text clinical information", () => {
+  const result = businessRequestInputSchema.safeParse({
+    ...base,
+    industry: "private_clinic",
+    requestedService: "tooth pain and medication",
+    requestType: "appointment_request",
   });
   assert.equal(result.success, false);
 });
@@ -48,7 +58,7 @@ test("clinic submissions cannot use Home Services-only description and location 
   const result = businessRequestInputSchema.safeParse({
     ...base,
     industry: "private_clinic",
-    requestedService: "Physiotherapy appointment",
+    requestedService: "physiotherapy",
     requestType: "appointment_request",
     serviceArea: "Area 1",
     requestSummary: "Pain description",
@@ -61,7 +71,7 @@ test("requires at least one reachable contact method", () => {
     industry: "home_services",
     requestType: "callback_request",
     customerName: "Alex Example",
-    requestedService: "Plumbing",
+    requestedService: "plumbing",
     contactPreference: "phone",
     consentStatus: "unknown",
   });
