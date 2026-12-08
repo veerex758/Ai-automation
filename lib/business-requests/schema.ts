@@ -10,7 +10,6 @@ const contactFields = {
   consentStatus: z.enum(["unknown", "granted", "withdrawn"]).default("unknown"),
   consentAt: z.string().datetime({ offset: true }).optional(),
   consentText: z.string().trim().min(1).max(500).optional(),
-  requestedService: z.string().trim().min(1).max(120),
 };
 
 function validateCommon(
@@ -48,6 +47,7 @@ const homeServicesRequestSchema = z.object({
   ...contactFields,
   industry: z.literal("home_services"),
   requestType: z.enum(["service_request", "estimate_request", "inspection_request", "callback_request"]),
+  requestedService: z.enum(["hvac", "roofing", "plumbing", "solar"]),
   serviceArea: z.string().trim().min(1).max(200).optional(),
   requestSummary: z.string().trim().min(1).max(1000).optional(),
   preferredAppointmentAt: z.never().optional(),
@@ -57,6 +57,7 @@ const privateClinicRequestSchema = z.object({
   ...contactFields,
   industry: z.literal("private_clinic"),
   requestType: z.enum(["appointment_request", "callback_request"]),
+  requestedService: z.enum(["dental", "medspa", "physiotherapy", "general_appointment"]),
   preferredAppointmentAt: z.string().datetime({ offset: true }).optional(),
 }).strict().superRefine((value, context) => {
   validateCommon(value, context);
