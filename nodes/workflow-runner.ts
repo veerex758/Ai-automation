@@ -91,6 +91,27 @@ export async function executeRegisteredWorkflow(args: {
     seen.add(step.id);
     if (completedStepIds.has(step.id)) {
       if (Array.isArray(outputs[step.id])) loopOutputs.set(step.id, outputs[step.id] as unknown[]);
+      if (step.nodeId === "approval" && step.operationId === "request") {
+        const decision = outputs[step.id] && typeof outputs[step.id] === "object" && !Array.isArray(outputs[step.id])
+          ? outputs[step.id] as Record<string, unknown> : {};
+        const status = decision.status;
+        if (status === "pending") {
+          const storedResumeAt = typeof decision.resumeAt === "string" ? Date.parse(decision.resumeAt) : NaN;
+          const resumeAt = new Date(Number.isFinite(storedResumeAt) && storedResumeAt > Date.now()
+            ? storedResumeAt : Date.now() + 60_000).toISOString();
+          results.push({ stepId: step.id, status: "succeeded", output: outputs[step.id] });
+          return { status: "waiting", steps: results, outputs, resumeAt };
+        }
+        if (status !== "approved") {
+          const code = status === "rejected" ? "WORKFLOW_APPROVAL_REJECTED"
+            : status === "expired" ? "WORKFLOW_APPROVAL_EXPIRED"
+              : "WORKFLOW_APPROVAL_INVALIDATED";
+          results.push({ stepId: step.id, status: "failed", output: outputs[step.id], error: code });
+          for (const remaining of args.steps.slice(results.length)) results.push({ stepId: remaining.id, status: "skipped", error: "PREVIOUS_STEP_FAILED" });
+          try { await args.onWorkflowError?.({ code, message: code, stepId: step.id }); } catch { /* preserve fail-closed execution state */ }
+          return { status: "failed", steps: results, outputs };
+        }
+      }
       results.push({ stepId: step.id, status: "succeeded", output: outputs[step.id] });
       continue;
     }
@@ -149,6 +170,7 @@ export async function executeRegisteredWorkflow(args: {
         const output = await operation.run({
           ...args.context,
           previousOutputs: localOutputs,
+          workflowStepId: checkpointStep.id,
           idempotencyKey: args.context.getIdempotencyKey?.(checkpointStep.id),
         }, validatedInput);
         const parsed = operation.outputSchema.parse(output);
@@ -198,8 +220,23 @@ export async function executeRegisteredWorkflow(args: {
       }
       outputs[step.id] = once.output;
       results.push({ stepId: step.id, status: "succeeded", output: outputs[step.id] });
-      if (step.nodeId === "wait" && step.operationId === "delay" && once.output && typeof once.output === "object" && typeof (once.output as Record<string, unknown>).resumeAt === "string") {
+      if (["wait", "approval"].includes(step.nodeId) && step.operationId === "delay" && once.output && typeof once.output === "object" && typeof (once.output as Record<string, unknown>).resumeAt === "string") {
         return { status: "waiting", steps: results, outputs, resumeAt: (once.output as Record<string, unknown>).resumeAt as string };
+      }
+      if (step.nodeId === "approval" && step.operationId === "request" && once.output && typeof once.output === "object") {
+        const status = (once.output as Record<string, unknown>).status;
+        if (status === "pending") {
+          return { status: "waiting", steps: results, outputs, resumeAt: (once.output as Record<string, unknown>).resumeAt as string };
+        }
+        if (status !== "approved") {
+          const code = status === "rejected" ? "WORKFLOW_APPROVAL_REJECTED"
+            : status === "expired" ? "WORKFLOW_APPROVAL_EXPIRED"
+              : "WORKFLOW_APPROVAL_INVALIDATED";
+          results[results.length - 1] = { stepId: step.id, status: "failed", output: once.output, error: code };
+          for (const remaining of args.steps.slice(results.length)) results.push({ stepId: remaining.id, status: "skipped", error: "PREVIOUS_STEP_FAILED" });
+          try { await args.onWorkflowError?.({ code, message: code, stepId: step.id }); } catch { /* preserve fail-closed execution state */ }
+          return { status: "failed", steps: results, outputs };
+        }
       }
     } catch (error) {
       const code = error instanceof Error ? error.message : "NODE_EXECUTION_FAILED";
