@@ -28,6 +28,12 @@ test("business request API bounds payload size and handles duplicate source even
   assert.match(route, /23505/);
 });
 
+test("authenticated intake accepts staff-entered manual requests only", () => {
+  assert.match(route, /input\.source !== "manual"/);
+  assert.match(route, /Future public/);
+  assert.match(route, /separately verified server-side path/);
+});
+
 test("business request API never treats a requested appointment time as a booking", () => {
   assert.match(route, /preferred_appointment_at/);
   assert.match(route, /requestType/);
