@@ -2,6 +2,7 @@
 
 **Owner:** Lead Engineering  
 **Created:** 2026-11-14  
+**Updated:** 2026-12-08  
 **Baseline:** Read-only audit of repository `veerex758/Ai-automation`, main snapshot `b2ed613bd9e2f3762fd485e1dbe688af015c412a`  
 **Target:** A dependable, secure, commercially usable Rexnora release that can onboard real customers and deliver measurable automation value.
 
@@ -14,18 +15,31 @@
 Rexnora is an AI-first automation platform for beginners through developers. Its primary journey is:
 
 1. A user describes an outcome in natural language.
-2. Rexnora (Gemini as the selected AI provider) generates a valid workflow using registered operations.
+2. Rexnora uses its shared AI gateway to select an approved provider/model for the task and generates a valid workflow using registered operations.
 3. The user can inspect, edit and understand the workflow and its connections.
 4. The user can test the exact saved version without causing unintended external side effects.
 5. The user explicitly activates it after permissions, connections, quotas and safety checks pass.
 6. Rexnora executes it reliably, reports each step, retries safely where appropriate, and records measurable outcomes.
 7. The user can monitor usage, failures, costs and business value.
 
-**First commercial proof:** a real-estate enquiry workflow:
+**Commercial focus through 2026-12-31:** prove two verticals on the same SaaS and workflow foundation:
 
-Lead captured → Gemini qualifies the enquiry → Resend sends the approved summary to the correct agency recipient → outcome is persisted and visible.
+1. **Home Services & Trades:** HVAC, roofing, plumbing and solar businesses. First complete workflow: enquiry captured → service type/location/urgency qualified → safe next step or estimate/appointment request routed → business notified → result and follow-up status visible.
+2. **Private Clinics & Aesthetics:** dental practices, MedSpas and physiotherapy clinics. First complete workflow: appointment enquiry captured → administrative request details checked → staff-approved booking or callback task routed → patient-facing confirmation sent only after authorization → result and follow-up status visible.
 
-The first release must prove this one customer outcome end to end before we broaden the sales story. Marketplace expansion and catalogue growth must not displace this milestone.
+Real Estate remains supported on its existing foundations, but is not a near-term expansion priority. Do not build three separate products. One shared platform and runtime must serve all verticals through validated industry adapters and configuration.
+
+### Cross-industry architecture rules
+
+- Multi-tenancy is a foundation, not a vertical feature. Every case, decision, memory item, event, credential and metric must be scoped to the authenticated workspace and enforced server-side; UI filters alone are insufficient.
+- Use one workflow engine, operation registry, versioning system, execution queue, AI gateway, credential system and approval lifecycle. Add an industry adapter or schema only where the business domain genuinely differs.
+- Do not enable Home Services or Clinics by merely adding names to the current Playbook industry allowlist. The current Playbook implementation and decision persistence are coupled to real-estate leads; preserve that working path while defining and testing a reusable cross-industry contract.
+- Route tasks by explicit task type, risk and complexity. Use the lowest-cost model that has fresh, task-specific quality qualification for bounded classification, extraction and formatting. Reserve stronger reasoning models for tasks that demonstrably need them. If no eligible model meets the required quality, cost and latency gates, fail safely or request human review; never silently use an unqualified model.
+- Confidence is one signal, not an authorization mechanism. Calibrate confidence against labelled outcomes. High-impact actions and configured risk triggers always require approval regardless of score.
+- Self-repair must be bounded and schema-specific. Retry only operations with proven idempotency; uncertain external outcomes must be reconciled or moved to a visible human task, never blindly resent.
+- Keep one human-readable, workspace-scoped execution history. First assess and extend the existing public.audit_events table (already RLS-scoped and written by workflow-save/dry-run database functions) together with workflow run/step records. Add a new event store only if a demonstrated schema limitation justifies it; never create competing audit logs per vertical.
+- Business memory must be workspace-isolated, permissioned, source-attributed and retention-aware. Start with approved SOPs, service/pricing rules and relevant customer history; retrieve only the minimum context required for a task.
+- Report measured business outcomes. Mark estimates as estimates and never present influenced revenue, hours saved or model confidence as verified facts without a defined measurement method.
 
 ## 2. Delivery rules
 
@@ -35,9 +49,9 @@ The first release must prove this one customer outcome end to end before we broa
 - A skipped check is **not** a pass. Record why it was skipped and supply an equivalent acceptance check where required.
 - Static/source-contract tests do not replace authenticated staging, real provider sandbox checks or customer acceptance.
 - Keep live execution fail-closed. No secret, credential, production data, real payment, or production migration changes without explicit authorization and a verified release plan.
-- Use Gemini for product AI work. Verify the provider selection in code and deployment configuration; do not silently fall back to OpenAI.
+- Use the shared model-agnostic gateway for product AI. Provider/model selection must respect workspace billing mode, credentials, capability, task-specific quality qualification, cost and latency limits. Gemini may remain the configured default; do not hardcode a provider into a vertical or silently broaden fallback.
 - Count integrations honestly: catalogue entry, registry mapping, executable operation, credential connection, provider verification and customer acceptance are different states.
-- Keep scope focused on the first real-estate pilot until it produces repeatable evidence.
+- Keep scope focused on one complete Home Services workflow and one complete Clinics workflow by 2026-12-31. Retain Real Estate without expanding it during this milestone.
 
 ## 3. Staged delivery plan
 
@@ -52,16 +66,16 @@ Completed-stage evidence is maintained in [REXNORA_ENGINEERING_BASELINE_2026-11-
 - Ensure the canvas renders generated nodes and edges faithfully and supports edit, save, reload and version identity.
 - Validate endpoints, branch sources, cycles, unreachable nodes, missing required inputs and unsupported operations.
 - Ensure generated drafts are review-only. Generation must never activate or execute a workflow.
-- Make Gemini the deterministic configured provider. Correct provider precedence and test the case where both Gemini and OpenAI keys exist.
+- Route generation through the shared gateway; preserve configured provider precedence, approved workspace credentials, quality qualification and explicit fallback policy. Test that a task never uses a provider/model outside its allowed route.
 - Add tests for malformed model output, unknown operations, invalid edges, partial graphs and model/provider errors.
 - Show useful validation errors in the UI, not raw internal exceptions.
 
 **Exit gate**
-- Prompt → Gemini → valid graph → editable canvas → save → reload works in authenticated staging.
+- Prompt → shared AI gateway → valid graph → editable canvas → save → reload works in authenticated staging.
 - Conditional branches survive save/reload and execute the expected branch in a controlled test.
 - Invalid model output is rejected safely.
 - No workflow executes from generation alone.
-- Runtime provider evidence confirms Gemini was used.
+- Runtime evidence records the actual provider/model and shows that it was eligible for the task, workspace billing mode and quality policy.
 
 ### Stage 2 — Safe, durable and observable workflow execution
 
@@ -96,7 +110,7 @@ Completed-stage evidence is maintained in [REXNORA_ENGINEERING_BASELINE_2026-11-
 - Ensure secrets never reach the browser, logs, generated workflow definitions or model prompts.
 - Verify workspace-scoped credentials and operation approvals at activation and immediately before each live operation.
 - Maintain fail-closed provider allowlists. Do not enable every catalogue entry for live execution by default.
-- Expand real-provider verification incrementally based on customer demand; prioritize Gemini and Resend for the pilot.
+- Expand real-provider verification only for operations required by the two vertical pilots. Prioritize the smallest dependable provider set for intake, notifications and appointment/estimate handoff; verify each connection and operation before advertising it.
 - Keep MySQL/MongoDB driver verification evidence separate from end-to-end product acceptance evidence.
 
 **Exit gate**
@@ -105,27 +119,37 @@ Completed-stage evidence is maintained in [REXNORA_ENGINEERING_BASELINE_2026-11-
 - Revoked or missing credentials block execution before external side effects.
 - Inventory reports the real state for every provider; no claim that all 100 are live-verified.
 
-### Stage 4 — Real-estate pilot: prove customer value end to end
+### Stage 4 — Two industry pilots: prove customer value end to end
 
-**Objective:** Convert the product core into evidence an agency can evaluate and pay for.
+**Objective:** Make Home Services & Trades and Private Clinics & Aesthetics genuinely usable on one shared platform by 2026-12-31. Real Estate remains supported but is not expanded in this stage.
 
-**Work**
-- Define a stable real-estate lead input contract: source, contact details, property interest, budget, location, timeline, consent and required metadata.
-- Implement and validate lead intake from the agreed first channel. Keep unsupported channels out of the sales promise.
-- Send only the necessary enquiry fields to Gemini; validate structured qualification output and handle missing/ambiguous data safely.
-- Produce a concise qualification summary with lead intent, fit, urgency, missing information and recommended next action.
-- Send the summary through Resend only to an explicitly approved agency recipient.
-- Persist lead, workflow run, qualification result, notification outcome, timestamps and failure/retry state.
-- Provide an agency-visible result: what arrived, what Rexnora did, what was sent, and whether it succeeded.
-- Add duplicate-lead handling, consent/retention rules, safe test data and a controlled failure/recovery path.
-- Run a complete acceptance script with an agency representative before calling the pilot customer-ready.
+**Shared implementation**
+- Reuse the existing workspace model, workflow definitions and versions, graph validator, operation registry, durable worker, shared AI gateway, workspace credentials, activity/run history and notification controls.
+- Define a small industry-adapter contract for validated intake fields, qualification output, deterministic business rules, required approvals and outcome mapping. Keep industry-specific logic out of the generic worker.
+- Preserve the existing real-estate Playbook path. Do not broaden its real-estate-specific lead/decision tables by changing an enum or copying its pipeline into two new verticals.
+- Use one approval lifecycle and one auditable execution history across the new verticals. Reuse the durable worker's existing pause/resume queue mechanism for waiting approvals; add no second execution queue. Pending decisions must bind to workspace, workflow run/version, action, subject, actor and expiry. Adapt the current real-estate decision path rather than copying its pipeline.
+- Reuse one provider operation registry and one idempotency/retry policy. Do not build vertical-specific execution queues or credential stores.
 
-**Exit gate**
-- A real or agency-approved test enquiry travels from intake through Gemini, Resend and persisted outcome.
-- The agency can inspect the result and confirm that it saves time or improves response handling.
-- A failure is visible and recoverable; retries do not send duplicate messages.
-- Recipient authorization, data handling and usage limits are enforced.
-- At least one agency signs off on the workflow's usefulness. Without this, product readiness may be high but commercial validation remains incomplete.
+**Home Services & Trades pilot**
+- Validate enquiries for HVAC, roofing, plumbing and solar using one shared intake/qualification contract with trade-specific allowed values.
+- Capture only the details needed to route the request: contact preference, service type, service area, job description, urgency and optional customer-supplied photos where the selected channel safely supports them.
+- Classify and route routine requests using a qualified low-cost model; escalate unclear, urgent, disputed or custom-pricing requests to a human.
+- Create a quote/estimate request or a callback/inspection task. Do not invent a price, promise a technician slot or confirm availability without an approved business rule and verified integration.
+- Notify the approved business recipient and show enquiry status, owner, follow-up and final outcome.
+
+**Private Clinics & Aesthetics pilot**
+- Validate appointment enquiries for dental, MedSpa and physiotherapy practices using a separate, minimal administrative intake schema.
+- Collect only the minimum information needed to route an appointment request. Keep clinical notes, diagnoses, prescriptions and unnecessary health details out of prompts, logs and general business memory.
+- Support administrative routing, booking requests, confirmation and reminders only where the relevant calendar/booking integration and permission are verified.
+- Route symptoms, treatment suitability, medication, emergencies, complaints and other clinical or high-impact questions to qualified clinic staff. The AI must not diagnose, prescribe, recommend treatment or independently determine clinical urgency.
+- Keep patient-facing messages factual and limited to approved clinic wording; do not confirm an appointment until availability and booking success are verified.
+
+**Shared acceptance gates**
+- Each vertical has at least one complete, repeatable staging workflow from approved test intake to a persisted result, visible audit timeline and safe follow-up/recovery.
+- Each workflow runs in two separate test workspaces; cross-workspace reads, writes, decisions, credentials and memory are denied.
+- Approval, edit, rejection, expiry, duplicate intake, uncertain provider outcomes and manual fallback are tested.
+- No live external message, appointment, quote or customer action occurs in tests unless a separate provider-specific acceptance explicitly authorizes it.
+- A representative business user from each vertical confirms that the workflow solves the stated operational problem. Until this happens, label the vertical technically tested but not commercially validated.
 
 ### Stage 5 — AI agents: honest, bounded capability
 
@@ -216,7 +240,7 @@ Completed-stage evidence is maintained in [REXNORA_ENGINEERING_BASELINE_2026-11-
 - Test backup/restore and document incident response, rollback and support escalation.
 - Add monitoring for API errors, worker lag, queue age, provider failures, latency and usage anomalies.
 - Confirm privacy notice, terms, data retention/deletion behavior and customer-facing provider disclosures are ready before onboarding customers.
-- Run the real-estate pilot acceptance script with controlled data and capture evidence.
+- Run the Home Services and Clinics pilot acceptance scripts with controlled data and capture separate evidence for each. Keep the existing Real Estate path regression-tested.
 - Prepare release notes, known limitations, support runbook and rollback instructions.
 
 **Exit gate**
@@ -238,7 +262,7 @@ The score is evidence-weighted. Each category is scored only when its exit evide
 | Execution lifecycle and reliability | 15% | Activation, worker safety, retries, idempotency, cancellation, webhooks and schedules |
 | Integrations and credentials | 12% | Accurate registry inventory, secure workspace connections, verified pilot providers |
 | Security and tenant isolation | 12% | Authenticated cross-workspace tests, secret protection, permissions and webhook defenses |
-| Real-estate pilot and customer value | 15% | End-to-end lead qualification, notification, persisted outcome and agency sign-off |
+| Two vertical pilots and customer value | 15% | One end-to-end Home Services workflow and one Clinics workflow, with isolated workspaces, persisted outcomes, safe recovery and representative user acceptance |
 | AI agents | 6% | Bounded permissioned tools, audit trail, limits and truthful UX |
 | SaaS billing, usage and operations | 10% | Correct metering, sandbox payment lifecycle, quotas, dashboards and operational alerts |
 | Brand, onboarding and responsive UX | 7% | Complete Rexnora branding, accessible responsive primary journeys |
@@ -256,29 +280,41 @@ A category cannot receive full credit from source inspection alone when its evid
 
 ## 5. Pull request handling order
 
-This is the expected order based on the 2026-11-14 audit snapshot; re-check current state before acting:
+This section replaces the historical November sequence as the active priority. Re-check every PR's current head and checks before promotion.
 
-1. **#207 — Product core:** first priority. Review exact diff and final SHA, verify graph, generic activation, durable execution and agent boundaries. Merge only after all required CI and staging gates pass.
-2. **#211 — Rexnora branding:** can progress independently, but review every customer-facing surface and mobile behavior; merge only after exact-head checks.
-3. **#208 — SaaS foundations:** review after confirming compatibility with the accepted core and migrations. Keep staging/provider acceptance as release gates.
-4. **#210 — Recurring billing/tax invoices:** depends on #208. Defer real recurring payment and invoice claims until provider and legal configuration acceptance.
-5. **#209 — Marketplace:** defer until core customer workflow and SaaS foundation are proven.
-6. **#212 — Delivery ledger:** revise before merge; its duplicate stage plan conflicts with this authoritative roadmap. Preserve only useful, non-conflicting evidence.
+1. Finish the current read-only architecture audit and close only verified release blockers that affect the shared workflow, gateway, tenant isolation or the two pilot paths.
+2. Complete reusable cross-industry contracts before implementing industry-specific behavior. Review the existing Playbook, approval, activity and workflow code first; do not duplicate an existing service or migration.
+3. Deliver and test the Home Services pilot on the canonical staging branch.
+4. Deliver and test the Clinics pilot on the same shared engine, with stricter data-minimization and staff-escalation rules.
+5. Keep AI-agent expansion, Marketplace, new provider catalogue entries, unrelated billing expansion and broader Real Estate work deferred unless a verified pilot blocker requires them.
 
-PR numbers and status may change. This ordering is not authorization to merge; current checks and dependencies decide.
+Every implementation change must target a focused branch and pull request against the canonical staging branch, pass exact-head automated checks, and meet its applicable staging gate. An open PR or successful build is not a release or customer-acceptance result.
 
-## 6. First execution sequence
+## 6. First execution sequence — December 8 to December 31, 2026
 
-The current active sequence is:
+One objective: make the first Home Services workflow and the first Clinics workflow work reliably on the same multi-tenant, model-agnostic Rexnora foundation before 2027.
 
-1. Finish exact-head CI for PR #207 and fix every remaining test, lint, type-check or build failure on that branch.
-2. Review and verify the graph-generation path: Gemini output, explicit graph edges, branch validation, editable canvas, save/reload and version identity.
-3. Obtain a usable preview from the accepted candidate SHA and complete authenticated staging acceptance for graph generation, dry-run and safe activation.
-4. Continue Stage 2 execution-lifecycle verification and Stage 3 integration/provider verification in order; keep their evidence separate from Stage 1.
-5. Verify the real-estate Gemini → Resend → persisted outcome path and obtain agency acceptance.
-6. Continue independent branding work in #211 with mobile/desktop regression; move to #208 only after core and pilot prerequisites are stable. Defer #209 and #210 until their dependencies and stages are reached.
+1. **Baseline and blockers:** record the exact staging SHA, inspect existing PRs and deployment evidence, run source-level tests, and separate verified defects from outstanding authenticated acceptance. Do not change production or remote database state as part of the audit.
+2. **Shared foundations:** close only demonstrated gaps in tenant enforcement, model/task routing, confidence/risk decisions, safe retries/fallbacks and human-readable execution history. Reuse existing modules and APIs.
+3. **Home Services first:** implement one complete, narrow workflow through the shared engine; verify intake, qualification, approval, notification, persistence, duplicate handling and recovery.
+4. **Clinics second:** reuse the same engine and approval/audit lifecycle with a minimal administrative intake schema, verified booking permissions and mandatory staff escalation for clinical/high-impact content.
+5. **Cross-vertical acceptance:** run both workflows in separate workspaces, exercise provider failure and manual fallback, verify no cross-tenant leakage, and obtain one representative user review per vertical.
+6. **Release decision:** report each vertical as technically tested, staging accepted or commercially validated. Do not promote or claim readiness based on source tests alone.
+
+Anything not required to pass these gates stays deferred.
 
 ## 7. Engineering status log
+
+### 2026-12-08 — Multi-vertical strategy reset and source audit
+
+- **Baseline:** canonical staging branch `integration/saas-core-stage3-realestate-20261123`, commit `491e64cc2638e87456878cce910d64fe7c4ccf86`. This entry records source inspection; it is not a claim of fresh authenticated staging acceptance.
+- **Confirmed reusable foundations:** workspace/membership and permission services; tenant-integrity migration and database isolation tests; shared model-agnostic AI gateway with task-based routing, quality qualification, cost thresholds, provider circuits and bounded retries; workspace provider credentials; versioned workflow definitions; registered operations; durable worker; workflow run/step history; real-estate Playbook rules and a durable Decision Inbox.
+- **Confirmed limitations:** the tenant-isolation test and verification document explicitly say they do not prove runtime behavior for every table or API; two-user authenticated acceptance remains a separate gate. The current Playbook industry allowlist, runtime and decision storage are real-estate-specific. The confidence threshold and correction-capable Decision Inbox are implemented in that real-estate path, not as a cross-industry approval service. The existing public.audit_events table is workspace-scoped and is already written by workflow-save and dry-run database functions, but the inspected event types do not provide the complete live input → context → decision rationale → action → outcome trace required for all verticals. Workflow run/step history also exists. Generic dashboard metrics are execution-oriented; richer operational ROI metrics are not yet established. No dedicated tenant knowledge/memory module was found in the inspected staging file inventory.
+- **Reliability boundary:** provider retries and circuit handling exist. The workflow runner already supports a durable waiting state: a wait step returns a resume time, the worker checkpoints progress and pauses the existing execution job for later resumption. This is the mechanism to extend for human approvals; do not create another queue. The durable worker deliberately restricts live-action retries to operations with known idempotency behavior. The generic action catalog's internal task action is currently dry-run-only, so it is not yet a verified live manual-task fallback. These are safety boundaries, not reasons to enable unproven side effects.
+- **Code duplication warning:** three historical Playbook decision-correction migration files have the same blob content. Preserve migration history; do not repeat the duplicate migration pattern or rewrite applied history. Any new persistence change needs one canonical migration and an explicit replay/compatibility test.
+- **Not performed:** no remote database mutation, live AI provider call, customer message, appointment, workflow activation or production deployment was performed during this source audit.
+- **Exit decision:** strategic scope updated; implementation readiness for either new vertical is **not yet passed**. Continue through the staged gates above without raising the readiness score until evidence exists.
+
 
 For each stage, record:
 
