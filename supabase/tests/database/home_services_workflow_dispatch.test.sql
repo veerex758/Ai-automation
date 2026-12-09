@@ -212,6 +212,13 @@ select is(
  'draft',
  'safe Home Services testing leaves the saved workflow inactive'
 );
+-- Keep the prior dry-run row and run history, but clear the fixture's active
+-- run pointer so the next assertion reaches the workflow-status guard rather
+-- than the duplicate-in-flight request guard.
+update public.workspace_business_requests
+set workflow_run_id = null
+where id = 'aa110000-0000-4000-8000-000000000401';
+
 select throws_ok(
  $test$select public.dispatch_home_services_request_workflow(
   'aa110000-0000-4000-8000-000000000101',
