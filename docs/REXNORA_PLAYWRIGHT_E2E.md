@@ -6,6 +6,7 @@ This repository uses one Playwright suite for browser-level staging acceptance. 
 
 - `e2e/public-navigation.spec.ts`: homepage, accessible login modes, protected-dashboard redirect, and phone-width login layout.
 - `e2e/unauthenticated-api.spec.ts`: application health plus authentication boundaries for workflow catalog, AI generation, workflow validation, and the internal scheduler.
+- `e2e/workspace-journeys.spec.ts`: authenticated, read-only AI builder, Playbook setup, and navigation checks for Playbooks, AI agents, Integrations, Business requests, Decision inbox, and Billing.
 - `e2e/workflow-lifecycle.spec.ts`: authenticated draft creation, definition save/reload, validation, dry-run, disabled activation, and cleanup.
 
 The Playwright config runs the complete suite in Desktop Chrome and runs the public navigation suite a second time using the Pixel 7 mobile viewport. The authenticated data-mutation test is desktop-only.
@@ -47,7 +48,7 @@ Authenticated lifecycle coverage additionally requires the staging URL and dedic
 
 ## Side-effect boundaries
 
-- The public navigation and API suites do not sign in, create records, connect integrations, call AI providers, or send messages.
+- The public navigation and API suites do not sign in, create records, connect integrations, call AI providers, or send messages. The authenticated workspace journey suite signs into the dedicated test account but only reads module pages and fills an unsent prompt; it does not call AI providers or save drafts.
 - The authenticated lifecycle test creates a uniquely named draft in the dedicated E2E workspace, exercises a dry-run, verifies activation remains blocked, and deletes the draft.
 - No test enables live execution or uses real provider side effects.
 - Traces remain disabled globally. The authenticated spec captures its trace only after login and preserves the existing sanitization step before artifact upload.
