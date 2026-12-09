@@ -49,6 +49,35 @@ test("registry workflow dry-run validates registered steps without calling provi
   assert.equal(calls, 0);
 });
 
+test("manual request trigger supplies real saved input to safe dry-run reference validation", async () => {
+  let calls = 0;
+  let downstreamInput: unknown;
+  const businessRequest = {
+    id: "request-123",
+    industry: "home_services",
+    requestedService: "plumbing",
+    customerName: "Test Customer",
+    email: "customer@example.invalid",
+    phone: "+2348012345678",
+  };
+  const result = await executeRegisteredWorkflow({
+    steps: [
+      { id: "manual", nodeId: "manual", operationId: "start", kind: "trigger", input: { businessRequest } },
+      { id: "capture", nodeId: "set_fields", operationId: "merge_fields", kind: "action",
+        input: { data: {}, fields: { requestId: "{{manual.payload.businessRequest.id}}" } } },
+    ],
+    context: { ...context, http: { async request() { calls++; return { status: 200, body: {} }; } } },
+    dryRun: true,
+    async onStepStart(step, _position, input) {
+      if (step.id === "capture") downstreamInput = input;
+    },
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.steps[0].status, "simulated");
+  assert.deepEqual(downstreamInput, { data: {}, fields: { requestId: "request-123" } });
+  assert.equal(calls, 0);
+});
+
 test("registry workflow stores validated operation outputs for later steps", async () => {
   const result = await executeRegisteredWorkflow({
     steps: [{ id: "draft", nodeId: "openai", operationId: "generate_text", kind: "action", input: { prompt: "Draft a message" } }],
