@@ -36,6 +36,8 @@ type RequestResponse = {
   limit?: number;
   workspace?: { id?: string; name?: string };
 };
+type WorkspaceWorkflow = { id: string; name: string; description?: string; status: string };
+type WorkflowResponse = { error?: string; workflows?: WorkspaceWorkflow[] };
 type RequestForm = {
   industry: Industry;
   requestType: string;
@@ -121,6 +123,10 @@ export default function BusinessRequestsPage() {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<RequestForm>(emptyForm);
+  const [workflows, setWorkflows] = useState<WorkspaceWorkflow[]>([]);
+  const [workflowLoadError, setWorkflowLoadError] = useState("");
+  const [selectedWorkflowByRequest, setSelectedWorkflowByRequest] = useState<Record<string, string>>({});
+  const [dispatchingRequestId, setDispatchingRequestId] = useState("");
   const submissionIdRef = useRef<string | null>(null);
 
   const fetchRequests = useCallback(async (offset: number, append: boolean) => {
@@ -153,6 +159,21 @@ export default function BusinessRequestsPage() {
     void fetchRequests(0, false);
   }, [fetchRequests]);
 
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch("/api/workflows", { cache: "no-store" });
+        const result = await response.json() as WorkflowResponse;
+        if (!response.ok) throw new Error(result.error || "Could not load active workflows.");
+        if (active) setWorkflows((result.workflows ?? []).filter((workflow) => workflow.status.toLowerCase() === "active"));
+      } catch (caught) {
+        if (active) setWorkflowLoadError(caught instanceof Error ? caught.message : "Could not load active workflows.");
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
   const visibleRequests = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return requests;
@@ -170,6 +191,38 @@ export default function BusinessRequestsPage() {
   const homeCount = requests.filter((request) => request.industry === "home_services").length;
   const clinicCount = requests.filter((request) => request.industry === "private_clinic").length;
   const pendingCount = requests.filter((request) => request.status === "new" || request.status === "needs_review").length;
+
+  async function dispatchBusinessRequest(request: BusinessRequest, mode: "dry_run" | "live") {
+    const workflowId = selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? "";
+    if (!workflowId) {
+      setError(workflowLoadError || "Choose an active approval-first workflow before dispatching this request.");
+      return;
+    }
+    if (mode === "live" && !window.confirm(
+      "Queue this Home Services request for live execution? The workflow must pause at its first human-approval step. After an authorized person approves, later configured actions may run. Customer contact actions also require recorded consent."
+    )) return;
+
+    setDispatchingRequestId(request.id);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/business-requests/" + encodeURIComponent(request.id) + "/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ workflowId, mode }),
+      });
+      const result = await response.json() as { error?: string; runId?: string; duplicate?: boolean; status?: string };
+      if (!response.ok) throw new Error(result.error || "Could not dispatch this business request.");
+      setNotice(mode === "dry_run"
+        ? "Safe test queued. No external provider actions will run."
+        : "Live workflow queued. Review and resolve its approval in the Decision Inbox before downstream actions continue.");
+      await fetchRequests(0, false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not dispatch this business request.");
+    } finally {
+      setDispatchingRequestId("");
+    }
+  }
 
   function updateForm<K extends keyof RequestForm>(key: K, value: RequestForm[K]) {
     submissionIdRef.current = null;
@@ -406,12 +459,44 @@ export default function BusinessRequestsPage() {
                     {request.industry === "private_clinic" && request.preferred_appointment_at && <span>Requested time: {formatDate(request.preferred_appointment_at)}</span>}
                   </div>
                   {request.industry === "home_services" && request.request_summary && <p className="br-request-summary">{request.request_summary}</p>}
-                  {request.workflow_run_id && <small className="br-linked-run">Linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
+                  {request.workflow_run_id && <small className="br-linked-run">Latest linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
+                  {request.industry === "home_services" && (request.status === "new" || request.status === "needs_review") && (
+                    <div className="br-workflow-controls">
+                      <label>Approval-first workflow
+                        <select
+                          value={selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? ""}
+                          onChange={(event) => setSelectedWorkflowByRequest((current) => ({ ...current, [request.id]: event.target.value }))}
+                          disabled={dispatchingRequestId === request.id || workflows.length === 0}
+                        >
+                          <option value="">{workflows.length ? "Choose an active workflow" : "No active workflows available"}</option>
+                          {workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+                        </select>
+                      </label>
+                      <div className="br-workflow-buttons">
+                        <button
+                          type="button"
+                          className="br-test-button"
+                          onClick={() => void dispatchBusinessRequest(request, "dry_run")}
+                          disabled={dispatchingRequestId === request.id || workflows.length === 0}
+                        >{dispatchingRequestId === request.id ? "Queueing…" : "Test safely"}</button>
+                        <button
+                          type="button"
+                          className="br-live-button"
+                          onClick={() => void dispatchBusinessRequest(request, "live")}
+                          disabled={dispatchingRequestId === request.id || workflows.length === 0}
+                        >Queue live approval</button>
+                      </div>
+                      <small className="br-workflow-note">
+                        Live runs pause at human approval. Outbound customer contact requires explicit consent and the recorded contact channel.
+                      </small>
+                      {workflowLoadError && workflows.length === 0 && <small className="br-workflow-error">{workflowLoadError}</small>}
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
             {requests.length < total && <div className="br-load-more"><button type="button" className="br-secondary-button" onClick={() => void fetchRequests(requests.length, true)} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more requests"}</button></div>}
-            <p className="br-footnote">This page is an intake register, not a booking calendar or execution console. Status transitions and external actions remain unavailable until their approval and audit paths are implemented.</p>
+            <p className="br-footnote">Home Services requests can be tested safely or queued through an approval-first workflow. A live run does not itself authorize customer messaging, confirm a quote, book an appointment or promise technician availability.</p>
           </section>
         </div>
       </section>
