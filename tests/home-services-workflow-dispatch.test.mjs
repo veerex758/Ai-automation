@@ -62,6 +62,7 @@ test("live dispatch is server-gated, provider-qualified, approval-first and cons
   ]) assert.ok(route.includes('"' + provider + '"'), provider);
   assert.match(route, /E\.164 format/);
   assert.match(route, /targetsSavedCustomerContact/);
+  assert.ok(route.includes("/^\\+[1-9]\\d{7,14}$/"));
   assert.match(route, /manual\.payload\.businessRequest\./);
   assert.match(route, /Fixed or alternate recipients are blocked/);
   assert.match(page, /window\.confirm/);
