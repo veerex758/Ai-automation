@@ -81,6 +81,9 @@ begin
     if existing_job.workflow_id <> p_workflow_id or existing_job.execution_mode <> p_execution_mode then
       raise exception using errcode = '23505', message = 'Idempotency key already used for a different workflow or execution mode';
     end if;
+    if existing_job.payload #>> '{input,businessRequest,id}' <> request_row.id::text then
+      raise exception using errcode = '23505', message = 'Idempotency key is not bound to this business request';
+    end if;
 
     if request_row.workflow_run_id is not null and request_row.workflow_run_id <> existing_job.run_id then
       raise exception using errcode = '23505', message = 'Business request is linked to a different workflow run';
