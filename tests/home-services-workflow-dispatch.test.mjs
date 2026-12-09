@@ -37,7 +37,8 @@ test("workflow input is built from the saved request, not caller-provided fields
   assert.match(migration, /'customerName', request_row\.customer_name/);
   assert.match(migration, /'requestedService', request_row\.requested_service/);
   assert.match(migration, /'consentStatus', request_row\.consent_status/);
-  assert.match(migration, /'requestSummary', request_row\.request_summary/);
+  assert.match(migration, /'serviceArea', coalesce\(request_row\.service_area, ''\)/);
+  assert.match(migration, /'requestSummary', coalesce\(request_row\.request_summary, ''\)/);
   assert.match(route, /Object\.keys\(body\)\.some\(\(key\) => !\["workflowId", "mode"\]\.includes\(key\)\)/);
 });
 
