@@ -1,6 +1,9 @@
 name: Authenticated workflow lifecycle E2E
 
 on:
+  push:
+    branches:
+      - feature/rexnora-playwright-e2e-20261209
   pull_request:
     branches:
       - integration/saas-core-stage3-realestate-20261123
