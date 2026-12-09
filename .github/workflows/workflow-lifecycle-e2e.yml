@@ -1,14 +1,17 @@
 name: Authenticated workflow lifecycle E2E
 
 on:
-  workflow_dispatch:
+  pull_request:
+    branches:
+      - integration/saas-core-stage3-realestate-20261123
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: aivanta-workflow-lifecycle-e2e
+  group: rexnora-staging-playwright-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm install
       - run: npx playwright install --with-deps chromium
       - name: Request short-lived Vercel Trusted Sources token
