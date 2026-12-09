@@ -1,5 +1,5 @@
 begin;
-select plan(18);
+select plan(19);
 
 insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) values
  ('aa110000-0000-4000-8000-000000000001','authenticated','authenticated','home-a@example.invalid','',now(),now(),now()),
@@ -228,6 +228,31 @@ select is(
    and idempotency_key='home-service-request-dryrun-v1'),
  1,
  'idempotent request dispatch cannot create a second execution job'
+);
+
+-- A malformed/replayed stored job must not be rebound to the same idempotency
+-- key if the original request identity has been removed from its payload.
+update public.execution_jobs
+set payload = jsonb_set(
+  payload,
+  '{input,businessRequest}',
+  (payload #> '{input,businessRequest}') - 'id'
+)
+where id=(select (result->>'job_id')::uuid from first_dispatch);
+
+select throws_ok(
+ $select public.dispatch_home_services_request_workflow(
+  'aa110000-0000-4000-8000-000000000101',
+  'aa110000-0000-4000-8000-000000000401',
+  (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),
+  1,
+  'aa110000-0000-4000-8000-000000000001',
+  'home-service-request-dryrun-v1',
+  5,
+  'dry_run'
+ )$,
+ '23505', null,
+ 'idempotent replay cannot bind a job whose saved payload lacks the request identity'
 );
 
 update public.workflow_runs
