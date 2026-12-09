@@ -172,8 +172,10 @@ begin
        or workflow_row.definition -> 'steps' -> 0 ->> 'operationId' is distinct from 'start'
        or workflow_row.definition -> 'steps' -> 1 ->> 'nodeId' is distinct from 'approval'
        or workflow_row.definition -> 'steps' -> 1 ->> 'operationId' is distinct from 'request'
+       or workflow_row.definition -> 'steps' -> 2 ->> 'kind' is distinct from 'action'
        or workflow_row.definition -> 'steps' -> 2 ->> 'nodeId' is distinct from 'gemini'
        or workflow_row.definition -> 'steps' -> 2 ->> 'operationId' is distinct from 'generate_text'
+       or workflow_row.definition -> 'steps' -> 3 ->> 'kind' is distinct from 'action'
        or workflow_row.definition -> 'steps' -> 3 ->> 'nodeId' is distinct from 'slack'
        or workflow_row.definition -> 'steps' -> 3 ->> 'operationId' is distinct from 'send_message'
        or exists (
