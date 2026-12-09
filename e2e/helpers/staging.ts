@@ -1,5 +1,3 @@
-import type { Page } from "@playwright/test";
-
 const KNOWN_PRODUCTION_HOSTS = new Set([
   "ai-automation-veerex-org.vercel.app",
   "ai-automation-git-main-veerex-org.vercel.app",
@@ -42,38 +40,4 @@ export function getStagingTarget(): URL {
   }
 
   return new URL(target.origin);
-}
-
-/** Add Vercel Trusted Sources access only to requests for this exact preview origin. */
-export async function attachPreviewAccess(page: Page, target: URL): Promise<void> {
-  const token = process.env.VERCEL_TRUSTED_OIDC_TOKEN?.trim();
-  if (!token) return;
-
-  await page.route("**/*", async (route) => {
-    let requestOrigin = "";
-    try {
-      requestOrigin = new URL(route.request().url()).origin;
-    } catch {
-      await route.continue();
-      return;
-    }
-
-    if (requestOrigin !== target.origin) {
-      await route.continue();
-      return;
-    }
-
-    await route.continue({
-      headers: {
-        ...route.request().headers(),
-        "x-vercel-trusted-oidc-idp-token": token,
-      },
-    });
-  });
-}
-
-/** APIRequestContext headers for requests to the already-validated preview origin. */
-export function previewAccessHeaders(): Record<string, string> {
-  const token = process.env.VERCEL_TRUSTED_OIDC_TOKEN?.trim();
-  return token ? { "x-vercel-trusted-oidc-idp-token": token } : {};
 }
