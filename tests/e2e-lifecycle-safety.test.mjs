@@ -12,7 +12,7 @@ test("workflow lifecycle E2E runs automatically on the canonical staging branch 
   assert.ok(workflow.includes("vars.AIVANTA_E2E_BASE_URL"));
   assert.ok(workflow.includes("secrets.AIVANTA_E2E_EMAIL"));
   assert.ok(workflow.includes("secrets.AIVANTA_E2E_PASSWORD"));
-  assert.ok(workflow.includes("cancel-in-progress: false"));
+  assert.ok(workflow.includes("cancel-in-progress: true"));
   assert.ok(workflow.includes("getCombinedStatusForRef"));
   assert.ok(workflow.includes('status.context === "Vercel"'));
   assert.ok(workflow.includes("statuses: read"));
