@@ -13,12 +13,15 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
   assert.match(route, /dispatch_business_request_workflow/);
   assert.match(route, /runDurableWorker\(\)/);
   assert.match(route, /PRIVATE_CLINIC_PILOT_SCOPE/);
+  assert.match(route, /isPrivateClinicPilotWorkflow/);
+  assert.doesNotMatch(route, /nodeId: "gemini"/);
+  assert.match(migration, /steps' -> 2 ->> 'nodeId' is distinct from 'ai'/);
   assert.match(route, /allowedFields = new Set\(\["requestType", "requestedService", "preferredAppointmentAt"\]\)/);
   assert.match(route, /system\.includes\("private clinic operations team"\)/);
   for (const [kind, nodeId, operationId] of [
     ["trigger", "manual", "start"],
     ["action", "approval", "request"],
-    ["action", "gemini", "generate_text"],
+    ["action", "ai", "generate_text"],
     ["action", "slack", "send_message"],
   ]) {
     assert.ok(route.includes('["' + kind + '", "' + nodeId + '", "' + operationId + '"]'),
@@ -57,6 +60,8 @@ test("Dashboard provides an inactive Private Clinic starter and an internal-only
   assert.match(dashboard, /status: "draft"/);
   assert.match(dashboard, /Private Clinics — Request Intake & Staff Review/);
   assert.match(dashboard, /Do not diagnose, prescribe, triage/);
+  assert.match(dashboard, /nodeId: "ai", operationId: "generate_text"/);
+  assert.doesNotMatch(dashboard, /model: "gemini-/);
   assert.match(dashboard, /No clinical assessment, patient contact or booking confirmation/);
 });
 

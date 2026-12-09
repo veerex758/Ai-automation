@@ -78,7 +78,7 @@ function isApprovalFirstWorkflow(steps: RegisteredWorkflowStep[]) {
 const HOME_SERVICES_LIVE_PILOT_STEPS = [
   ["trigger", "manual", "start"],
   ["action", "approval", "request"],
-  ["action", "gemini", "generate_text"],
+  ["action", "ai", "generate_text"],
   ["action", "slack", "send_message"],
 ] as const;
 

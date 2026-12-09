@@ -14,6 +14,9 @@ import { isProviderLiveEnabled, providerPackLiveId } from "@/lib/workflows/provi
 import { performSafeHttpRequest } from "@/nodes/safe-http";
 import { getWorkerOperationMapping, getWorkerProvider } from "@/lib/workflows/worker-operation-map";
 import { redactSensitiveData } from "@/lib/integrations/redact-sensitive";
+import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
+import { recordAIProviderAttemptMetric } from "@/lib/ai/observability/provider-health";
+import type { AITask } from "@/lib/ai/types";
 
 
 type Job = {
@@ -172,6 +175,11 @@ function providerForStep(step: RegisteredWorkflowStep): string | null {
 }
 
 function liveStepAllowed(step: RegisteredWorkflowStep): boolean {
+  // Workspace-routed AI is separately opt-in; it does not inherit permission
+  // from any single provider connection or provider-specific workflow node.
+  if (step.kind === "action" && step.nodeId === "ai" && step.operationId === "generate_text") {
+    return process.env.AIVANTA_LIVE_AI_GATEWAY_ENABLED === "true";
+  }
   if (step.kind === "action" && step.nodeId === "javascript" && step.operationId === "execute") {
     return process.env.AIVANTA_JAVASCRIPT_SANDBOX_ENABLED === "true";
   }
@@ -191,8 +199,8 @@ function liveStepAllowed(step: RegisteredWorkflowStep): boolean {
   if (providerPackProvider) return isProviderLiveEnabled(providerPackProvider, process.env.AIVANTA_LIVE_INTEGRATIONS);
   const provider = providerForStep(step);
   if (!provider) return false;
-  // Every external provider, including OpenAI, Gemini, Resend and both Slack
-  // actions, must have its own explicit server-side opt-in. Unknown paths fail closed.
+  // Every provider-specific external operation and Slack action still requires
+  // its own explicit server-side opt-in. Unknown paths fail closed.
   return isProviderLiveEnabled(provider, process.env.AIVANTA_LIVE_INTEGRATIONS);
 }
 
@@ -323,8 +331,63 @@ function knownCredentialValues(credentials: WorkspaceCredentials): string[] {
 }
 
 function executionContext(credentials: WorkspaceCredentials, webhookVerified: boolean, db: DbClient, workspaceId: string, job: Job, leaseState: { lost: boolean; cancelled: boolean; controller: AbortController }): Omit<NodeContext, "previousOutputs"> {
+  let workspaceAIGateway: ReturnType<typeof createWorkspaceAIGateway> | undefined;
   return {
     credentials,
+    ai: {
+      async generateText(args) {
+        if (leaseState.cancelled || leaseState.controller.signal.aborted) throw new Error("EXECUTION_CANCELLED");
+        if (leaseState.lost) throw new Error("EXECUTION_LEASE_LOST");
+        workspaceAIGateway ??= await createWorkspaceAIGateway(workspaceId);
+        const deadlineAt = Date.now() + 45_000;
+        const result = await workspaceAIGateway.gateway.generateText({
+          systemPrompt: args.system,
+          prompt: args.prompt,
+          temperature: args.temperature ?? 0.2,
+          maxOutputTokens: args.maxOutputTokens ?? 400,
+        }, {
+          task: args.task,
+          operationId: args.operationId || ("rexnora:" + job.id + ":" + (args.operationId || "ai-step")),
+          signal: leaseState.controller.signal,
+          timeoutMs: 15_000,
+          deadlineAt,
+          attemptBudget: {
+            remainingProviderAttempts: 6,
+            totalProviderAttempts: 0,
+            deadlineAt,
+            maxProviderAttempts: 6,
+            maxAttemptsPerProvider: 2,
+          },
+          onProviderAttempt: (attempt) => {
+            if (!attempt.provider) return;
+            void recordAIProviderAttemptMetric({
+              workspaceId,
+              provider: attempt.provider,
+              model: attempt.model,
+              task: args.task,
+              outcome: attempt.status >= 200 && attempt.status < 300 ? "success" : "failure",
+              statusCode: attempt.status,
+              latencyMs: attempt.durationMs ?? 0,
+              fallbackUsed: attempt.fallbackUsed === true,
+              schemaEvaluated: false,
+              schemaFailure: false,
+              inputTokens: attempt.inputTokens ?? 0,
+              outputTokens: attempt.outputTokens ?? 0,
+            });
+          },
+        });
+        if (leaseState.cancelled || leaseState.controller.signal.aborted) throw new Error("EXECUTION_CANCELLED");
+        if (leaseState.lost) throw new Error("EXECUTION_LEASE_LOST");
+        return {
+          text: result.output,
+          provider: result.provider,
+          model: result.model,
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+          fallbackUsed: result.fallbackUsed,
+        };
+      },
+    },
     signal: leaseState.controller.signal,
     getIdempotencyKey: (stepId: string) => `rexnora:${job.id}:${stepId}`,
     workflowDecisions: {
