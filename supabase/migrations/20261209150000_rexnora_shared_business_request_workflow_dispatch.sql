@@ -181,7 +181,7 @@ begin
          from jsonb_array_elements(workflow_row.definition -> 'steps') as item(step)
          where item.step ? 'loop'
             or coalesce(item.step -> 'input', '{}'::jsonb)::text
-              ~* '\\\\{\\\\{\\\\s*manual\\\\.payload\\\\.businessRequest\\\\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\\\\s*\\\\}\\\\}'
+              ~* '\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\\s*\\}\\}'
        ) then
       raise exception using errcode = '22023',
         message = 'Private Clinic workflows must use the four-step staff-only administrative pilot without patient or clinical fields';
@@ -209,7 +209,7 @@ begin
          from jsonb_array_elements(workflow_row.definition -> 'steps') as item(step)
          where (item.step ? 'loop')
             or coalesce(item.step -> 'input', '{}'::jsonb)::text
-              ~* '\{\{\s*manual\.payload\.businessRequest\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\s*\}\}'
+              ~* '\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\\s*\\}\\}'
        ) then
       raise exception using errcode = '22023',
         message = 'Live Home Services dispatch requires the four-step staff-only pilot graph';
@@ -310,7 +310,7 @@ grant execute on function public.dispatch_business_request_workflow(uuid,uuid,uu
   to service_role;
 
 comment on function public.dispatch_business_request_workflow(uuid,uuid,uuid,integer,uuid,text,integer,text) is
-  'Atomically creates a durable, tenant-scoped Home Services workflow run from a saved request, requires an approval-first workflow, and links the run to that request.';
+  'Atomically creates a durable, tenant-scoped business-request workflow run from a saved Home Services or Private Clinic request, requires an approval-first workflow, and links the run to that request.';
 
 
 -- Backwards-compatible Home Services entry point. All execution is delegated

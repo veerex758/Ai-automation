@@ -102,7 +102,7 @@ function isHomeServicesLivePilotWorkflow(steps: RegisteredWorkflowStep[]) {
 
 function referencesPrivateClinicSensitiveData(value: unknown): boolean {
   if (typeof value === "string") {
-    return /\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\\s*\\}\\}/i.test(value);
+    return /\{\{\s*manual\.payload\.businessRequest\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\s*\}\}/i.test(value);
   }
   if (Array.isArray(value)) return value.some(referencesPrivateClinicSensitiveData);
   if (isRecord(value)) return Object.values(value).some(referencesPrivateClinicSensitiveData);

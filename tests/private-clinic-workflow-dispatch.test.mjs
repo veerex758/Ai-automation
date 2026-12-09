@@ -19,15 +19,16 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
     ["action", "gemini", "generate_text"],
     ["action", "slack", "send_message"],
   ]) {
-    assert.ok(route.includes('["' + kind + '", "' + nodeId + '", "' + operationId + '"]') ||
-      route.includes('["' + kind + '", "' + nodeId + '", "' + operationId + '"]'));
+    assert.ok(route.includes('["' + kind + '", "' + nodeId + '", "' + operationId + '"]'),
+      "expected the shared approval-first pilot contract to include " + nodeId + "." + operationId);
   }
 });
 
 test("Clinic payload projection is privacy-minimized and shared SQL dispatch remains atomic", () => {
+  const projectionStart = migration.lastIndexOf("if request_row.industry = 'private_clinic' then");
   const clinicProjection = migration.slice(
-    migration.indexOf("if request_row.industry = 'private_clinic' then"),
-    migration.indexOf("else\n    request_payload :=", migration.indexOf("if request_row.industry = 'private_clinic' then")),
+    projectionStart,
+    migration.indexOf("else\n    request_payload :=", projectionStart),
   );
   assert.ok(clinicProjection.length > 0);
   for (const field of ["requestType", "requestedService", "preferredAppointmentAt"]) {
