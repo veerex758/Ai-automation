@@ -6,6 +6,7 @@ const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dis
 const workflowCreateRoute = readFileSync(new URL("../app/api/workflows/route.ts", import.meta.url), "utf8");
 const workflowActivationRoute = readFileSync(new URL("../app/api/workflows/[workflowId]/route.ts", import.meta.url), "utf8");
 const safeTestMigration = readFileSync(new URL("../supabase/migrations/20261209150000_rexnora_safe_draft_home_services_dry_run.sql", import.meta.url), "utf8");
+const sharedDispatchMigration = readFileSync(new URL("../supabase/migrations/20261209160000_rexnora_shared_durable_draft_safe_test.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
@@ -44,6 +45,10 @@ test("the workflow must be a valid registered graph with human approval as its f
   assert.match(route, /mode === "dry_run" && !\["draft", "active"\]/);
   assert.match(safeTestMigration, /p_execution_mode = 'live' and w\.status = 'active'/);
   assert.match(safeTestMigration, /p_execution_mode = 'dry_run' and w\.status in \('draft','active'\)/);
+  assert.match(sharedDispatchMigration, /p_execution_mode = 'live' and w\.status = 'active'/);
+  assert.match(sharedDispatchMigration, /p_execution_mode = 'dry_run' and w\.status in \('draft','active'\)/);
+  assert.match(sharedDispatchMigration, /grant execute on function public\.dispatch_workflow_execution[^;]*to service_role/);
+  assert.match(sharedDispatchMigration, /revoke all on function public\.dispatch_workflow_execution[^;]*from public, anon, authenticated/);
   assert.match(route, /APPROVAL_MUST_BE_FIRST_ACTION/);
   assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'nodeId' is distinct from 'approval'/);
   assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'operationId' is distinct from 'request'/);
