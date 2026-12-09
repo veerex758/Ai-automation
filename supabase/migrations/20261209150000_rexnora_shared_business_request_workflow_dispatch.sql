@@ -184,7 +184,7 @@ begin
        or position('{{manual.payload.businessRequest.requestType}}' in coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'prompt', '')) = 0
        or position('{{manual.payload.businessRequest.requestedService}}' in coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'prompt', '')) = 0
        or position('{{manual.payload.businessRequest.preferredAppointmentAt}}' in coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'prompt', '')) = 0
-       or lower(coalesce(workflow_row.definition -> 'steps' -> 3 -> 'input' ->> 'message', '')) not like '%clinic appointment enquiry for staff review%'
+       or lower(coalesce(workflow_row.definition -> 'steps' -> 3 -> 'input' ->> 'message', '')) not like '%clinic request for staff review%'
        or position('{{qualify.text}}' in coalesce(workflow_row.definition -> 'steps' -> 3 -> 'input' ->> 'message', '')) = 0
        or position('No appointment has been booked or confirmed.' in coalesce(workflow_row.definition -> 'steps' -> 3 -> 'input' ->> 'message', '')) = 0
        or exists (

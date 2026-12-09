@@ -55,7 +55,7 @@ test("Clinic intake stays strict and does not accept clinical free text", () => 
 test("Dashboard provides an inactive Private Clinic starter and an internal-only safety boundary", () => {
   assert.match(dashboard, /createPrivateClinicStarter/);
   assert.match(dashboard, /status: "draft"/);
-  assert.match(dashboard, /Private Clinics — Appointment Intake & Staff Review/);
+  assert.match(dashboard, /Private Clinics — Request Intake & Staff Review/);
   assert.match(dashboard, /Do not diagnose, prescribe, triage/);
   assert.match(dashboard, /No clinical assessment, patient contact or booking confirmation/);
 });

@@ -134,7 +134,7 @@ function isPrivateClinicPilotWorkflow(steps: RegisteredWorkflowStep[]) {
     && prompt.includes("{{manual.payload.businessRequest.requestType}}")
     && prompt.includes("{{manual.payload.businessRequest.requestedService}}")
     && prompt.includes("{{manual.payload.businessRequest.preferredAppointmentAt}}")
-    && message.toLowerCase().includes("clinic appointment enquiry for staff review")
+    && message.toLowerCase().includes("clinic request for staff review")
     && message.includes("{{qualify.text}}")
     && message.includes("No appointment has been booked or confirmed.");
 }
