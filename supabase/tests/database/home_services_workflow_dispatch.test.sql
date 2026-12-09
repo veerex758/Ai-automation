@@ -1,5 +1,5 @@
 begin;
-select plan(21);
+select plan(27);
 
 insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) values
  ('aa110000-0000-4000-8000-000000000001','authenticated','authenticated','home-a@example.invalid','',now(),now(),now()),
@@ -90,24 +90,65 @@ from public.create_workflow_with_definition(
  $definition$::jsonb
 ) as created;
 
+insert into pg_temp.dispatch_workflow_fixtures(fixture,workflow_id)
+select 'private_clinic', created.workflow_id
+from public.create_workflow_with_definition(
+ 'aa110000-0000-4000-8000-000000000101',
+ 'Private Clinic appointment intake',
+ 'Administrative-only clinic workflow for staff review.',
+ 'draft',
+ $clinic_definition$
+ {
+  "version":1,
+  "nodes":[
+   {"id":"manual","type":"trigger","title":"Saved clinic request","description":"Starts when an operator dispatches a saved Private Clinic request.","settings":{"event":"manual"}},
+   {"id":"approval","type":"action","title":"Staff review and approval","description":"Pause for authorized clinic staff to approve internal administrative processing.","settings":{"provider":"internal","operation":"create_task"}},
+   {"id":"qualify","type":"action","title":"Prepare administrative summary","description":"Summarize only request category and preferred time for staff.","settings":{"provider":"ai","operation":"generate_text"}},
+   {"id":"notify","type":"action","title":"Notify clinic team","description":"Send an internal Slack summary after approval.","settings":{"provider":"slack","operation":"send_message"}}
+  ],
+  "edges":[
+   {"id":"manual_to_approval","source":"manual","target":"approval","label":"next"},
+   {"id":"approval_to_qualify","source":"approval","target":"qualify","label":"next"},
+   {"id":"qualify_to_notify","source":"qualify","target":"notify","label":"next"}
+  ],
+  "format":"aivanta-registry-v1",
+  "steps":[
+   {"id":"manual","nodeId":"manual","operationId":"start","kind":"trigger","input":{}},
+   {"id":"approval","nodeId":"approval","operationId":"request","kind":"action","input":{"title":"Review Private Clinic request","description":"Confirm administrative handling only."}},
+   {"id":"qualify","nodeId":"ai","operationId":"generate_text","kind":"action","input":{
+     "task":"summarization",
+     "maxOutputTokens":280,
+     "system":"You assist a private clinic operations team with administrative routing only. Do not diagnose, prescribe, triage, assess treatment suitability or infer clinical facts. Use only the minimal request type, service category and preferred time. Do not include patient identifiers, consent wording, symptoms, diagnoses, medication, medical history or clinical notes.",
+     "prompt":"Request type: {{manual.payload.businessRequest.requestType}}\nAdministrative service category: {{manual.payload.businessRequest.requestedService}}\nPreferred appointment time requested (not confirmed): {{manual.payload.businessRequest.preferredAppointmentAt}}"
+   }},
+   {"id":"notify","nodeId":"slack","operationId":"send_message","kind":"action","input":{
+     "message":"Rexnora — clinic request for staff review\nRequest type: {{manual.payload.businessRequest.requestType}}\nAdministrative service category: {{manual.payload.businessRequest.requestedService}}\nPreferred appointment time requested (not confirmed): {{manual.payload.businessRequest.preferredAppointmentAt}}\nStaff-only administrative summary:\n{{qualify.text}}\nA clinic staff member must verify the service and actual availability. No appointment has been booked or confirmed."
+   }}
+  ]
+ }
+ $clinic_definition$::jsonb
+) as created;
+
 reset role;
 
--- Both workflow fixtures remain drafts for safe-test dispatch assertions.
+-- All workflow fixtures remain drafts until the explicit activation path.
 
 insert into public.workspace_business_requests(
  id,workspace_id,industry,request_type,source,customer_name,email,phone,
- contact_preference,consent_status,requested_service,urgency,service_area,request_summary,status,created_by
+ contact_preference,consent_status,consent_at,consent_text,preferred_appointment_at,
+ requested_service,urgency,service_area,request_summary,status,created_by
 ) values
  (
   'aa110000-0000-4000-8000-000000000401','aa110000-0000-4000-8000-000000000101',
   'home_services','service_request','manual','Ada Customer','ada@example.invalid','+2348012345678',
-  'email','unknown','plumbing','urgent','Ikeja','Kitchen pipe leak','new',
+  'email','unknown',null,null,null,'plumbing','urgent','Ikeja','Kitchen pipe leak','new',
   'aa110000-0000-4000-8000-000000000001'
  ),
  (
   'aa110000-0000-4000-8000-000000000402','aa110000-0000-4000-8000-000000000101',
-  'private_clinic','appointment_request','manual','Clinic Customer','clinic@example.invalid',null,
-  'email','unknown','dental',null,null,null,'new',
+  'private_clinic','appointment_request','manual','Clinic Customer','clinic@example.invalid','+2348012349999',
+  'email','unknown',now(),'Synthetic consent text must not be included in clinic AI input.','2027-01-12 10:00:00+00',
+  'dental',null,null,null,'new',
   'aa110000-0000-4000-8000-000000000001'
  );
 
@@ -115,6 +156,17 @@ select ok(
  has_function_privilege('service_role','public.dispatch_home_services_request_workflow(uuid,uuid,uuid,integer,uuid,text,integer,text)','EXECUTE')
  and not has_function_privilege('authenticated','public.dispatch_home_services_request_workflow(uuid,uuid,uuid,integer,uuid,text,integer,text)','EXECUTE'),
  'only trusted server code can call the atomic business-request dispatcher'
+);
+select ok(
+ has_function_privilege('service_role','public.dispatch_business_request_workflow(uuid,uuid,uuid,integer,uuid,text,integer,text)','EXECUTE')
+ and not has_function_privilege('authenticated','public.dispatch_business_request_workflow(uuid,uuid,uuid,integer,uuid,text,integer,text)','EXECUTE'),
+ 'the shared Home Services and Private Clinic dispatcher is service-role-only'
+);
+select ok(
+ exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public' and p.proname='dispatch_business_request_workflow'
+   and p.prosecdef and p.proconfig @> array['search_path=""']),
+ 'the shared dispatcher is security-definer with an empty search path'
 );
 select ok(
  exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
@@ -317,12 +369,74 @@ select is(
  'request links to the latest live workflow run without deleting earlier run history'
 );
 
+-- The Private Clinic path uses the shared dispatcher and a minimal
+-- administrative payload. It must not forward customer identifiers or consent.
+create temporary table clinic_dry_dispatch as
+select public.dispatch_business_request_workflow(
+ 'aa110000-0000-4000-8000-000000000101',
+ 'aa110000-0000-4000-8000-000000000402',
+ (select workflow_id from dispatch_workflow_fixtures where fixture='private_clinic'),
+ 1,
+ 'aa110000-0000-4000-8000-000000000001',
+ 'private-clinic-request-dryrun-v1',
+ 5,
+ 'dry_run'
+) as result;
+
+select is(
+ (select mode from public.workflow_runs
+  where id=(select (result->>'run_id')::uuid from clinic_dry_dispatch)),
+ 'dry_run',
+ 'Private Clinic saved drafts dispatch only as a dry-run before activation'
+);
+select is(
+ (select status from public.workflows
+  where id=(select workflow_id from dispatch_workflow_fixtures where fixture='private_clinic')),
+ 'draft',
+ 'Private Clinic safe testing leaves the saved workflow inactive'
+);
+select ok(
+ (select (payload #> '{input,businessRequest}') ?& array[
+   'id','industry','requestType','requestedService','preferredAppointmentAt','createdAt'
+  ] from public.execution_jobs
+  where id=(select (result->>'job_id')::uuid from clinic_dry_dispatch))
+ and (select jsonb_object_length(payload #> '{input,businessRequest}') = 6
+  from public.execution_jobs
+  where id=(select (result->>'job_id')::uuid from clinic_dry_dispatch))
+ and not (select (payload #> '{input,businessRequest}') ?| array[
+   'customerName','email','phone','consentStatus','consentAt','consentText',
+   'contactPreference','symptoms','diagnosis','medication','medicalHistory'
+  ] from public.execution_jobs
+  where id=(select (result->>'job_id')::uuid from clinic_dry_dispatch)),
+ 'Private Clinic AI input contains only six approved administrative fields and no patient identifiers or consent'
+);
+
+update public.workflow_runs
+set status='succeeded',completed_at=now(),duration_ms=1
+where id=(select (result->>'run_id')::uuid from clinic_dry_dispatch);
+
 select throws_ok(
- $$select public.dispatch_home_services_request_workflow(
+ $select public.dispatch_business_request_workflow(
+  'aa110000-0000-4000-8000-000000000101',
+  'aa110000-0000-4000-8000-000000000402',
+  (select workflow_id from dispatch_workflow_fixtures where fixture='private_clinic'),
+  1,
+  'aa110000-0000-4000-8000-000000000001',
+  'private-clinic-request-live-before-activation',
+  1,
+  'live'
+ )$,
+ '22023',
+ 'Workflow is not eligible for this execution mode or its version changed',
+ 'Private Clinic live dispatch is rejected until the workflow is explicitly activated'
+);
+
+select throws_ok(
+ $select public.dispatch_home_services_request_workflow(
   'aa110000-0000-4000-8000-000000000101','aa110000-0000-4000-8000-000000000401',
   (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),1,'aa110000-0000-4000-8000-000000000001',
   'home-service-request-live-v2',1,'live'
- )$$,
+ )$,
  '23505', null,
  'a business request cannot be independently dispatched to a second live run'
 );
