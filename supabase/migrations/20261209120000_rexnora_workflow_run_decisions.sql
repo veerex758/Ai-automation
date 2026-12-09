@@ -55,7 +55,7 @@ create index if not exists workflow_run_decisions_run_idx
   on public.workflow_run_decisions(workspace_id, run_id, requested_at);
 
 alter table public.workflow_run_decisions enable row level security;
-revoke all on public.workflow_run_decisions from public, anon, authenticated;
+revoke all on public.workflow_run_decisions from public, anon, authenticated, service_role;
 grant select on public.workflow_run_decisions to service_role;
 
 drop trigger if exists workflow_run_decisions_set_updated_at on public.workflow_run_decisions;
@@ -403,7 +403,8 @@ begin
     update public.execution_jobs j
     set available_at = now()
     where j.id = decision_row.job_id and j.workspace_id = decision_row.workspace_id
-      and j.status = 'waiting';
+      and j.status = 'waiting' and final_status = 'expired'
+      and j.cancel_requested_at is null;
 
     affected := affected + 1;
   end loop;
