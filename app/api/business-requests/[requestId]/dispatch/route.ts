@@ -191,7 +191,7 @@ export async function POST(request: NextRequest, context: Context) {
         return privateJson({ error: "This request cannot use Telegram or Discord as a customer-contact channel. Use the recorded email, phone or WhatsApp preference." }, { status: 409 });
       }
       if ((outboundChannels.includes("phone") || outboundChannels.includes("whatsapp")) &&
-          (typeof businessRequest.phone !== "string" || !/^\\+[1-9]\\d{7,14}$/.test(businessRequest.phone))) {
+          (typeof businessRequest.phone !== "string" || !/^\+[1-9]\d{7,14}$/.test(businessRequest.phone))) {
         return privateJson({
           error: "For live SMS or WhatsApp, save the customer's phone number in E.164 format (for example, +2348012345678).",
         }, { status: 409 });
