@@ -151,6 +151,8 @@ test("live Home Services dispatch is restricted to the exact staff-only four-ste
   assert.match(route, /referencesCustomerIdentity/);
   assert.match(migration, /p_execution_mode = 'live'/);
   assert.match(migration, /jsonb_array_length\(workflow_row\.definition -> 'steps'\) <> 4/);
+  assert.match(migration, /steps' -> 2 ->> 'kind' is distinct from 'action'/);
+  assert.match(migration, /steps' -> 3 ->> 'kind' is distinct from 'action'/);
   assert.match(migration, /item\.step \? 'loop'/);
   assert.match(migration, /customerName\|email\|phone\|consentText/);
 });
