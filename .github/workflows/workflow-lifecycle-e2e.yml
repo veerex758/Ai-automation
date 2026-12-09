@@ -8,7 +8,6 @@ on:
 permissions:
   contents: read
   statuses: read
-  id-token: write
 
 concurrency:
   group: rexnora-staging-playwright-${{ github.ref }}
@@ -79,45 +78,11 @@ jobs:
         run: npm install --no-package-lock --no-audit --no-fund
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
-      - name: Request short-lived Vercel Trusted Sources token
-        id: vercel-oidc
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const token = await core.getIDToken();
-            core.setSecret(token);
-            core.setOutput('token', token)
-      - name: Verify Vercel Trusted Sources accepts this GitHub Actions identity
-        env:
-          AIVANTA_E2E_BASE_URL: ${{ vars.AIVANTA_E2E_BASE_URL }}
-          VERCEL_TRUSTED_OIDC_TOKEN: ${{ steps.vercel-oidc.outputs.token }}
-        run: |
-          node --input-type=module <<'NODE'
-          const target = new URL(process.env.AIVANTA_E2E_BASE_URL);
-          const token = process.env.VERCEL_TRUSTED_OIDC_TOKEN;
-          if (!token) throw new Error("GitHub Actions did not issue a Vercel Trusted Sources OIDC token.");
-          const response = await fetch(target, {
-            headers: { "x-vercel-trusted-oidc-idp-token": token },
-            redirect: "manual",
-          });
-          const location = response.headers.get("location");
-          if (location && new URL(location, target).hostname.endsWith("vercel.com")) {
-            throw new Error("Vercel Deployment Protection rejected GitHub Actions. Add the canonical staging branch as a GitHub Actions Trusted Source for Preview.");
-          }
-          if (response.status === 401 || response.status === 403) {
-            throw new Error(`Vercel Deployment Protection rejected the GitHub Actions identity (HTTP ${response.status}). Check Trusted Sources repository, branch, audience, and Preview rule.`);
-          }
-          if (response.status >= 500) {
-            throw new Error(`Staging preflight returned HTTP ${response.status}; check the staging deployment before browser tests.`);
-          }
-          console.log(`Staging preflight passed with HTTP ${response.status}.`);
-          NODE
       - name: Run authenticated staging Playwright suite
         env:
           AIVANTA_E2E_BASE_URL: ${{ vars.AIVANTA_E2E_BASE_URL }}
           AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
           AIVANTA_E2E_PASSWORD: ${{ secrets.AIVANTA_E2E_PASSWORD }}
-          VERCEL_TRUSTED_OIDC_TOKEN: ${{ steps.vercel-oidc.outputs.token }}
         run: npm run test:e2e
       - name: Sanitize failure diagnostics
         id: sanitize
@@ -125,7 +90,6 @@ jobs:
         env:
           AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
           AIVANTA_E2E_PASSWORD: ${{ secrets.AIVANTA_E2E_PASSWORD }}
-          VERCEL_TRUSTED_OIDC_TOKEN: ${{ steps.vercel-oidc.outputs.token }}
         run: python3 scripts/sanitize-e2e-artifacts.py
       - name: Upload sanitized Playwright failure diagnostics
         if: failure() && steps.sanitize.outcome == 'success'
