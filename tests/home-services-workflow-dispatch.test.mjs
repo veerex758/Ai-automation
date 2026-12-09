@@ -45,7 +45,7 @@ test("live dispatch is server-gated, provider-qualified, approval-first and cons
   assert.match(route, /validateDurableLiveSteps\(steps\)/);
   assert.match(route, /businessRequest\.consent_status !== "granted"/);
   assert.match(route, /businessRequest\.contact_preference/);
-  assert.match(route, /window\.confirm/);
+  assert.match(page, /window\.confirm/);
 });
 
 test("dispatch is atomic, workspace-bound and idempotent with one run linked to the request", () => {
