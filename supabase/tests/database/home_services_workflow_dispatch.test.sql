@@ -124,7 +124,7 @@ select ok(
  'dispatcher is security-definer with an empty search path'
 );
 select throws_ok(
- $$select public.dispatch_home_services_request_workflow(
+ $$q$select public.dispatch_home_services_request_workflow(
   'bb220000-0000-4000-8000-000000000202','aa110000-0000-4000-8000-000000000401',
   (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),1,'bb220000-0000-4000-8000-000000000002',
   'cross-workspace-key',5,'dry_run'
@@ -250,7 +250,7 @@ select throws_ok(
   'home-service-request-dryrun-v1',
   5,
   'dry_run'
- )$,
+ )$q$,
  '23505', null,
  'idempotent replay cannot bind a job whose saved payload lacks the request identity'
 );
