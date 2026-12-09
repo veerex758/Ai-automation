@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dispatch/route.ts", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
+const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
 const dashboard = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
 
@@ -108,8 +109,23 @@ test("business request payload preserves optional prompt fields as empty strings
   assert.match(migration, /'requestSummary', coalesce\(request_row\.request_summary, ''\)/);
 });
 
-test("manual request payload is available to both dry-run and live workflow simulation", () => {
+test("manual request payload is available to dry-run and live workflow simulation", () => {
   assert.match(worker, /steps\[0\]\?\.nodeId === "manual"/);
-  assert.match(worker, /Dry-run still simulates every operation/);
   assert.match(worker, /job\.payload\.input as Record<string, unknown>/);
+  assert.match(runner, /step\.kind === "trigger" && step\.nodeId === "manual"/);
+});
+
+test("manual trigger run history and checkpoints omit customer identifiers and free text", () => {
+  const start = worker.indexOf("function safeManualTriggerOutput");
+  const end = worker.indexOf("function boundedOutput", start);
+  assert.ok(start >= 0 && end > start);
+  const projection = worker.slice(start, end);
+  for (const field of ["customerName:", "email:", "phone:", "consentText:", "serviceArea:", "requestSummary:"]) {
+    assert.doesNotMatch(projection, new RegExp(field));
+  }
+  assert.match(projection, /serviceAreaProvided:/);
+  assert.match(projection, /requestSummaryProvided:/);
+  assert.match(worker, /step\.nodeId === "manual" \? safeManualTriggerOutput\(job\)/);
+  assert.match(worker, /steps\[index\]\?\.nodeId === "manual" \? safeManualTriggerOutput\(job\)/);
+  assert.match(worker, /initialOutputs\[steps\[0\]\.id\] = \{ started: true, payload: job\.payload\.input \}/);
 });
