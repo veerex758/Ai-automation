@@ -147,9 +147,11 @@ export async function executeRegisteredWorkflow(args: {
         const position = ++checkpointPosition;
         await args.onStepStart?.(checkpointStep, position, validatedInput);
         if (args.dryRun) {
-          // Switch / Route is deterministic and side-effect-free, so evaluate it
-          // during validation to predict branch selection without running providers.
-          if ((step.nodeId === "switch" && step.operationId === "select_route") ||
+          // Manual trigger input is inert data, so evaluate it in dry-run to
+          // validate downstream references against the saved request. Switch /
+          // Route is also deterministic; provider and other action code is never called.
+          if ((step.kind === "trigger" && step.nodeId === "manual" && step.operationId === "start") ||
+              (step.nodeId === "switch" && step.operationId === "select_route") ||
               (step.nodeId === "if" && step.operationId === "evaluate")) {
             const output = operation.outputSchema.parse(await operation.run({ ...args.context, previousOutputs: localOutputs }, validatedInput));
             await args.onStepComplete?.(checkpointStep, position, { stepId: checkpointStep.id, status: "simulated", output });
