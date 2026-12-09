@@ -1,5 +1,5 @@
 begin;
-select plan(35);
+select plan(36);
 
 insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) values
  ('ee550000-0000-4000-8000-000000000001','authenticated','authenticated','decision-a@example.invalid','',now(),now(),now()),
@@ -110,6 +110,14 @@ select ok(
 select ok(
  exists(select 1 from pg_indexes where schemaname='public' and indexname='workflow_run_decisions_expiry_idx'),
  'pending decisions have an indexed expiry scan'
+);
+
+select ok(
+ exists(select 1 from pg_indexes where schemaname='public' and indexname='workflow_run_decisions_requested_by_idx')
+ and exists(select 1 from pg_indexes where schemaname='public' and indexname='workflow_run_decisions_decided_by_idx')
+ and exists(select 1 from pg_indexes where schemaname='public' and indexname='workflow_run_decisions_run_scope_fk_idx')
+ and exists(select 1 from pg_indexes where schemaname='public' and indexname='workflow_run_decisions_job_scope_fk_idx'),
+ 'decision actor and composite tenant foreign keys have supporting indexes'
 );
 
 select throws_ok(
