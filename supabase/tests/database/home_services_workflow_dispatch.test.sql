@@ -124,11 +124,11 @@ select ok(
  'dispatcher is security-definer with an empty search path'
 );
 select throws_ok(
- $select public.dispatch_home_services_request_workflow(
+ $q$select public.dispatch_home_services_request_workflow(
   'bb220000-0000-4000-8000-000000000202','aa110000-0000-4000-8000-000000000401',
   (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),1,'bb220000-0000-4000-8000-000000000002',
   'cross-workspace-key',5,'dry_run'
- )$$,
+ )$q$,
  'P0002', null,
  'dispatcher cannot read a request from a different workspace'
 );
