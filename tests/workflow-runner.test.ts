@@ -792,3 +792,33 @@ test("approval steps cannot be placed inside workflow loops", async () => {
   assert.equal(result.steps, undefined);
   assert.equal(result.validationIssues?.[0]?.code, "invalid_loop_configuration");
 });
+
+test("approval dry-run simulates the gate without creating a decision or waiting", async () => {
+  let requestCalls = 0;
+  const result = await executeRegisteredWorkflow({
+    steps: [
+      { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+      { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+      { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+        input: { data: {}, fields: { ready: true } } },
+    ],
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          requestCalls++;
+          return {
+            decisionId: "0d440000-0000-4000-8000-000000000048",
+            status: "pending" as const,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          };
+        },
+      },
+    },
+    dryRun: true,
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.steps[1].status, "simulated");
+  assert.equal(requestCalls, 0);
+});
+
