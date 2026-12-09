@@ -54,6 +54,12 @@ test("expiry and cancellation invalidate the checkpoint without reviving cancell
   assert.match(migration, /and j\.status = 'waiting'/);
 });
 
+test("the durable live worker explicitly permits idempotent approval operations", () => {
+  assert.match(worker, /"approval\.request"/);
+  assert.match(worker, /create_workflow_run_decision/);
+  assert.match(worker, /expire_due_workflow_run_decisions/);
+});
+
 test("approval operation pauses through the checkpoint-aware workflow runner", () => {
   assert.match(approvalNode, /workflowDecisions\.request/);
   assert.match(approvalNode, /status: "pending"/);
