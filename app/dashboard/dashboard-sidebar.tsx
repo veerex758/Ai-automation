@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-type ActivePage = "overview" | "workflows" | "business-requests" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces" | "dashboards" | "operations" | "providers" | "recovery" | "marketplace-review";
+type ActivePage = "overview" | "workflows" | "business-requests" | "playbooks" | "agents" | "templates" | "integrations" | "connections" | "analytics" | "activity" | "billing" | "settings" | "realestate" | "workspaces" | "dashboards" | "operations" | "decisions" | "providers" | "recovery" | "marketplace-review";
 
 const groups = [
   { label: "WORKSPACE", items: [
@@ -21,6 +21,7 @@ const groups = [
   ] },
   { label: "OPERATIONS", items: [
     { label: "Monitoring", icon: "◉", href: "/dashboard/operations", key: "operations" },
+    { label: "Decision inbox", icon: "✓", href: "/dashboard/decisions", key: "decisions" },
     { label: "AI providers", icon: "✳", href: "/dashboard/operations/providers", key: "providers" },
     { label: "Recovery", icon: "↻", href: "/dashboard/operations/recovery", key: "recovery" },
   ] },
