@@ -166,7 +166,9 @@ export default function BusinessRequestsPage() {
         const response = await fetch("/api/workflows", { cache: "no-store" });
         const result = await response.json() as WorkflowResponse;
         if (!response.ok) throw new Error(result.error || "Could not load active workflows.");
-        if (active) setWorkflows((result.workflows ?? []).filter((workflow) => workflow.status.toLowerCase() === "active"));
+        if (active) setWorkflows((result.workflows ?? []).filter((workflow) =>
+          ["draft", "active"].includes(workflow.status.toLowerCase())
+        ));
       } catch (caught) {
         if (active) setWorkflowLoadError(caught instanceof Error ? caught.message : "Could not load active workflows.");
       }
@@ -192,10 +194,19 @@ export default function BusinessRequestsPage() {
   const clinicCount = requests.filter((request) => request.industry === "private_clinic").length;
   const pendingCount = requests.filter((request) => request.status === "new" || request.status === "needs_review").length;
 
+  function selectedWorkflowForRequest(requestId: string): WorkspaceWorkflow | undefined {
+    const workflowId = selectedWorkflowByRequest[requestId] ?? workflows[0]?.id ?? "";
+    return workflows.find((workflow) => workflow.id === workflowId);
+  }
+
   async function dispatchBusinessRequest(request: BusinessRequest, mode: "dry_run" | "live") {
-    const workflowId = selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? "";
-    if (!workflowId) {
-      setError(workflowLoadError || "Choose an active approval-first workflow before dispatching this request.");
+    const workflow = selectedWorkflowForRequest(request.id);
+    if (!workflow) {
+      setError(workflowLoadError || "Choose a saved draft or active approval-first workflow before testing this request.");
+      return;
+    }
+    if (mode === "live" && workflow.status.toLowerCase() !== "active") {
+      setError("Activate this workflow through the reviewed activation flow before queueing live work.");
       return;
     }
     if (mode === "live" && !window.confirm(
@@ -209,12 +220,12 @@ export default function BusinessRequestsPage() {
       const response = await fetch("/api/business-requests/" + encodeURIComponent(request.id) + "/dispatch", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ workflowId, mode }),
+        body: JSON.stringify({ workflowId: workflow.id, mode }),
       });
       const result = await response.json() as { error?: string; runId?: string; duplicate?: boolean; status?: string };
       if (!response.ok) throw new Error(result.error || "Could not dispatch this business request.");
       setNotice(mode === "dry_run"
-        ? "Safe test queued. No external provider actions will run."
+        ? "Safe test queued. The saved workflow is simulated; no external provider actions will run."
         : "Live workflow queued. Review and resolve its approval in the Decision Inbox before downstream actions continue.");
       await fetchRequests(0, false);
     } catch (caught) {
@@ -462,14 +473,18 @@ export default function BusinessRequestsPage() {
                   {request.workflow_run_id && <small className="br-linked-run">Latest linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
                   {request.industry === "home_services" && (request.status === "new" || request.status === "needs_review") && (
                     <div className="br-workflow-controls">
-                      <label>Approval-first workflow
+                      <label>Workflow to test
                         <select
                           value={selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? ""}
                           onChange={(event) => setSelectedWorkflowByRequest((current) => ({ ...current, [request.id]: event.target.value }))}
                           disabled={dispatchingRequestId === request.id || workflows.length === 0}
                         >
-                          <option value="">{workflows.length ? "Choose an active workflow" : "No active workflows available"}</option>
-                          {workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+                          <option value="">{workflows.length ? "Choose a saved workflow" : "No saved workflows available"}</option>
+                          {workflows.map((workflow) => (
+                            <option key={workflow.id} value={workflow.id}>
+                              {workflow.name} ({workflow.status})
+                            </option>
+                          ))}
                         </select>
                       </label>
                       <div className="br-workflow-buttons">
@@ -483,11 +498,11 @@ export default function BusinessRequestsPage() {
                           type="button"
                           className="br-live-button"
                           onClick={() => void dispatchBusinessRequest(request, "live")}
-                          disabled={dispatchingRequestId === request.id || workflows.length === 0}
-                        >Queue live approval</button>
+                          disabled={dispatchingRequestId === request.id || selectedWorkflowForRequest(request.id)?.status.toLowerCase() !== "active"}
+                        >{selectedWorkflowForRequest(request.id)?.status.toLowerCase() === "active" ? "Queue live approval" : "Activate before live use"}</button>
                       </div>
                       <small className="br-workflow-note">
-                        Live runs pause at human approval. Outbound customer contact requires explicit consent and the recorded contact channel.
+                        Saved drafts and active workflows can be tested safely. Live dispatch is available only after explicit activation checks pass. Live runs pause at human approval; outbound customer contact requires recorded consent and the recorded contact channel.
                       </small>
                       {workflowLoadError && workflows.length === 0 && <small className="br-workflow-error">{workflowLoadError}</small>}
                     </div>
