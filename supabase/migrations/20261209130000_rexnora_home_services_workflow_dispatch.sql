@@ -137,19 +137,27 @@ begin
     raise exception using errcode = '22023', message = 'Workflow is not active or its version changed';
   end if;
 
-  if workflow_row.definition ->> 'format' <> 'aivanta-registry-v1'
-     or jsonb_typeof(workflow_row.definition -> 'steps') <> 'array'
-     or jsonb_array_length(workflow_row.definition -> 'steps') < 3
-     or workflow_row.definition -> 'steps' -> 0 ->> 'nodeId' <> 'manual'
-     or workflow_row.definition -> 'steps' -> 0 ->> 'operationId' <> 'start'
-     or workflow_row.definition -> 'steps' -> 0 ->> 'kind' <> 'trigger'
-     or workflow_row.definition -> 'steps' -> 1 ->> 'nodeId' <> 'approval'
-     or workflow_row.definition -> 'steps' -> 1 ->> 'operationId' <> 'request'
-     or workflow_row.definition -> 'steps' -> 1 ->> 'kind' <> 'action'
+  if workflow_row.definition ->> 'format' is distinct from 'aivanta-registry-v1'
+     or jsonb_typeof(workflow_row.definition -> 'steps') is distinct from 'array' then
+    raise exception using errcode = '22023', message = 'Home Services workflows must use a registered execution definition';
+  end if;
+
+  if jsonb_array_length(workflow_row.definition -> 'steps') < 3
+     or jsonb_array_length(workflow_row.definition -> 'steps') > 30
+     or workflow_row.definition -> 'steps' -> 0 ->> 'nodeId' is distinct from 'manual'
+     or workflow_row.definition -> 'steps' -> 0 ->> 'operationId' is distinct from 'start'
+     or workflow_row.definition -> 'steps' -> 0 ->> 'kind' is distinct from 'trigger'
+     or workflow_row.definition -> 'steps' -> 1 ->> 'nodeId' is distinct from 'approval'
+     or workflow_row.definition -> 'steps' -> 1 ->> 'operationId' is distinct from 'request'
+     or workflow_row.definition -> 'steps' -> 1 ->> 'kind' is distinct from 'action'
      or (workflow_row.definition -> 'steps' -> 1) ? 'loop'
      or (
        select count(*) from jsonb_array_elements(workflow_row.definition -> 'steps') as item(step)
        where item.step ->> 'kind' = 'trigger'
+     ) <> 1
+     or (
+       select count(*) from jsonb_array_elements(workflow_row.definition -> 'steps') as item(step)
+       where item.step ->> 'nodeId' = 'approval' and item.step ->> 'operationId' = 'request'
      ) <> 1 then
     raise exception using errcode = '22023', message = 'Home Services workflows must start manually and request human approval before any other action';
   end if;
