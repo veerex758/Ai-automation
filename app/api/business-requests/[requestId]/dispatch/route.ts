@@ -158,10 +158,16 @@ export async function POST(request: NextRequest, context: Context) {
       .maybeSingle();
     if (workflowError) throw workflowError;
     if (!workflow) return privateJson({ error: "Workflow not found in this workspace." }, { status: 404 });
-    if (workflow.status !== "active") return privateJson({ error: "Only active workflows can be dispatched." }, { status: 409 });
+    const workflowStatus = String(workflow.status).toLowerCase();
+    if (mode === "live" && workflowStatus !== "active") {
+      return privateJson({ error: "Live dispatch requires a workflow that has passed the explicit activation checks." }, { status: 409 });
+    }
+    if (mode === "dry_run" && !["draft", "active"].includes(workflowStatus)) {
+      return privateJson({ error: "Safe tests are available only for saved draft or active workflows." }, { status: 409 });
+    }
 
     if (!isRecord(workflow.definition) || workflow.definition.format !== "aivanta-registry-v1") {
-      return privateJson({ error: "Choose an active registered workflow with a validated approval step." }, { status: 422 });
+      return privateJson({ error: "Choose a saved draft or active registered workflow with a validated approval step." }, { status: 422 });
     }
     const checked = validateRegisteredSteps(workflow.definition.steps);
     if (!checked.steps) return privateJson({ error: checked.error || "The saved workflow is invalid." }, { status: 422 });
