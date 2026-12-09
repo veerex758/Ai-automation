@@ -45,6 +45,12 @@ test("live dispatch is server-gated, provider-qualified, approval-first and cons
   assert.match(route, /validateDurableLiveSteps\(steps\)/);
   assert.match(route, /businessRequest\.consent_status !== "granted"/);
   assert.match(route, /businessRequest\.contact_preference/);
+  for (const provider of ["sendgrid", "mailgun", "postmark"]) {
+    assert.match(route, new RegExp('"' + provider + '"'));
+  }
+  assert.match(route, /whatsapp_business/);
+  assert.match(route, /outboundChannels\.includes\("unsupported"\)/);
+  assert.match(route, /\["telegram", "discord"\]/);
   assert.match(page, /window\.confirm/);
 });
 
