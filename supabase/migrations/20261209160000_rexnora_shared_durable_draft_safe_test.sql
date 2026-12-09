@@ -1,32 +1,34 @@
 -- Allow safe simulation of saved drafts through the shared durable dispatcher.
--- This function remains service-role-only. Drafts are permitted only in dry_run
--- mode; every live dispatch still requires an explicitly active workflow.
+-- Preserve the latest reliability hardening, event-source checks and live retry cap.
+-- This function remains service-role-only. Drafts are permitted only in dry_run;
+-- every live dispatch still requires an explicitly active workflow.
 
 create or replace function public.dispatch_workflow_execution(
-  p_workspace_id uuid,
-  p_workflow_id uuid,
-  p_workflow_version integer,
-  p_created_by uuid,
-  p_idempotency_key text,
-  p_payload jsonb,
-  p_max_attempts integer,
-  p_execution_mode text
+  p_workspace_id uuid, p_workflow_id uuid, p_workflow_version integer,
+  p_created_by uuid, p_idempotency_key text, p_payload jsonb,
+  p_max_attempts integer, p_execution_mode text
 ) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
-declare existing_job public.execution_jobs%rowtype;
-declare workflow_row public.workflows%rowtype;
-declare new_run_id uuid;
-declare new_job_id uuid;
-declare effective_attempts integer;
+declare
+  existing_job public.execution_jobs%rowtype;
+  workflow_row public.workflows%rowtype;
+  new_run_id uuid;
+  new_job_id uuid;
+  effective_attempts integer;
+  event_source text;
 begin
+  event_source := p_payload->>'source';
   if p_workspace_id is null or p_workflow_id is null or p_workflow_version is null
-     or p_created_by is null or p_idempotency_key is null
-     or length(p_idempotency_key) not between 1 and 200
+     or p_idempotency_key is null or length(p_idempotency_key) not between 1 and 200
      or p_max_attempts is null or p_max_attempts not between 1 and 20
      or p_execution_mode is null or p_execution_mode not in ('dry_run', 'live')
      or p_payload is null or jsonb_typeof(p_payload) <> 'object'
-     or octet_length(p_payload::text) > 16384 then
+     or octet_length(p_payload::text) > 16384
+     or (p_created_by is null and not (
+       event_source in ('webhook','schedule','error_trigger')
+       and (event_source <> 'webhook' or p_payload->>'webhookVerified' = 'true')
+     )) then
     raise exception using errcode = '22023', message = 'Invalid execution dispatch request';
   end if;
 
@@ -55,7 +57,10 @@ begin
     raise exception using errcode = '22023', message = 'Workflow is not eligible for this execution mode or its version changed';
   end if;
 
-  effective_attempts := case when p_execution_mode = 'live' then 1 else p_max_attempts end;
+  effective_attempts := case
+    when p_execution_mode = 'live' then least(p_max_attempts, 3)
+    else p_max_attempts
+  end;
 
   insert into public.workflow_runs (
     workspace_id, workflow_id, workflow_version, mode, status, created_by,
