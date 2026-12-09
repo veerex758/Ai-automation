@@ -1,5 +1,5 @@
 begin;
-select plan(19);
+select plan(21);
 
 insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) values
  ('aa110000-0000-4000-8000-000000000001','authenticated','authenticated','home-a@example.invalid','',now(),now(),now()),
@@ -92,11 +92,7 @@ from public.create_workflow_with_definition(
 
 reset role;
 
--- Activation is set only on the fixtures; the tested application path still
--- requires an explicit user activation operation after validating this draft.
-update public.workflows
-set status='active'
-where id in (select workflow_id from pg_temp.dispatch_workflow_fixtures);
+-- Both workflow fixtures remain drafts for safe-test dispatch assertions.
 
 insert into public.workspace_business_requests(
  id,workspace_id,industry,request_type,source,customer_name,email,phone,
@@ -210,6 +206,27 @@ select is(
  'dry_run',
  'safe test execution is persisted as dry-run mode'
 );
+select is(
+ (select status from public.workflows
+  where id=(select workflow_id from dispatch_workflow_fixtures where fixture='approval_first')),
+ 'draft',
+ 'safe Home Services testing leaves the saved workflow inactive'
+);
+select throws_ok(
+ $select public.dispatch_home_services_request_workflow(
+  'aa110000-0000-4000-8000-000000000101',
+  'aa110000-0000-4000-8000-000000000401',
+  (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),
+  1,
+  'aa110000-0000-4000-8000-000000000001',
+  'home-service-request-live-before-activation',
+  1,
+  'live'
+ )$,
+ '22023',
+ 'Workflow is not eligible for this execution mode or its version changed',
+ 'live dispatch is rejected while the workflow remains a draft'
+);
 
 create temporary table duplicate_dispatch as
 select public.dispatch_home_services_request_workflow(
@@ -261,6 +278,12 @@ select throws_ok(
 update public.workflow_runs
 set status='succeeded',completed_at=now(),duration_ms=1
 where id=(select (result->>'run_id')::uuid from first_dispatch);
+
+-- The fixture is now marked active to verify the live-mode database gate.
+-- Application activation remains restricted to the explicit reviewed PATCH route.
+update public.workflows
+set status='active'
+where id=(select workflow_id from dispatch_workflow_fixtures where fixture='approval_first');
 
 create temporary table live_dispatch as
 select public.dispatch_home_services_request_workflow(
