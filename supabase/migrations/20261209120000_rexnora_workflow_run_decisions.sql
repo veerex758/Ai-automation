@@ -243,26 +243,23 @@ begin
     return 'invalidated';
   end if;
 
-  if decision_row.expires_at <= now() then
-    final_status := 'expired';
-  else
-    if job_row.status <> 'waiting' then return 'not_ready'; end if;
+  if job_row.status <> 'waiting' then return 'not_ready'; end if;
 
-    select * into checkpoint_row
-    from public.execution_checkpoints c
-    where c.job_id = decision_row.job_id
-      and c.workspace_id = decision_row.workspace_id
-      and c.step_id = decision_row.step_id
-      and c.status = 'succeeded'
-    for update;
+  select * into checkpoint_row
+  from public.execution_checkpoints c
+  where c.job_id = decision_row.job_id
+    and c.workspace_id = decision_row.workspace_id
+    and c.step_id = decision_row.step_id
+    and c.status = 'succeeded'
+  for update;
 
-    if not found
-       or checkpoint_row.output ->> 'decisionId' <> decision_row.id::text
-       or checkpoint_row.output ->> 'status' <> 'pending' then
-      return 'checkpoint_not_ready';
-    end if;
-    final_status := p_decision;
+  if not found
+     or checkpoint_row.output ->> 'decisionId' <> decision_row.id::text
+     or checkpoint_row.output ->> 'status' <> 'pending' then
+    return 'checkpoint_not_ready';
   end if;
+
+  final_status := case when decision_row.expires_at <= now() then 'expired' else p_decision end;
 
   update public.workflow_run_decisions d
   set status = final_status,
@@ -332,8 +329,8 @@ begin
 
   for decision_row in
     select d.id, d.workspace_id, d.workflow_id, d.run_id, d.job_id, d.workflow_version,
-      d.step_id, d.status, d.expires_at, j.status as job_status, r.status as run_status,
-      c.output as checkpoint_output
+      d.step_id, d.status, d.expires_at, j.status as job_status,
+      j.cancel_requested_at, r.status as run_status, c.output as checkpoint_output
     from public.workflow_run_decisions d
     join public.execution_jobs j
       on j.id = d.job_id and j.workspace_id = d.workspace_id
@@ -361,6 +358,7 @@ begin
     final_status := case
       when decision_row.run_status <> 'running'
         or decision_row.job_status in ('succeeded','dead_letter','cancelled')
+        or decision_row.cancel_requested_at is not null
         then 'invalidated'
       else 'expired'
     end;
