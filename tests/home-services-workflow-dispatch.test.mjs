@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dispatch/route.ts", import.meta.url), "utf8");
-const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../supabase/migrations/20261209150000_rexnora_shared_business_request_workflow_dispatch.sql", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
@@ -21,7 +21,7 @@ test("request dispatch authenticates and checks both permissions before privileg
 test("only Home Services requests from the active workspace can use this dispatch path", () => {
   assert.match(route, /\.eq\("workspace_id", workspace\.id\)/);
   assert.match(route, /businessRequest\.industry !== "home_services"/);
-  assert.match(migration, /request_row\.industry <> 'home_services'/);
+  assert.match(migration, /request_row\.industry not in \('home_services','private_clinic'\)/);
   assert.match(migration, /r\.id = p_request_id and r\.workspace_id = p_workspace_id/);
 });
 
@@ -99,7 +99,12 @@ test("Home Services quick-start creates a safe inactive approval-first workflow 
   assert.match(dashboard, /createHomeServicesStarter/);
   assert.match(dashboard, /status: "draft"/);
   assert.match(dashboard, /nodeId: "approval", operationId: "request"/);
-  assert.match(dashboard, /nodeId: "gemini", operationId: "generate_text"/);
+  assert.match(dashboard, /nodeId: "ai", operationId: "generate_text"/);
+  assert.match(worker, /createWorkspaceAIGateway\(workspaceId\)/);
+  assert.match(worker, /excludedProviders: \["gemini"\]/);
+  assert.match(worker, /AIVANTA_LIVE_AI_GATEWAY_ENABLED/);
+  assert.match(worker, /settings\.billingMode !== "byok"/);
+  assert.match(worker, /AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED/);
   assert.match(dashboard, /nodeId: "slack", operationId: "send_message"/);
   assert.ok(dashboard.indexOf('id: "approval"') < dashboard.indexOf('id: "qualify"'));
   assert.ok(dashboard.indexOf('id: "qualify"') < dashboard.indexOf('id: "notify"'));
@@ -139,7 +144,7 @@ test("live Home Services dispatch is restricted to the exact staff-only four-ste
   for (const [nodeId, operationId] of [
     ["manual", "start"],
     ["approval", "request"],
-    ["gemini", "generate_text"],
+    ["ai", "generate_text"],
     ["slack", "send_message"],
   ]) {
     assert.ok(route.includes('["' + (nodeId === "manual" ? "trigger" : "action") + '", "' + nodeId + '", "' + operationId + '"]'));

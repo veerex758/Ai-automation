@@ -79,7 +79,11 @@ export async function applyQualityAwareRouting(
   const primaryQualification = configuredPrimary
     ? qualified(rows, configuredPrimary.provider.id, configuredPrimary.primaryModel, qualificationTask, datasetSha256)
     : null;
-  if (requirePrimary && !primaryQualification) return [];
+  // A request may explicitly exclude the workspace's configured primary
+  // (for example, a provider outage). In that case, do not require a
+  // qualification for a provider that is not in this request's route plan;
+  // still require exact-task qualification for every provider we can use.
+  if (requirePrimary && configuredPrimary && !primaryQualification) return [];
 
   const candidates = routes.flatMap((route) => {
     const qualifiedModels = [route.primaryModel, ...route.fallbackModels]

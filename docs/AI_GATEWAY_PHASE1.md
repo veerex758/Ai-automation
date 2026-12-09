@@ -75,6 +75,11 @@ The workspace Operations area contains **AI provider health** at `/dashboard/ope
 
 The health dashboard is observational; it does not allow arbitrary provider selection, expose provider secrets, or trigger external workflow execution. Empty metrics mean no instrumented calls have been recorded in the selected time window—not that a provider is healthy.
 
+
+### Workflow-run AI actions
+
+The generic `ai.generate_text` workflow node uses the same workspace gateway and provider routing, but its worker execution currently supports **BYOK billing only**. Workflow-run AI calls fail closed when the workspace is in Rexnora-credit mode because the authenticated-user reservation/settlement RPCs are not a worker-safe billing lifecycle. Do not remove this guard until worker-scoped reservation, settlement, retry and release accounting is implemented and verified.
+
 ## 7. Verification boundaries
 
 The staging code includes adapter, router, failover, circuit, provider-health, quality-routing, benchmark, idempotency and credit-reservation tests. The required integration sequence remains:

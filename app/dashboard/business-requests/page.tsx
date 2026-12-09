@@ -193,14 +193,20 @@ export default function BusinessRequestsPage() {
   const pendingCount = requests.filter((request) => request.status === "new" || request.status === "needs_review").length;
 
   async function dispatchBusinessRequest(request: BusinessRequest, mode: "dry_run" | "live") {
-    const workflowId = selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? "";
+    const workflowId = selectedWorkflowByRequest[request.id] ?? "";
     if (!workflowId) {
-      setError(workflowLoadError || "Choose an active approval-first workflow before dispatching this request.");
+      const guidance = request.industry === "private_clinic"
+        ? "Choose the Private Clinic administrative workflow created from the clinic starter."
+        : "Choose the Home Services approval-first workflow.";
+      setError(workflowLoadError || guidance);
       return;
     }
-    if (mode === "live" && !window.confirm(
-      "Queue this Home Services request for live execution? The workflow must pause at its first human-approval step. After an authorized person approves, later configured actions may run. Customer contact actions also require recorded consent."
-    )) return;
+    if (mode === "live") {
+      const confirmation = request.industry === "private_clinic"
+        ? "Queue this clinic request for live internal administrative processing? It must pause for authorized staff approval. The workflow cannot contact the patient, confirm or book an appointment, assess symptoms, provide clinical advice or perform clinical actions."
+        : "Queue this Home Services request for live execution? The workflow must pause at its first human-approval step. After an authorized person approves, later configured actions may run. Customer contact actions also require recorded consent.";
+      if (!window.confirm(confirmation)) return;
+    }
 
     setDispatchingRequestId(request.id);
     setError("");
@@ -215,7 +221,9 @@ export default function BusinessRequestsPage() {
       if (!response.ok) throw new Error(result.error || "Could not dispatch this business request.");
       setNotice(mode === "dry_run"
         ? "Safe test queued. No external provider actions will run."
-        : "Live workflow queued. Review and resolve its approval in the Decision Inbox before downstream actions continue.");
+        : request.industry === "private_clinic"
+          ? "Private Clinic administrative workflow queued. Authorized staff must resolve its approval in the Decision Inbox; no patient-facing action or booking is enabled."
+          : "Home Services workflow queued. Review and resolve its approval in the Decision Inbox before downstream actions continue.");
       await fetchRequests(0, false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not dispatch this business request.");
@@ -460,11 +468,11 @@ export default function BusinessRequestsPage() {
                   </div>
                   {request.industry === "home_services" && request.request_summary && <p className="br-request-summary">{request.request_summary}</p>}
                   {request.workflow_run_id && <small className="br-linked-run">Latest linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
-                  {request.industry === "home_services" && (request.status === "new" || request.status === "needs_review") && (
+                  {(request.industry === "home_services" || request.industry === "private_clinic") && (request.status === "new" || request.status === "needs_review") && (
                     <div className="br-workflow-controls">
                       <label>Approval-first workflow
                         <select
-                          value={selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? ""}
+                          value={selectedWorkflowByRequest[request.id] ?? ""}
                           onChange={(event) => setSelectedWorkflowByRequest((current) => ({ ...current, [request.id]: event.target.value }))}
                           disabled={dispatchingRequestId === request.id || workflows.length === 0}
                         >
@@ -484,10 +492,12 @@ export default function BusinessRequestsPage() {
                           className="br-live-button"
                           onClick={() => void dispatchBusinessRequest(request, "live")}
                           disabled={dispatchingRequestId === request.id || workflows.length === 0}
-                        >Queue live approval</button>
+                        >{request.industry === "private_clinic" ? "Queue staff approval" : "Queue live approval"}</button>
                       </div>
                       <small className="br-workflow-note">
-                        Live runs pause at human approval. Outbound customer contact requires explicit consent and the recorded contact channel.
+                        {request.industry === "private_clinic"
+                          ? "Clinic runs are restricted to administrative qualification and internal staff notification after approval. No patient contact, clinical assessment or booking confirmation is enabled."
+                          : "Home Services live runs pause at human approval. Customer contact is not part of the first pilot; later contact actions require explicit consent and the recorded channel."}
                       </small>
                       {workflowLoadError && workflows.length === 0 && <small className="br-workflow-error">{workflowLoadError}</small>}
                     </div>
@@ -496,7 +506,7 @@ export default function BusinessRequestsPage() {
               ))}
             </div>
             {requests.length < total && <div className="br-load-more"><button type="button" className="br-secondary-button" onClick={() => void fetchRequests(requests.length, true)} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more requests"}</button></div>}
-            <p className="br-footnote">Home Services requests can be tested safely or queued through an approval-first workflow. A live run does not itself authorize customer messaging, confirm a quote, book an appointment or promise technician availability.</p>
+            <p className="br-footnote">Home Services and Private Clinic requests use the same approval-first workflow engine. The clinic pilot is limited to a privacy-minimized administrative summary and internal staff notification: it does not contact patients, perform clinical assessment or confirm appointments. Home Services also requires staff review before downstream work and does not promise quotes, bookings or technician availability.</p>
           </section>
         </div>
       </section>
