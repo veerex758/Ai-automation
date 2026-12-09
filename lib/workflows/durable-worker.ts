@@ -302,6 +302,31 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
     credentials,
     signal: leaseState.controller.signal,
     getIdempotencyKey: (stepId: string) => `rexnora:${job.id}:${stepId}`,
+    workflowDecisions: {
+      async request(args) {
+        if (leaseState.cancelled) throw new Error("EXECUTION_CANCELLED");
+        if (leaseState.lost || leaseState.controller.signal.aborted) throw new Error("EXECUTION_LEASE_LOST");
+        const { data, error } = await db.rpc("create_workflow_run_decision", {
+          p_job_id: job.id,
+          p_lease_token: job.lease_token,
+          p_step_id: args.stepId,
+          p_title: args.title,
+          p_description: args.description ?? null,
+          p_expires_in_seconds: args.expiresInSeconds,
+        });
+        const row = Array.isArray(data) ? data[0] : data;
+        if (error || !isRecord(row) || typeof row.decision_id !== "string" ||
+            !["pending", "approved", "rejected", "expired", "invalidated"].includes(String(row.decision_status)) ||
+            typeof row.expires_at !== "string") {
+          throw new Error("WORKFLOW_DECISION_CREATE_FAILED");
+        }
+        return {
+          decisionId: row.decision_id,
+          status: row.decision_status as "pending" | "approved" | "rejected" | "expired" | "invalidated",
+          expiresAt: row.expires_at,
+        };
+      },
+    },
     logger: {
       info(message, meta) { console.info("[queue-node]", redactSensitiveData(message, knownCredentialValues(credentials)), redactSensitiveData(meta ?? {}, knownCredentialValues(credentials))); },
       error(message, meta) { console.error("[queue-node]", redactSensitiveData(message, knownCredentialValues(credentials)), redactSensitiveData(meta ?? {}, knownCredentialValues(credentials))); },
@@ -399,6 +424,18 @@ async function runDurableWorkerPass() {
   const { error: pendingDispatchError } = await db.rpc("dispatch_pending_execution_error_events", { p_limit: 25 });
   if (pendingDispatchError) {
     console.warn("Aivanta worker could not dispatch pending workflow error events.");
+  }
+  const { error: decisionExpiryError } = await db.rpc("expire_due_workflow_run_decisions", { p_limit: 25 });
+  if (decisionExpiryError && !["PGRST202", "42883"].includes(decisionExpiryError.code)) {
+    await db.rpc("record_execution_worker_heartbeat", {
+      p_worker_id: workerId, p_status: "error", p_job_id: null, p_error_code: "WORKFLOW_DECISION_EXPIRY_FAILED",
+    });
+    throw new Error("WORKFLOW_DECISION_EXPIRY_FAILED");
+  }
+  if (decisionExpiryError) {
+    // Older staging databases may not have received the additive decision migration yet.
+    // No approval node can create a decision until its creation RPC is available.
+    console.warn("Workflow decision expiry is not installed; approval execution remains unavailable.");
   }
   const { data, error } = await db.rpc("claim_execution_jobs", {
     p_worker_id: workerId, p_limit: 1, p_lease_seconds: 120,
