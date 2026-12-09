@@ -120,7 +120,7 @@ test("core workspace modules remain reachable after authentication", async ({ pa
 
   for (const module of modules) {
     const navigation = page.getByRole("navigation", { name: "Workspace navigation" });
-    const labelSuffix = new RegExp(`${module.label.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\const link = navigation.getByRole("link", { name: module.label, exact: true });")}import { mkdir, writeFile } from "node:fs/promises";
+    const link = navigation.getByRole("link").filter({ hasText: module.label });
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { attachPreviewAccess, getStagingTarget } from "./helpers/staging";
 
