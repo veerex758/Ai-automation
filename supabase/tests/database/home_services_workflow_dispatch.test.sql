@@ -45,7 +45,7 @@ from public.create_workflow_with_definition(
   "nodes":[
    {"id":"manual","type":"trigger","title":"Manual request","description":"A saved Home Services request is dispatched.","settings":{"event":"manual"}},
    {"id":"approval","type":"action","title":"Review dispatch","description":"Human approval is required.","settings":{"provider":"internal","operation":"create_task"}},
-   {"id":"qualify","type":"action","title":"Qualify service request","description":"Prepare an internal service qualification.","settings":{"provider":"gemini","operation":"generate_text","model":"gemini-2.5-flash","prompt":"Qualify the saved Home Services request for staff review. Do not include customer identifiers or make service commitments."}},
+   {"id":"qualify","type":"action","title":"Qualify service request","description":"Prepare an internal service qualification.","settings":{"provider":"internal","operation":"create_task"}},
    {"id":"notify","type":"action","title":"Notify staff","description":"Internal staff notification after approval.","settings":{"provider":"slack","operation":"send_message","recipient":"internal","message":"New service request"}}
   ],
   "edges":[
