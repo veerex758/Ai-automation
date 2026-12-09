@@ -244,7 +244,7 @@ export default function DashboardPage() {
       const result = await readJsonResponse<MutationResponse>(response, "Could not create the Home Services workflow draft");
       if (!response.ok) throw new Error(result.error || "Could not create the Home Services workflow draft.");
       if (!result.workflow?.id) throw new Error("The server did not return the saved Home Services workflow ID.");
-      setNotice("Home Services workflow created as an inactive draft. Configure Gemini and the internal Slack connection, validate the saved graph, then activate it explicitly.");
+      setNotice("Home Services workflow created as an inactive draft. Configure workspace AI routing and the internal Slack connection, validate the saved graph, then activate it explicitly.");
       setWorkflowReloadKey((value) => value + 1);
       router.push("/dashboard/workflows/" + result.workflow.id);
     } catch (caught) {
@@ -362,7 +362,7 @@ export default function DashboardPage() {
       const result = await readJsonResponse<MutationResponse>(response, "Could not create the Private Clinic workflow draft");
       if (!response.ok) throw new Error(result.error || "Could not create the Private Clinic workflow draft.");
       if (!result.workflow?.id) throw new Error("The server did not return the saved Private Clinic workflow ID.");
-      setNotice("Private Clinic workflow created as an inactive draft. Configure Gemini and internal Slack, validate the saved graph, and activate only after staff review. Patient messaging and booking confirmation are not enabled.");
+      setNotice("Private Clinic workflow created as an inactive draft. Configure workspace AI routing and internal Slack, validate the saved graph, and activate only after staff review. Patient messaging and booking confirmation are not enabled.");
       setWorkflowReloadKey((value) => value + 1);
       router.push("/dashboard/workflows/" + result.workflow.id);
     } catch (caught) {

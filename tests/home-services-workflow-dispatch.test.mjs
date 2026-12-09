@@ -21,7 +21,7 @@ test("request dispatch authenticates and checks both permissions before privileg
 test("only Home Services requests from the active workspace can use this dispatch path", () => {
   assert.match(route, /\.eq\("workspace_id", workspace\.id\)/);
   assert.match(route, /businessRequest\.industry !== "home_services"/);
-  assert.match(migration, /request_row\.industry <> 'home_services'/);
+  assert.match(migration, /request_row\.industry not in \('home_services','private_clinic'\)/);
   assert.match(migration, /r\.id = p_request_id and r\.workspace_id = p_workspace_id/);
 });
 
@@ -100,6 +100,9 @@ test("Home Services quick-start creates a safe inactive approval-first workflow 
   assert.match(dashboard, /status: "draft"/);
   assert.match(dashboard, /nodeId: "approval", operationId: "request"/);
   assert.match(dashboard, /nodeId: "ai", operationId: "generate_text"/);
+  assert.match(worker, /createWorkspaceAIGateway\(workspaceId\)/);
+  assert.match(worker, /excludedProviders: \["gemini"\]/);
+  assert.match(worker, /AIVANTA_LIVE_AI_GATEWAY_ENABLED/);
   assert.match(dashboard, /nodeId: "slack", operationId: "send_message"/);
   assert.ok(dashboard.indexOf('id: "approval"') < dashboard.indexOf('id: "qualify"'));
   assert.ok(dashboard.indexOf('id: "qualify"') < dashboard.indexOf('id: "notify"'));

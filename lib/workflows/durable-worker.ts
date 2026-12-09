@@ -331,7 +331,7 @@ function knownCredentialValues(credentials: WorkspaceCredentials): string[] {
 }
 
 function executionContext(credentials: WorkspaceCredentials, webhookVerified: boolean, db: DbClient, workspaceId: string, job: Job, leaseState: { lost: boolean; cancelled: boolean; controller: AbortController }): Omit<NodeContext, "previousOutputs"> {
-  let workspaceAIGateway: ReturnType<typeof createWorkspaceAIGateway> | undefined;
+  let workspaceAIGateway: Awaited<ReturnType<typeof createWorkspaceAIGateway>> | undefined;
   return {
     credentials,
     ai: {
@@ -347,7 +347,11 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
           maxOutputTokens: args.maxOutputTokens ?? 400,
         }, {
           task: args.task,
-          operationId: args.operationId || ("rexnora:" + job.id + ":" + (args.operationId || "ai-step")),
+          operationId: args.operationId || ("rexnora:" + job.id + ":ai-step"),
+          // Gemini is temporarily excluded from pilot workflow calls. The
+          // shared gateway chooses from the remaining configured, qualified
+          // providers and still applies workspace health/fallback settings.
+          excludedProviders: ["gemini"],
           signal: leaseState.controller.signal,
           timeoutMs: 15_000,
           deadlineAt,

@@ -222,7 +222,7 @@ export async function POST(request: NextRequest, context: Context) {
     if (mode === "live" && businessRequest.industry === "home_services") {
       if (!isHomeServicesLivePilotWorkflow(steps)) {
         return privateJson({
-          error: "The first live Home Services pilot supports only manual intake, human approval, Gemini qualification and internal Slack notification. Payments, bookings, customer messaging, CRM writes and arbitrary HTTP actions are not enabled.",
+          error: "The first live Home Services pilot supports only manual intake, human approval, workspace-routed AI qualification and internal Slack notification. Payments, bookings, customer messaging, CRM writes and arbitrary HTTP actions are not enabled.",
           code: "HOME_SERVICES_LIVE_PILOT_SCOPE",
         }, { status: 422 });
       }

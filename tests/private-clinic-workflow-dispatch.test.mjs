@@ -7,6 +7,7 @@ const migration = readFileSync(new URL("../supabase/migrations/20261209150000_re
 const schema = readFileSync(new URL("../lib/business-requests/schema.ts", import.meta.url), "utf8");
 const dashboard = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
 const inbox = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
+const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 
 test("Private Clinic dispatch uses the same approval-first registered graph and durable worker", () => {
   assert.match(route, /businessRequest\.industry === "private_clinic" && !isPrivateClinicPilotWorkflow\(steps\)/);
@@ -18,6 +19,9 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
   assert.match(migration, /steps' -> 2 ->> 'nodeId' is distinct from 'ai'/);
   assert.match(route, /allowedFields = new Set\(\["requestType", "requestedService", "preferredAppointmentAt"\]\)/);
   assert.match(route, /system\.includes\("private clinic operations team"\)/);
+  assert.match(worker, /createWorkspaceAIGateway\(workspaceId\)/);
+  assert.match(worker, /excludedProviders: \["gemini"\]/);
+  assert.match(worker, /AIVANTA_LIVE_AI_GATEWAY_ENABLED/);
   for (const [kind, nodeId, operationId] of [
     ["trigger", "manual", "start"],
     ["action", "approval", "request"],
