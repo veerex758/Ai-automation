@@ -31,14 +31,14 @@ The authenticated staging Playwright suite runs automatically on every push to t
 
 `integration/saas-core-stage3-realestate-20261123`
 
-Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It is deliberately not tied to the temporary E2E feature branch and does not require a manual dispatch. When a change is merged or pushed to staging, GitHub Actions waits for the Vercel Preview status to succeed for that exact commit before opening the configured staging URL. This prevents tests from silently running against the previous branch deployment.
+Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It is deliberately not tied to the temporary E2E feature branch and does not require a manual dispatch. When a change is merged or pushed to staging, GitHub Actions waits for the Vercel Preview status to succeed for that exact commit before opening the configured staging URL. A newer push cancels the older in-progress run so a moving branch alias cannot silently make an old run test a newer deployment.
 
 Required GitHub `staging` environment configuration:
 
 - Variable: `AIVANTA_E2E_BASE_URL`
 - Secrets: `AIVANTA_E2E_EMAIL`, `AIVANTA_E2E_PASSWORD`
 
-The workflow fails before browser execution if any required URL or credential is missing, or if the target is not HTTPS staging/preview. It uses Node.js 22, installs Chromium, and runs `npm run test:e2e`. The job is allowed up to 40 minutes and does not cancel an active staging run when a later push arrives. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
+The workflow fails before browser execution if any required URL or credential is missing, or if the target is not HTTPS staging/preview. It uses Node.js 22, installs Chromium, and runs `npm run test:e2e`. The job is allowed up to 40 minutes. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
 
 ## Local execution
 
