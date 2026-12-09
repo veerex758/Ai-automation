@@ -118,16 +118,16 @@ test("core workspace modules remain reachable after authentication", async ({ pa
     { label: "Billing", path: "/dashboard/billing", heading: "Plan & usage" },
   ];
 
-  for (const module of modules) {
+  for (const workspaceModule of modules) {
     const navigation = page.getByRole("navigation", { name: "Workspace navigation" });
     // Sidebar links include decorative icon glyphs, so match their visible label as text.
-    const link = navigation.getByRole("link").filter({ hasText: module.label });
+    const link = navigation.getByRole("link").filter({ hasText: workspaceModule.label });
     await expect(link).toHaveCount(1);
-    await expect(link).toHaveAttribute("href", module.path);
+    await expect(link).toHaveAttribute("href", workspaceModule.path);
     await link.click();
 
-    await expect.poll(() => new URL(page.url()).pathname).toBe(module.path);
+    await expect.poll(() => new URL(page.url()).pathname).toBe(workspaceModule.path);
     await expect(navigation).toBeVisible();
-    await expect(page.getByRole("heading", { name: module.heading })).toBeVisible();
+    await expect(page.getByRole("heading", { name: workspaceModule.heading })).toBeVisible();
   }
 });
