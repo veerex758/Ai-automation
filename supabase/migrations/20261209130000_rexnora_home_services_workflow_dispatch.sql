@@ -180,8 +180,8 @@ begin
         'consentText', request_row.consent_text,
         'requestedService', request_row.requested_service,
         'urgency', request_row.urgency,
-        'serviceArea', request_row.service_area,
-        'requestSummary', request_row.request_summary,
+        'serviceArea', coalesce(request_row.service_area, ''),
+        'requestSummary', coalesce(request_row.request_summary, ''),
         'createdAt', request_row.created_at
       ))
     )
