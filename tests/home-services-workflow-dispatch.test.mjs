@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dispatch/route.ts", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
+const dashboard = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
 
 test("request dispatch authenticates and checks both permissions before privileged database access", () => {
   assert.match(route, /supabase\.auth\.getUser\(\)/);
@@ -76,4 +77,22 @@ test("the Business Requests inbox exposes safe-test and approval-gated live cont
   assert.match(page, /Queue live approval/);
   assert.match(page, /Test safely/);
   assert.match(page, /The workflow must pause at its first human-approval step/);
+});
+
+test("Home Services quick-start creates a safe inactive approval-first workflow draft", () => {
+  assert.match(dashboard, /createHomeServicesStarter/);
+  assert.match(dashboard, /status: "draft"/);
+  assert.match(dashboard, /nodeId: "approval", operationId: "request"/);
+  assert.match(dashboard, /nodeId: "gemini", operationId: "generate_text"/);
+  assert.match(dashboard, /nodeId: "slack", operationId: "send_message"/);
+  assert.ok(dashboard.indexOf('id: "approval"') < dashboard.indexOf('id: "qualify"'));
+  assert.ok(dashboard.indexOf('id: "qualify"') < dashboard.indexOf('id: "notify"'));
+  assert.match(dashboard, /Do not include customer names, email addresses or phone numbers/);
+  assert.match(dashboard, /Create Home Services draft/);
+  assert.match(dashboard, /router\.push\("\/dashboard\/workflows\/" \+ result\.workflow\.id\)/);
+});
+
+test("business request payload preserves optional prompt fields as empty strings", () => {
+  assert.match(migration, /'serviceArea', coalesce\(request_row\.service_area, ''\)/);
+  assert.match(migration, /'requestSummary', coalesce\(request_row\.request_summary, ''\)/);
 });
