@@ -3,11 +3,23 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dispatch/route.ts", import.meta.url), "utf8");
+const workflowCreateRoute = readFileSync(new URL("../app/api/workflows/route.ts", import.meta.url), "utf8");
+const workflowActivationRoute = readFileSync(new URL("../app/api/workflows/[workflowId]/route.ts", import.meta.url), "utf8");
+const safeTestMigration = readFileSync(new URL("../supabase/migrations/20261209150000_rexnora_safe_draft_home_services_dry_run.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
 const dashboard = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
+
+test("new workflows can only be created as drafts and activation uses the reviewed path", () => {
+  assert.match(workflowCreateRoute, /body\.status !== "draft"/);
+  assert.match(workflowCreateRoute, /const status = "draft" as const/);
+  assert.doesNotMatch(workflowCreateRoute, /status === "active" &&/);
+  assert.match(workflowActivationRoute, /AIVANTA_LIVE_EXECUTION_ENABLED !== "true"/);
+  assert.match(workflowActivationRoute, /Run a successful test of this exact saved workflow version before activating it/);
+  assert.match(workflowActivationRoute, /Run a successful safe test of every registered step in this exact workflow version before activating it/);
+});
 
 test("request dispatch authenticates and checks both permissions before privileged database access", () => {
   assert.match(route, /supabase\.auth\.getUser\(\)/);
@@ -28,6 +40,10 @@ test("only Home Services requests from the active workspace can use this dispatc
 test("the workflow must be a valid registered graph with human approval as its first action", () => {
   assert.match(route, /validateRegisteredSteps\(workflow\.definition\.steps\)/);
   assert.match(route, /isApprovalFirstWorkflow\(steps\)/);
+  assert.match(route, /mode === "live" && workflowStatus !== "active"/);
+  assert.match(route, /mode === "dry_run" && !\["draft", "active"\]/);
+  assert.match(safeTestMigration, /p_execution_mode = 'live' and w\.status = 'active'/);
+  assert.match(safeTestMigration, /p_execution_mode = 'dry_run' and w\.status in \('draft','active'\)/);
   assert.match(route, /APPROVAL_MUST_BE_FIRST_ACTION/);
   assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'nodeId' is distinct from 'approval'/);
   assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'operationId' is distinct from 'request'/);
@@ -89,6 +105,9 @@ test("the existing durable worker is woken only after the atomic dispatch commit
 
 test("the Business Requests inbox exposes safe-test and approval-gated live controls", () => {
   assert.match(page, /dispatchBusinessRequest\(request, "dry_run"\)/);
+  assert.match(page, /\["draft", "active"\]\.includes\(workflow\.status\.toLowerCase\(\)\)/);
+  assert.match(page, /selectedWorkflowForRequest\(request\.id\)\?\.status\.toLowerCase\(\) !== "active"/);
+  assert.match(page, /Activate before live use/);
   assert.match(page, /dispatchBusinessRequest\(request, "live"\)/);
   assert.match(page, /Queue live approval/);
   assert.match(page, /Test safely/);
