@@ -200,6 +200,7 @@ declare
 begin
   if p_decision_id is null
      or p_actor_user_id is null
+     or p_decision is null
      or p_decision not in ('approved','rejected')
      or (p_decision_note is not null and length(p_decision_note) > 500) then
     raise exception using errcode = '22023', message = 'Invalid workflow decision resolution';
