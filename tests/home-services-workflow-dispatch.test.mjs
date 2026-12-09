@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dispatch/route.ts", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
+const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
+
+test("request dispatch authenticates and checks both permissions before privileged database access", () => {
+  assert.match(route, /supabase\.auth\.getUser\(\)/);
+  assert.match(route, /"operations\.manage"/);
+  assert.match(route, /"workflows\.execute"/);
+  assert.match(route, /getOrCreateDefaultWorkspace\(supabase\)/);
+  assert.ok(route.indexOf('"operations.manage"') < route.indexOf("createAdminClient()"));
+  assert.ok(route.indexOf('"workflows.execute"') < route.indexOf("createAdminClient()"));
+});
+
+test("only Home Services requests from the active workspace can use this dispatch path", () => {
+  assert.match(route, /\.eq\("workspace_id", workspace\.id\)/);
+  assert.match(route, /businessRequest\.industry !== "home_services"/);
+  assert.match(migration, /request_row\.industry <> 'home_services'/);
+  assert.match(migration, /r\.id = p_request_id and r\.workspace_id = p_workspace_id/);
+});
+
+test("the workflow must be a valid registered graph with human approval as its first action", () => {
+  assert.match(route, /validateRegisteredSteps\(workflow\.definition\.steps\)/);
+  assert.match(route, /isApprovalFirstWorkflow\(steps\)/);
+  assert.match(route, /APPROVAL_MUST_BE_FIRST_ACTION/);
+  assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'nodeId' <> 'approval'/);
+  assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'operationId' <> 'request'/);
+  assert.match(migration, /and item\.step ->> 'kind' = 'trigger'/);
+});
+
+test("workflow input is built from the saved request, not caller-provided fields", () => {
+  assert.match(migration, /'businessRequest'/);
+  assert.match(migration, /'customerName', request_row\.customer_name/);
+  assert.match(migration, /'requestedService', request_row\.requested_service/);
+  assert.match(migration, /'consentStatus', request_row\.consent_status/);
+  assert.match(migration, /'requestSummary', request_row\.request_summary/);
+  assert.match(route, /Object\.keys\(body\)\.some\(\(key\) => !\["workflowId", "mode"\]\.includes\(key\)\)/);
+});
+
+test("live dispatch is server-gated, provider-qualified, approval-first and consent-aware", () => {
+  assert.match(route, /AIVANTA_LIVE_EXECUTION_ENABLED/);
+  assert.match(route, /validateDurableLiveSteps\(steps\)/);
+  assert.match(route, /businessRequest\.consent_status !== "granted"/);
+  assert.match(route, /businessRequest\.contact_preference/);
+  assert.match(route, /window\.confirm/);
+});
+
+test("dispatch is atomic, workspace-bound and idempotent with one run linked to the request", () => {
+  assert.match(migration, /for update/);
+  assert.match(migration, /pg_advisory_xact_lock/);
+  assert.match(migration, /public\.dispatch_workflow_execution\(/);
+  assert.match(migration, /set workflow_run_id = new_run_id/);
+  assert.match(migration, /existing_job\.idempotency_key = p_idempotency_key/);
+  assert.match(migration, /unique/);
+  assert.match(migration, /revoke all on function public\.dispatch_home_services_request_workflow/);
+  assert.match(migration, /grant execute on function public\.dispatch_home_services_request_workflow[^;]*to service_role/);
+});
+
+test("the existing durable worker is woken only after the atomic dispatch commits", () => {
+  assert.match(route, /after\(async \(\) =>/);
+  assert.match(route, /await runDurableWorker\(\)/);
+  assert.match(route, /deterministicIdempotencyKey/);
+});
+
+test("the Business Requests inbox exposes safe-test and approval-gated live controls", () => {
+  assert.match(page, /dispatchBusinessRequest\(request, "dry_run"\)/);
+  assert.match(page, /dispatchBusinessRequest\(request, "live"\)/);
+  assert.match(page, /Queue live approval/);
+  assert.match(page, /Test safely/);
+  assert.match(page, /The workflow must pause at its first human-approval step/);
+});
