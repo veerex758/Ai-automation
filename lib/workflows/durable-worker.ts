@@ -512,7 +512,13 @@ async function runDurableWorkerPass() {
         if (source === "error_trigger" && (steps[0]?.kind !== "trigger" || steps[0]?.nodeId !== "error_trigger" || steps[0]?.operationId !== "capture")) {
           throw new Error("INVALID_ERROR_TRIGGER_DEFINITION");
         }
-        if (isRecord(job.payload?.input) && (source === "schedule" || source === "error_trigger" || source === "webhook" || (job.execution_mode === "live" && steps[0]?.nodeId === "manual"))) {
+        // A manual trigger's explicit dispatch payload is workflow input in
+        // both live and dry-run modes. Dry-run still simulates every operation,
+        // but it must validate references against the same saved request data.
+        if (isRecord(job.payload?.input) && (
+          source === "schedule" || source === "error_trigger" || source === "webhook" ||
+          steps[0]?.nodeId === "manual"
+        )) {
           steps = steps.map((step, index) => index === 0
             ? { ...step, input: { ...(isRecord(step.input) ? step.input : {}), ...(job.payload.input as Record<string, unknown>) } }
             : step);
