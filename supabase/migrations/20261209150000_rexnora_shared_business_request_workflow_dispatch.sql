@@ -176,12 +176,23 @@ begin
        or workflow_row.definition -> 'steps' -> 3 ->> 'kind' is distinct from 'action'
        or workflow_row.definition -> 'steps' -> 3 ->> 'nodeId' is distinct from 'slack'
        or workflow_row.definition -> 'steps' -> 3 ->> 'operationId' is distinct from 'send_message'
+       or lower(coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'system', '')) not like '%private clinic operations team%'
+       or lower(coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'system', '')) not like '%administrative routing only%'
+       or lower(coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'system', '')) not like '%do not diagnose%'
+       or lower(coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'system', '')) not like '%do not prescribe%'
+       or lower(coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'system', '')) not like '%do not triage%'
+       or position('{{manual.payload.businessRequest.requestType}}' in coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'prompt', '')) = 0
+       or position('{{manual.payload.businessRequest.requestedService}}' in coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'prompt', '')) = 0
+       or position('{{manual.payload.businessRequest.preferredAppointmentAt}}' in coalesce(workflow_row.definition -> 'steps' -> 2 -> 'input' ->> 'prompt', '')) = 0
+       or lower(coalesce(workflow_row.definition -> 'steps' -> 3 -> 'input' ->> 'message', '')) not like '%clinic appointment enquiry for staff review%'
+       or position('{{qualify.text}}' in coalesce(workflow_row.definition -> 'steps' -> 3 -> 'input' ->> 'message', '')) = 0
+       or position('No appointment has been booked or confirmed.' in coalesce(workflow_row.definition -> 'steps' -> 3 -> 'input' ->> 'message', '')) = 0
        or exists (
          select 1
          from jsonb_array_elements(workflow_row.definition -> 'steps') as item(step)
          where item.step ? 'loop'
             or coalesce(item.step -> 'input', '{}'::jsonb)::text
-              ~* '\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\\s*\\}\\}'
+              ~* '\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation|id|industry|source|contactPreference|consentStatus|consentAt|urgency|serviceArea|requestSummary|createdAt)\\s*\\}\\}'
        ) then
       raise exception using errcode = '22023',
         message = 'Private Clinic workflows must use the four-step staff-only administrative pilot without patient or clinical fields';

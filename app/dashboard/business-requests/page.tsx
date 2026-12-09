@@ -193,9 +193,12 @@ export default function BusinessRequestsPage() {
   const pendingCount = requests.filter((request) => request.status === "new" || request.status === "needs_review").length;
 
   async function dispatchBusinessRequest(request: BusinessRequest, mode: "dry_run" | "live") {
-    const workflowId = selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? "";
+    const workflowId = selectedWorkflowByRequest[request.id] ?? "";
     if (!workflowId) {
-      setError(workflowLoadError || "Choose an active approval-first workflow before dispatching this request.");
+      const guidance = request.industry === "private_clinic"
+        ? "Choose the Private Clinic administrative workflow created from the clinic starter."
+        : "Choose the Home Services approval-first workflow.";
+      setError(workflowLoadError || guidance);
       return;
     }
     if (mode === "live") {
@@ -469,7 +472,7 @@ export default function BusinessRequestsPage() {
                     <div className="br-workflow-controls">
                       <label>Approval-first workflow
                         <select
-                          value={selectedWorkflowByRequest[request.id] ?? workflows[0]?.id ?? ""}
+                          value={selectedWorkflowByRequest[request.id] ?? ""}
                           onChange={(event) => setSelectedWorkflowByRequest((current) => ({ ...current, [request.id]: event.target.value }))}
                           disabled={dispatchingRequestId === request.id || workflows.length === 0}
                         >

@@ -13,6 +13,8 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
   assert.match(route, /dispatch_business_request_workflow/);
   assert.match(route, /runDurableWorker\(\)/);
   assert.match(route, /PRIVATE_CLINIC_PILOT_SCOPE/);
+  assert.match(route, /allowedFields = new Set\(\["requestType", "requestedService", "preferredAppointmentAt"\]\)/);
+  assert.match(route, /system\.includes\("private clinic operations team"\)/);
   for (const [kind, nodeId, operationId] of [
     ["trigger", "manual", "start"],
     ["action", "approval", "request"],
@@ -34,7 +36,7 @@ test("Clinic payload projection is privacy-minimized and shared SQL dispatch rem
   for (const field of ["requestType", "requestedService", "preferredAppointmentAt"]) {
     assert.match(clinicProjection, new RegExp("'" + field + "'"));
   }
-  for (const forbidden of ["customerName", "email", "phone", "consentText", "symptoms", "diagnosis", "medication", "clinicalNotes"]) {
+  for (const forbidden of ["customerName", "email", "phone", "consentText", "symptoms", "diagnosis", "medication", "clinicalNotes", "urgency", "serviceArea", "requestSummary"]) {
     assert.doesNotMatch(clinicProjection, new RegExp("'" + forbidden + "'"));
   }
   assert.match(migration, /public\.dispatch_workflow_execution\(/);

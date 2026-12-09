@@ -101,8 +101,13 @@ function isHomeServicesLivePilotWorkflow(steps: RegisteredWorkflowStep[]) {
 }
 
 function referencesPrivateClinicSensitiveData(value: unknown): boolean {
+  const allowedFields = new Set(["requestType", "requestedService", "preferredAppointmentAt"]);
   if (typeof value === "string") {
-    return /\{\{\s*manual\.payload\.businessRequest\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation)\s*\}\}/i.test(value);
+    const references = value.matchAll(/\{\{\s*manual\.payload\.businessRequest\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/gi);
+    for (const reference of references) {
+      if (!allowedFields.has(reference[1])) return true;
+    }
+    return false;
   }
   if (Array.isArray(value)) return value.some(referencesPrivateClinicSensitiveData);
   if (isRecord(value)) return Object.values(value).some(referencesPrivateClinicSensitiveData);
@@ -110,12 +115,28 @@ function referencesPrivateClinicSensitiveData(value: unknown): boolean {
 }
 
 function isPrivateClinicPilotWorkflow(steps: RegisteredWorkflowStep[]) {
+  const qualificationInput = steps[2] && isRecord(steps[2].input) ? steps[2].input : {};
+  const notificationInput = steps[3] && isRecord(steps[3].input) ? steps[3].input : {};
+  const system = typeof qualificationInput.system === "string" ? qualificationInput.system.toLowerCase() : "";
+  const prompt = typeof qualificationInput.prompt === "string" ? qualificationInput.prompt : "";
+  const message = typeof notificationInput.message === "string" ? notificationInput.message : "";
   return steps.length === HOME_SERVICES_LIVE_PILOT_STEPS.length
     && steps.every((step, index) => {
       const [kind, nodeId, operationId] = HOME_SERVICES_LIVE_PILOT_STEPS[index];
       return step.kind === kind && step.nodeId === nodeId && step.operationId === operationId && !step.loop;
     })
-    && steps.every((step) => !referencesPrivateClinicSensitiveData(step.input));
+    && steps.every((step) => !referencesPrivateClinicSensitiveData(step.input))
+    && system.includes("private clinic operations team")
+    && system.includes("administrative routing only")
+    && system.includes("do not diagnose")
+    && system.includes("do not prescribe")
+    && system.includes("do not triage")
+    && prompt.includes("{{manual.payload.businessRequest.requestType}}")
+    && prompt.includes("{{manual.payload.businessRequest.requestedService}}")
+    && prompt.includes("{{manual.payload.businessRequest.preferredAppointmentAt}}")
+    && message.toLowerCase().includes("clinic appointment enquiry for staff review")
+    && message.includes("{{qualify.text}}")
+    && message.includes("No appointment has been booked or confirmed.");
 }
 
 export async function POST(request: NextRequest, context: Context) {
