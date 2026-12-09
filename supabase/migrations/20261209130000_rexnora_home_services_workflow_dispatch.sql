@@ -210,7 +210,15 @@ begin
   set workflow_run_id = new_run_id
   where r.id = request_row.id
     and r.workspace_id = p_workspace_id
-    and (r.workflow_run_id is null or r.workflow_run_id = new_run_id);
+    and (
+      r.workflow_run_id is null
+      or (
+        previous_run.id is not null
+        and previous_run.mode = 'dry_run'
+        and previous_run.status <> 'running'
+        and r.workflow_run_id = previous_run.id
+      )
+    );
 
   if not found then
     raise exception using errcode = '23505', message = 'Business request could not be linked to the dispatched workflow run';
