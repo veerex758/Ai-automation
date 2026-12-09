@@ -237,7 +237,9 @@ begin
     and r.workflow_version = decision_row.workflow_version
   for update;
 
-  if not found or run_row.status <> 'running' then
+  if not found or run_row.status <> 'running'
+     or job_row.status in ('succeeded','dead_letter','cancelled')
+     or job_row.cancel_requested_at is not null then
     return 'invalidated';
   end if;
 
@@ -342,7 +344,12 @@ begin
         and c.step_id = d.step_id and c.status = 'succeeded'
     where (
       d.status = 'pending'
-      and (d.expires_at <= now() or r.status <> 'running' or j.status in ('succeeded','dead_letter'))
+      and (
+        d.expires_at <= now()
+        or r.status <> 'running'
+        or j.status in ('succeeded','dead_letter','cancelled')
+        or j.cancel_requested_at is not null
+      )
     ) or (
       d.status in ('expired','invalidated')
       and c.output ->> 'status' = 'pending'
@@ -352,7 +359,8 @@ begin
     limit p_limit
   loop
     final_status := case
-      when decision_row.run_status <> 'running' or decision_row.job_status in ('succeeded','dead_letter')
+      when decision_row.run_status <> 'running'
+        or decision_row.job_status in ('succeeded','dead_letter','cancelled')
         then 'invalidated'
       else 'expired'
     end;
