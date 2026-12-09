@@ -62,7 +62,8 @@ test("the durable live worker explicitly permits idempotent approval operations"
 
 test("approval operation pauses through the checkpoint-aware workflow runner", () => {
   assert.match(approvalNode, /workflowDecisions\.request/);
-  assert.match(approvalNode, /status: "pending"/);
+  assert.match(approvalNode, /status: decision\.status/);
+  assert.match(approvalNode, /status: z\.enum\(\["pending", "approved", "rejected", "expired", "invalidated"\]\)/);
   assert.match(runner, /status === "pending"/);
   assert.match(runner, /WORKFLOW_APPROVAL_REJECTED/);
   assert.match(runner, /WORKFLOW_APPROVAL_EXPIRED/);
