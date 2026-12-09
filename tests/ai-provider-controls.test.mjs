@@ -56,6 +56,9 @@ test("connection test calls one provider directly without consuming Rexnora cred
   assert.match(route, /if \(useWorkspaceCredential && keyStatus\.connectionId &&/);
   assert.match(route, /adapter\.generateText/);
   assert.match(route, /maxOutputTokens:\s*64/);
+  assert.match(route, /timeoutMs:\s*12_000/);
+  assert.match(route, /deadlineAt:\s*started \+ 13_000/);
+  assert.match(route, /within the 12-second test window/);
   assert.match(route, /reasoningEffort: "none"/);
   assert.match(route, /timeoutMs:\s*8_000/);
   assert.match(route, /customerCreditsCharged:\s*0/);
