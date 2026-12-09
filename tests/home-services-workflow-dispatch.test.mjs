@@ -132,3 +132,24 @@ test("manual trigger run history and checkpoints omit customer identifiers and f
   assert.match(worker, /steps\[index\]\?\.nodeId === "manual" \? safeManualTriggerOutput\(job\)/);
   assert.match(worker, /initialOutputs\[steps\[0\]\.id\] = \{ started: true, payload: job\.payload\.input \}/);
 });
+
+
+test("live Home Services dispatch is restricted to the exact staff-only four-step pilot in both API and SQL", () => {
+  for (const [nodeId, operationId] of [
+    ["manual", "start"],
+    ["approval", "request"],
+    ["gemini", "generate_text"],
+    ["slack", "send_message"],
+  ]) {
+    assert.ok(route.includes('["' + (nodeId === "manual" ? "trigger" : "action") + '", "' + nodeId + '", "' + operationId + '"]'));
+    assert.ok(migration.includes("nodeId' is distinct from '" + nodeId + "'"));
+    assert.ok(migration.includes("operationId' is distinct from '" + operationId + "'"));
+  }
+  assert.match(route, /HOME_SERVICES_LIVE_PILOT_STEPS/);
+  assert.match(route, /HOME_SERVICES_LIVE_PILOT_SCOPE/);
+  assert.match(route, /referencesCustomerIdentity/);
+  assert.match(migration, /p_execution_mode = 'live'/);
+  assert.match(migration, /jsonb_array_length\\(workflow_row\\.definition -> 'steps'\\) <> 4/);
+  assert.match(migration, /item\\.step \\? 'loop'/);
+  assert.match(migration, /customerName\\|email\\|phone\\|consentText/);
+});
