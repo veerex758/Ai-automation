@@ -43,8 +43,18 @@ test("workflow validation rejects unauthenticated access", async ({ request }) =
   expect((await response.json()).error).toBe("Authentication required.");
 });
 
-test("internal scheduler remains inaccessible without its server credential", async ({ request }) => {
+test("internal scheduler does not process unauthenticated requests", async ({ request }) => {
   const response = await request.post(endpoint("/api/internal/scheduler"), { headers });
+  const body = await response.json() as Record<string, unknown>;
+
+  // Staging deliberately disables scheduler execution. That route returns a
+  // harmless disabled response before checking credentials; assert that it
+  // performed no work. If enabled, unauthenticated requests must be rejected.
+  if (response.status() === 200) {
+    expect(body).toMatchObject({ disabled: true, claimed: 0, queued: 0, failed: 0 });
+    return;
+  }
+
   expect([401, 503]).toContain(response.status());
-  expect(typeof (await response.json()).error).toBe("string");
+  expect(typeof body.error).toBe("string");
 });
