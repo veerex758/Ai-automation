@@ -124,7 +124,7 @@ select ok(
  'dispatcher is security-definer with an empty search path'
 );
 select throws_ok(
- $q$select public.dispatch_home_services_request_workflow(
+ $select public.dispatch_home_services_request_workflow(
   'bb220000-0000-4000-8000-000000000202','aa110000-0000-4000-8000-000000000401',
   (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),1,'bb220000-0000-4000-8000-000000000002',
   'cross-workspace-key',5,'dry_run'
@@ -241,7 +241,7 @@ set payload = jsonb_set(
 where id=(select (result->>'job_id')::uuid from first_dispatch);
 
 select throws_ok(
- $select public.dispatch_home_services_request_workflow(
+ $q$select public.dispatch_home_services_request_workflow(
   'aa110000-0000-4000-8000-000000000101',
   'aa110000-0000-4000-8000-000000000401',
   (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),
