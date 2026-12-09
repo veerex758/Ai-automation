@@ -52,8 +52,14 @@ test("live dispatch is server-gated, provider-qualified, approval-first and cons
     assert.match(route, new RegExp('"' + provider + '"'));
   }
   assert.match(route, /whatsapp_business/);
+  assert.match(route, /send_template/);
   assert.match(route, /outboundChannels\.includes\("unsupported"\)/);
-  assert.match(route, /\["telegram", "discord"\]/);
+  for (const provider of [
+    "telegram", "discord", "microsoft_teams", "zendesk", "freshdesk",
+    "twilio_voice", "x_twitter", "linkedin", "facebook_pages", "instagram",
+    "tiktok", "mailchimp", "cal_com", "google_calendar", "http_request",
+  ]) assert.ok(route.includes('"' + provider + '"'), provider);
+  assert.match(route, /E\.164 format/);
   assert.match(route, /targetsSavedCustomerContact/);
   assert.match(route, /manual\.payload\.businessRequest\./);
   assert.match(route, /Fixed or alternate recipients are blocked/);
