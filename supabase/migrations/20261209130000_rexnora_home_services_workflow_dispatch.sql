@@ -162,6 +162,32 @@ begin
     raise exception using errcode = '22023', message = 'Home Services workflows must start manually and request human approval before any other action';
   end if;
 
+  -- Live pilot execution is narrower than the generic approval-first contract.
+  -- Only the reviewed staff-only sequence is allowed: manual -> approval ->
+  -- Gemini qualification -> internal Slack. This gate is repeated in the API
+  -- and here so another service-role caller cannot dispatch a wider workflow.
+  if p_execution_mode = 'live' then
+    if jsonb_array_length(workflow_row.definition -> 'steps') <> 4
+       or workflow_row.definition -> 'steps' -> 0 ->> 'nodeId' is distinct from 'manual'
+       or workflow_row.definition -> 'steps' -> 0 ->> 'operationId' is distinct from 'start'
+       or workflow_row.definition -> 'steps' -> 1 ->> 'nodeId' is distinct from 'approval'
+       or workflow_row.definition -> 'steps' -> 1 ->> 'operationId' is distinct from 'request'
+       or workflow_row.definition -> 'steps' -> 2 ->> 'nodeId' is distinct from 'gemini'
+       or workflow_row.definition -> 'steps' -> 2 ->> 'operationId' is distinct from 'generate_text'
+       or workflow_row.definition -> 'steps' -> 3 ->> 'nodeId' is distinct from 'slack'
+       or workflow_row.definition -> 'steps' -> 3 ->> 'operationId' is distinct from 'send_message'
+       or exists (
+         select 1
+         from jsonb_array_elements(workflow_row.definition -> 'steps') as item(step)
+         where (item.step ? 'loop')
+            or coalesce(item.step -> 'input', '{}'::jsonb)::text
+              ~* '\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText)\\s*\\}\\}'
+       ) then
+      raise exception using errcode = '22023',
+        message = 'Live Home Services dispatch requires the four-step staff-only pilot graph';
+    end if;
+  end if;
+
   request_payload := pg_catalog.jsonb_build_object(
     'input',
     pg_catalog.jsonb_build_object(
