@@ -108,10 +108,10 @@ test("native executable inventory has one authoritative count, separate from dir
   const registered = catalog.filter((node) => node.executionStatus === "registered");
   const comingSoon = catalog.filter((node) => node.executionStatus === "coming_soon");
 
-  // 123 is the native registry including the generic approval control node; it is separate from provider-directory coverage.
-  assert.equal(nodes.length, 123);
-  assert.equal(executable.length, 123);
-  assert.equal(new Set(nodes.map((node) => node.id)).size, 123);
+  // 124 is the native registry including the generic approval control node; it is separate from provider-directory coverage.
+  assert.equal(nodes.length, 124);
+  assert.equal(executable.length, 124);
+  assert.equal(new Set(nodes.map((node) => node.id)).size, 124);
 
   // The 100-entry provider directory is a different inventory. MySQL and
   // MongoDB are now mapped; internal utility nodes remain outside that list.
