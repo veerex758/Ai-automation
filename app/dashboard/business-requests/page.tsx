@@ -165,12 +165,12 @@ export default function BusinessRequestsPage() {
       try {
         const response = await fetch("/api/workflows", { cache: "no-store" });
         const result = await response.json() as WorkflowResponse;
-        if (!response.ok) throw new Error(result.error || "Could not load active workflows.");
+        if (!response.ok) throw new Error(result.error || "Could not load saved workflows.");
         if (active) setWorkflows((result.workflows ?? []).filter((workflow) =>
           ["draft", "active"].includes(workflow.status.toLowerCase())
         ));
       } catch (caught) {
-        if (active) setWorkflowLoadError(caught instanceof Error ? caught.message : "Could not load active workflows.");
+        if (active) setWorkflowLoadError(caught instanceof Error ? caught.message : "Could not load saved workflows.");
       }
     })();
     return () => { active = false; };
