@@ -8,6 +8,7 @@ const workflowActivationRoute = readFileSync(new URL("../app/api/workflows/[work
 const safeTestMigration = readFileSync(new URL("../supabase/migrations/20261209150000_rexnora_safe_draft_home_services_dry_run.sql", import.meta.url), "utf8");
 const sharedDispatchMigration = readFileSync(new URL("../supabase/migrations/20261209160000_rexnora_shared_durable_draft_safe_test.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
+const businessRequestMigration = readFileSync(new URL("../supabase/migrations/20261209170000_rexnora_shared_business_request_workflow_dispatch.sql", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
@@ -33,9 +34,11 @@ test("request dispatch authenticates and checks both permissions before privileg
 
 test("only Home Services requests from the active workspace can use this dispatch path", () => {
   assert.match(route, /\.eq\("workspace_id", workspace\.id\)/);
-  assert.match(route, /businessRequest\.industry !== "home_services"/);
+  assert.match(route, /businessRequest\.industry !== "home_services" && businessRequest\.industry !== "private_clinic"/);
   assert.match(migration, /request_row\.industry <> 'home_services'/);
+  assert.match(businessRequestMigration, /request_row\.industry not in \('home_services','private_clinic'\)/);
   assert.match(migration, /r\.id = p_request_id and r\.workspace_id = p_workspace_id/);
+  assert.match(businessRequestMigration, /r\.id = p_request_id and r\.workspace_id = p_workspace_id/);
 });
 
 test("the workflow must be a valid registered graph with human approval as its first action", () => {
@@ -67,7 +70,9 @@ test("workflow input is built from the saved request, not caller-provided fields
 
 test("live dispatch is server-gated, provider-qualified, approval-first and consent-aware", () => {
   assert.match(route, /AIVANTA_LIVE_EXECUTION_ENABLED/);
-  assert.match(route, /validateDurableLiveSteps\(steps\)/);
+  assert.match(route, /if \(mode === "live"\) \{\s+const livePolicyError = validateDurableLiveSteps\(steps\)/);
+  assert.match(route, /mode === "live" && workflowStatus !== "active"/);
+  assert.match(route, /mode === "dry_run" && !\["draft", "active"\]/);
   assert.match(route, /businessRequest\.consent_status !== "granted"/);
   assert.match(route, /businessRequest\.contact_preference/);
   for (const provider of ["sendgrid", "mailgun", "postmark"]) {
