@@ -181,7 +181,7 @@ begin
          from jsonb_array_elements(workflow_row.definition -> 'steps') as item(step)
          where (item.step ? 'loop')
             or coalesce(item.step -> 'input', '{}'::jsonb)::text
-              ~* '\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText)\\s*\\}\\}'
+              ~* '\{\{\s*manual\.payload\.businessRequest\.(customerName|email|phone|consentText)\s*\}\}'
        ) then
       raise exception using errcode = '22023',
         message = 'Live Home Services dispatch requires the four-step staff-only pilot graph';
