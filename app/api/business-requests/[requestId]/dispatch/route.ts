@@ -46,6 +46,12 @@ function channelForStep(step: RegisteredWorkflowStep): CustomerContactChannel | 
   return null;
 }
 
+function targetsSavedCustomerContact(step: RegisteredWorkflowStep, channel: "email" | "phone" | "whatsapp") {
+  const input = isRecord(step.input) ? step.input : {};
+  const field = channel === "email" ? "email" : "phone";
+  return input.to === "{{manual.payload.businessRequest." + field + "}}";
+}
+
 function isApprovalFirstWorkflow(steps: RegisteredWorkflowStep[]) {
   return steps.length >= 3
     && steps[0].kind === "trigger"
@@ -143,6 +149,14 @@ export async function POST(request: NextRequest, context: Context) {
         }
         if (outboundChannels.some((channel) => channel !== businessRequest.contact_preference)) {
           return privateJson({ error: "The workflow's outbound contact channel must match the customer's recorded preference." }, { status: 409 });
+        }
+        for (const step of steps) {
+          const channel = channelForStep(step);
+          if (channel && channel !== "unsupported" && !targetsSavedCustomerContact(step, channel)) {
+            return privateJson({
+              error: "Customer contact actions must target the exact email or phone number saved on this business request. Fixed or alternate recipients are blocked.",
+            }, { status: 409 });
+          }
         }
       }
       const livePolicyError = validateDurableLiveSteps(steps);
