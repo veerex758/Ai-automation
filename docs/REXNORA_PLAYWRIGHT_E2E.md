@@ -6,7 +6,7 @@ This repository uses one Playwright suite for browser-level staging acceptance. 
 
 - `e2e/public-navigation.spec.ts`: homepage, accessible login modes, protected-dashboard redirect, and phone-width login layout.
 - `e2e/unauthenticated-api.spec.ts`: application health plus authentication boundaries for workflow catalog, AI generation, workflow validation, and the internal scheduler.
-- `e2e/workspace-journeys.spec.ts`: authenticated, read-only AI builder, Playbook setup, and navigation checks for Playbooks, AI agents, Integrations, Business requests, Decision inbox, and Billing.
+- `e2e/workspace-journeys.spec.ts`: authenticated AI Builder and Playbook setup, core workspace navigation, and a mocked Home Services inbox check proving a saved draft can be selected for safe testing while live dispatch remains disabled.
 - `e2e/workflow-lifecycle.spec.ts`: authenticated draft creation, definition save/reload, validation, dry-run, disabled activation, and cleanup.
 
 The Playwright config runs the complete suite in Desktop Chrome and runs the public navigation suite a second time using the Pixel 7 mobile viewport. The authenticated data-mutation test is desktop-only.
