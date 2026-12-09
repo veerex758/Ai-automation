@@ -38,11 +38,21 @@ function channelForStep(step: RegisteredWorkflowStep): CustomerContactChannel | 
   if (step.nodeId === "email" && step.operationId === "send_email") return "email";
   if (["sendgrid", "mailgun", "postmark"].includes(step.nodeId) && step.operationId === "execute") return "email";
   if (step.nodeId === "twilio" && step.operationId === "send_sms") return "phone";
-  if (step.nodeId === "whatsapp_business" && ["execute", "send_template"].includes(step.operationId)) return "whatsapp";
-  // These registered nodes send customer/chat messages, but the intake contract
-  // has no matching consent preference. Fail closed instead of treating them
-  // as internal actions.
-  if (["telegram", "discord"].includes(step.nodeId) && step.operationId === "execute") return "unsupported";
+  // A WhatsApp template is the supported business-initiated contact path.
+  // Plain text send depends on an active customer-service window we cannot verify.
+  if (step.nodeId === "whatsapp_business" && step.operationId === "send_template") return "whatsapp";
+  if (step.nodeId === "whatsapp_business" && step.operationId === "execute") return "unsupported";
+
+  // These operations can contact a requester, publish customer data, create
+  // externally notified bookings/tickets, or send to arbitrary destinations.
+  // The intake contract cannot safely authorize them for this first pilot.
+  if ([
+    "telegram", "discord", "microsoft_teams", "zendesk", "freshdesk",
+    "twilio_voice", "x_twitter", "linkedin", "facebook_pages", "instagram",
+    "tiktok", "mailchimp", "cal_com",
+  ].includes(step.nodeId) && step.operationId === "execute") return "unsupported";
+  if (step.nodeId === "google_calendar" && step.operationId === "create_event") return "unsupported";
+  if (step.nodeId === "http_request" && step.operationId === "request") return "unsupported";
   return null;
 }
 
@@ -142,6 +152,12 @@ export async function POST(request: NextRequest, context: Context) {
       const outboundChannels = steps.map(channelForStep).filter((channel): channel is CustomerContactChannel => channel !== null);
       if (outboundChannels.includes("unsupported")) {
         return privateJson({ error: "This request cannot use Telegram or Discord as a customer-contact channel. Use the recorded email, phone or WhatsApp preference." }, { status: 409 });
+      }
+      if ((outboundChannels.includes("phone") || outboundChannels.includes("whatsapp")) &&
+          (typeof businessRequest.phone !== "string" || !/^\\+[1-9]\\d{7,14}$/.test(businessRequest.phone))) {
+        return privateJson({
+          error: "For live SMS or WhatsApp, save the customer's phone number in E.164 format (for example, +2348012345678).",
+        }, { status: 409 });
       }
       if (outboundChannels.length > 0) {
         if (businessRequest.consent_status !== "granted" || !businessRequest.consent_at || !businessRequest.consent_text) {
