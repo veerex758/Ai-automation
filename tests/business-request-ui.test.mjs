@@ -56,9 +56,13 @@ test("Clinic appointment preferences are explicitly not confirmations", () => {
   assert.match(page, /preferredAppointmentAt/);
 });
 
-test("request inbox does not expose unimplemented status transitions or external actions", () => {
-  assert.doesNotMatch(page, /method: "PATCH"|method: "DELETE"|workflows\/.*dispatch|send_email|send_whatsapp/i);
-  assert.match(page, /Status transitions and external actions remain unavailable/);
+test("request inbox exposes only the guarded Home Services dispatch path", () => {
+  assert.doesNotMatch(page, /method: "PATCH"|method: "DELETE"|send_email|send_whatsapp/i);
+  assert.match(page, /dispatchBusinessRequest\(request, "dry_run"\)/);
+  assert.match(page, /dispatchBusinessRequest\(request, "live"\)/);
+  assert.match(page, /Queue live approval/);
+  assert.match(page, /approval step/);
+  assert.match(page, /workflow_run_id/);
 });
 
 test("requests remain workspace-scoped in the rendered view and are paginated", () => {

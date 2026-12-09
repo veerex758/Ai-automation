@@ -274,6 +274,31 @@ function safeWebhookTriggerOutput(job: Job): Record<string, unknown> {
     payloadSha256: typeof job.payload.payloadSha256 === "string" ? job.payload.payloadSha256 : "omitted",
   };
 }
+function safeManualTriggerOutput(job: Job): Record<string, unknown> {
+  const input = isRecord(job.payload?.input) ? job.payload.input : {};
+  const request = isRecord(input.businessRequest) ? input.businessRequest : null;
+  if (!request) return { started: true, payload: { inputProvided: Object.keys(input).length > 0 } };
+
+  // The full contact and free-text values stay in the server-only execution job
+  // payload. Checkpoints and activity history receive only a minimal projection.
+  return {
+    started: true,
+    payload: {
+      businessRequest: {
+        ...(typeof request.id === "string" ? { id: request.id } : {}),
+        ...(typeof request.industry === "string" ? { industry: request.industry } : {}),
+        ...(typeof request.requestType === "string" ? { requestType: request.requestType } : {}),
+        ...(typeof request.source === "string" ? { source: request.source } : {}),
+        ...(typeof request.requestedService === "string" ? { requestedService: request.requestedService } : {}),
+        ...(typeof request.urgency === "string" ? { urgency: request.urgency } : {}),
+        ...(typeof request.contactPreference === "string" ? { contactPreference: request.contactPreference } : {}),
+        ...(typeof request.consentStatus === "string" ? { consentStatus: request.consentStatus } : {}),
+        serviceAreaProvided: typeof request.serviceArea === "string" && request.serviceArea.trim().length > 0,
+        requestSummaryProvided: typeof request.requestSummary === "string" && request.requestSummary.trim().length > 0,
+      },
+    },
+  };
+}
 function boundedOutput(value: unknown, knownSecrets: readonly string[] = []): Record<string, unknown> {
   const safe = redactSensitiveData(value, knownSecrets);
   if (Array.isArray(safe)) {
@@ -512,7 +537,13 @@ async function runDurableWorkerPass() {
         if (source === "error_trigger" && (steps[0]?.kind !== "trigger" || steps[0]?.nodeId !== "error_trigger" || steps[0]?.operationId !== "capture")) {
           throw new Error("INVALID_ERROR_TRIGGER_DEFINITION");
         }
-        if (isRecord(job.payload?.input) && (source === "schedule" || source === "error_trigger" || source === "webhook" || (job.execution_mode === "live" && steps[0]?.nodeId === "manual"))) {
+        // A manual trigger's explicit dispatch payload is workflow input in
+        // both live and dry-run modes. Dry-run still simulates every operation,
+        // but it must validate references against the same saved request data.
+        if (isRecord(job.payload?.input) && (
+          source === "schedule" || source === "error_trigger" || source === "webhook" ||
+          steps[0]?.nodeId === "manual"
+        )) {
           steps = steps.map((step, index) => index === 0
             ? { ...step, input: { ...(isRecord(step.input) ? step.input : {}), ...(job.payload.input as Record<string, unknown>) } }
             : step);
@@ -559,6 +590,11 @@ async function runDurableWorkerPass() {
         if (source === "webhook" && steps[0]?.nodeId === "webhooks" && isRecord(job.payload?.input)) {
           initialOutputs[steps[0].id] = job.payload.input;
         }
+        // Rehydrate the private manual dispatch payload on every worker claim,
+        // including approval resume. The checkpoint itself is always redacted.
+        if (steps[0]?.nodeId === "manual" && isRecord(job.payload?.input)) {
+          initialOutputs[steps[0].id] = { started: true, payload: job.payload.input };
+        }
         const registryResult = await executeRegisteredWorkflow({
           steps, context, dryRun: job.execution_mode !== "live", initialOutputs, completedStepIds,
           onWorkflowError: async (event) => {
@@ -584,7 +620,9 @@ async function runDurableWorkerPass() {
             onStepStart: async (step, position) => persistCheckpoint(db, job, step, position, "started"),
             onStepComplete: async (step, position, completed) => persistCheckpoint(
               db, job, step, position, completed.status === "succeeded" ? "succeeded" : "skipped",
-              step.nodeId === "webhooks" ? safeWebhookTriggerOutput(job) : boundedOutput(completed.output, executionSecrets),
+              step.nodeId === "webhooks" ? safeWebhookTriggerOutput(job)
+                : step.nodeId === "manual" ? safeManualTriggerOutput(job)
+                  : boundedOutput(completed.output, executionSecrets),
             ),
           } : {}),
         });
@@ -606,7 +644,9 @@ async function runDurableWorkerPass() {
             title: (steps[index]?.nodeId + "." + steps[index]?.operationId).slice(0, 80),
             status: step.status,
             message: step.error ?? (step.status === "succeeded" ? "Registered operation executed." : "Registered operation validated; no provider action was executed."),
-            output: steps[index]?.nodeId === "webhooks" ? safeWebhookTriggerOutput(job) : step.output,
+            output: steps[index]?.nodeId === "webhooks" ? safeWebhookTriggerOutput(job)
+              : steps[index]?.nodeId === "manual" ? safeManualTriggerOutput(job)
+                : step.output,
           })),
         };
       } else {
