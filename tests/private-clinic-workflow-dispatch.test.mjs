@@ -22,6 +22,8 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
   assert.match(worker, /createWorkspaceAIGateway\(workspaceId\)/);
   assert.match(worker, /excludedProviders: \["gemini"\]/);
   assert.match(worker, /AIVANTA_LIVE_AI_GATEWAY_ENABLED/);
+  assert.match(worker, /settings\.billingMode !== "byok"/);
+  assert.match(worker, /AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED/);
   for (const [kind, nodeId, operationId] of [
     ["trigger", "manual", "start"],
     ["action", "approval", "request"],

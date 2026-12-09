@@ -103,6 +103,8 @@ test("Home Services quick-start creates a safe inactive approval-first workflow 
   assert.match(worker, /createWorkspaceAIGateway\(workspaceId\)/);
   assert.match(worker, /excludedProviders: \["gemini"\]/);
   assert.match(worker, /AIVANTA_LIVE_AI_GATEWAY_ENABLED/);
+  assert.match(worker, /settings\.billingMode !== "byok"/);
+  assert.match(worker, /AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED/);
   assert.match(dashboard, /nodeId: "slack", operationId: "send_message"/);
   assert.ok(dashboard.indexOf('id: "approval"') < dashboard.indexOf('id: "qualify"'));
   assert.ok(dashboard.indexOf('id: "qualify"') < dashboard.indexOf('id: "notify"'));

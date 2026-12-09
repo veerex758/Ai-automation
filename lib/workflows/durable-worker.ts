@@ -339,6 +339,12 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
         if (leaseState.cancelled || leaseState.controller.signal.aborted) throw new Error("EXECUTION_CANCELLED");
         if (leaseState.lost) throw new Error("EXECUTION_LEASE_LOST");
         workspaceAIGateway ??= await createWorkspaceAIGateway(workspaceId);
+        // Workflow-step AI billing is not yet connected to a worker-safe
+        // reservation/settlement RPC. Never spend platform credits here until
+        // that lifecycle exists; BYOK calls are billed directly by the provider.
+        if (workspaceAIGateway.settings.billingMode !== "byok") {
+          throw new Error("AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED");
+        }
         const deadlineAt = Date.now() + 45_000;
         const result = await workspaceAIGateway.gateway.generateText({
           systemPrompt: args.system,
