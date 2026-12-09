@@ -220,7 +220,7 @@ export async function executeRegisteredWorkflow(args: {
       }
       outputs[step.id] = once.output;
       results.push({ stepId: step.id, status: "succeeded", output: outputs[step.id] });
-      if (["wait", "approval"].includes(step.nodeId) && step.operationId === "delay" && once.output && typeof once.output === "object" && typeof (once.output as Record<string, unknown>).resumeAt === "string") {
+      if (step.nodeId === "wait" && step.operationId === "delay" && once.output && typeof once.output === "object" && typeof (once.output as Record<string, unknown>).resumeAt === "string") {
         return { status: "waiting", steps: results, outputs, resumeAt: (once.output as Record<string, unknown>).resumeAt as string };
       }
       if (step.nodeId === "approval" && step.operationId === "request" && once.output && typeof once.output === "object") {
