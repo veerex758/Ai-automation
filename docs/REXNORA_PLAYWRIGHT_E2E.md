@@ -23,9 +23,11 @@ For a Vercel-protected Preview deployment, the runner also needs a short-lived `
 
 ## GitHub Actions
 
-Use the existing manual workflow:
+The authenticated staging Playwright workflow runs automatically whenever the agent pushes an update to the dedicated E2E branch:
 
-`.github/workflows/workflow-lifecycle-e2e.yml`
+`feature/rexnora-playwright-e2e-20261209`
+
+Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It targets the canonical staging deployment only. There is no manual dispatch requirement.
 
 Required GitHub environment configuration:
 
@@ -33,7 +35,9 @@ Required GitHub environment configuration:
 - Secrets: `AIVANTA_E2E_EMAIL`, `AIVANTA_E2E_PASSWORD`
 - GitHub OIDC: already requested by the workflow using `id-token: write`
 
-The workflow installs Chromium, obtains the short-lived Vercel Trusted Sources token, and runs `npm run test:e2e`. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
+The workflow uses Node.js 22, installs Chromium, obtains a short-lived GitHub Actions OIDC token, verifies Vercel Trusted Sources accepts it, and then runs `npm run test:e2e`. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
+
+Vercel project setup (one-time): Settings → Deployment Protection → Trusted Sources → External Services → Add → GitHub Actions. Select GitHub account `veerex758`, repository `Ai-automation`, branch `feature/rexnora-playwright-e2e-20261209`, and allow the Preview environment. Leave the workflow-name filter blank unless its exact OIDC `workflow` claim has been verified. Keep Vercel Authentication enabled; do not create a public exception or disable protection.
 
 ## Local execution
 
