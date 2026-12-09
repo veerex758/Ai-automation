@@ -92,6 +92,11 @@ select ok(
  'only the trusted worker can expire pending decisions'
 );
 select ok(
+ has_function_privilege('service_role','public.create_workflow_run_decision(uuid,uuid,text,text,text,integer)','EXECUTE')
+ and has_function_privilege('service_role','public.resolve_workflow_run_decision(uuid,uuid,text,text)','EXECUTE'),
+ 'trusted worker and API service roles can invoke the guarded decision RPCs'
+);
+select ok(
  exists(select 1 from pg_constraint where conname='workflow_run_decisions_run_scope_fk')
  and exists(select 1 from pg_constraint where conname='workflow_run_decisions_job_scope_fk'),
  'decision rows are constrained to the same workspace, workflow, run, version and job'
@@ -275,6 +280,16 @@ update public.workflow_run_decisions
 set requested_at=now()-interval '2 minutes',expires_at=now()-interval '1 second'
 where id=(select decision_id from decision_fixtures where fixture='expire');
 
+select is(
+ public.cancel_execution_job(
+  'ee550000-0000-4000-8000-000000000503',
+  'ee550000-0000-4000-8000-000000000101',
+  'ee550000-0000-4000-8000-000000000301'
+ ),
+ 'cancelled',
+ 'existing execution cancellation immediately cancels a waiting approval job'
+);
+
 select is(public.expire_due_workflow_run_decisions(25),2,
  'worker expiry sweep reconciles expired and cancelled workflow decisions');
 
@@ -295,15 +310,6 @@ select ok(
 );
 
 select is(
- public.cancel_execution_job(
-  'ee550000-0000-4000-8000-000000000503',
-  'ee550000-0000-4000-8000-000000000101',
-  'ee550000-0000-4000-8000-000000000301'
- ),
- 'cancelled',
- 'existing execution cancellation immediately cancels a waiting approval job'
-);
-select is(
  (select status from public.workflow_run_decisions where id=(select decision_id from decision_fixtures where fixture='cancel')),
  'invalidated',
  'cancelled workflow decisions become invalidated rather than remaining actionable'
@@ -320,15 +326,17 @@ select is(
  'invalidation never wakes a cancelled execution job'
 );
 
+select set_config('test.workflow_decision_a', (select decision_id::text from decision_fixtures where fixture='approve'), true);
+select set_config('test.workflow_decision_b', (select decision_id::text from decision_fixtures where fixture='reject'), true);
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"ee550000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 select throws_ok(
- $q$select * from public.workflow_run_decisions where id=(select decision_id from decision_fixtures where fixture='approve')$q$,
+ $q$select * from public.workflow_run_decisions where id=current_setting('test.workflow_decision_a')::uuid$q$,
  '42501', null,
  'Tenant A cannot directly read its own decision table without the API permission check'
 );
 select throws_ok(
- $q$select * from public.workflow_run_decisions where id=(select decision_id from decision_fixtures where fixture='reject')$q$,
+ $q$select * from public.workflow_run_decisions where id=current_setting('test.workflow_decision_b')::uuid$q$,
  '42501', null,
  'Tenant A cannot directly read Tenant B decisions by known identifier'
 );
