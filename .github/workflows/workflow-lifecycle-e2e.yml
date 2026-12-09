@@ -4,10 +4,6 @@ on:
   push:
     branches:
       - feature/rexnora-playwright-e2e-20261209
-  pull_request:
-    branches:
-      - integration/saas-core-stage3-realestate-20261123
-    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
