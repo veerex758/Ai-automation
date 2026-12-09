@@ -26,8 +26,8 @@ test("the workflow must be a valid registered graph with human approval as its f
   assert.match(route, /validateRegisteredSteps\(workflow\.definition\.steps\)/);
   assert.match(route, /isApprovalFirstWorkflow\(steps\)/);
   assert.match(route, /APPROVAL_MUST_BE_FIRST_ACTION/);
-  assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'nodeId' <> 'approval'/);
-  assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'operationId' <> 'request'/);
+  assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'nodeId' is distinct from 'approval'/);
+  assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'operationId' is distinct from 'request'/);
   assert.match(migration, /where item\.step ->> 'kind' = 'trigger'/);
 });
 
