@@ -27,7 +27,7 @@ The authenticated staging Playwright suite runs automatically on every push to t
 
 `integration/saas-core-stage3-realestate-20261123`
 
-Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It is deliberately not tied to the temporary E2E feature branch and does not require a manual dispatch. When a change is merged or pushed to staging, GitHub Actions runs the suite against the configured staging preview.
+Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It is deliberately not tied to the temporary E2E feature branch and does not require a manual dispatch. When a change is merged or pushed to staging, GitHub Actions waits for the Vercel Preview status on that exact commit to succeed before opening the configured staging URL. This prevents tests from silently running against the previous branch deployment.
 
 Required GitHub `staging` environment configuration:
 
@@ -35,7 +35,7 @@ Required GitHub `staging` environment configuration:
 - Secrets: `AIVANTA_E2E_EMAIL`, `AIVANTA_E2E_PASSWORD`
 - GitHub OIDC: enabled through the workflow's `id-token: write` permission
 
-The workflow fails before browser execution if any required URL or credential is missing, or if the target is not HTTPS staging/preview. It uses Node.js 22, installs Chromium, obtains a short-lived GitHub Actions OIDC token, verifies Vercel Trusted Sources accepts it, and then runs `npm run test:e2e`. The job is allowed up to 30 minutes and does not cancel an active staging run when a later push arrives. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
+The workflow fails before browser execution if any required URL or credential is missing, or if the target is not HTTPS staging/preview. It uses Node.js 22, installs Chromium, obtains a short-lived GitHub Actions OIDC token, verifies Vercel Trusted Sources accepts it, and then runs `npm run test:e2e`. The job is allowed up to 40 minutes and does not cancel an active staging run when a later push arrives. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
 
 Vercel project setup (one-time): Settings → Deployment Protection → Trusted Sources → External Services → Add → GitHub Actions. Select GitHub account `veerex758`, repository `Ai-automation`, branch `integration/saas-core-stage3-realestate-20261123`, and allow the Preview environment. Leave the workflow-name filter blank unless its exact OIDC `workflow` claim has been verified. Keep Vercel Authentication enabled; do not create a public exception or disable protection.
 
