@@ -221,7 +221,7 @@ select throws_ok(
   'ee550000-0000-4000-8000-000000000301',
   'ff660000-0000-4000-8000-000000000404',
   'ff660000-0000-4000-8000-000000000504',
-  1,'decision_gate','forged-cross-tenant-decision','Forged cross tenant',now()+interval '1 hour'
+  1,'forged_cross_workspace_gate','forged-cross-tenant-decision','Forged cross tenant',now()+interval '1 hour'
  )$q$,
  '23503', null,
  'database foreign keys reject cross-workspace workflow decisions'
