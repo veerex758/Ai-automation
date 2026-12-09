@@ -1,31 +1,102 @@
-name: Authenticated workflow lifecycle E2E
+name: Rexnora authenticated staging Playwright E2E
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - integration/saas-core-stage3-realestate-20261123
 
 permissions:
   contents: read
+  statuses: read
 
 concurrency:
-  group: aivanta-workflow-lifecycle-e2e
-  cancel-in-progress: false
+  group: rexnora-staging-playwright-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  workflow-lifecycle:
-    if: ${{ vars.AIVANTA_E2E_BASE_URL != '' }}
+  staging-playwright:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     environment: staging
     steps:
+      - name: Verify staging E2E configuration
+        env:
+          AIVANTA_E2E_BASE_URL: ${{ vars.AIVANTA_E2E_BASE_URL }}
+          AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
+          AIVANTA_E2E_PASSWORD: ${{ secrets.AIVANTA_E2E_PASSWORD }}
+        run: |
+          if [ -z "$AIVANTA_E2E_BASE_URL" ]; then
+            echo "::error::Set AIVANTA_E2E_BASE_URL in the staging Actions environment."
+            exit 1
+          fi
+          if [ -z "$AIVANTA_E2E_EMAIL" ] || [ -z "$AIVANTA_E2E_PASSWORD" ]; then
+            echo "::error::Set the dedicated staging AIVANTA_E2E_EMAIL and AIVANTA_E2E_PASSWORD secrets."
+            exit 1
+          fi
+          node --input-type=module <<'NODE'
+          const target = new URL(process.env.AIVANTA_E2E_BASE_URL);
+          const host = target.hostname.toLowerCase();
+          const branchPreview = host.endsWith(".vercel.app")
+            && host.includes("-git-")
+            && !host.includes("-git-main-");
+          const namedStaging = /(^|[.-])(staging|preview)([.-]|$)/.test(host);
+          if (target.protocol !== "https:" || target.username || target.password || (!branchPreview && !namedStaging)) {
+            throw new Error("Refusing Playwright execution: AIVANTA_E2E_BASE_URL must be an HTTPS non-production staging/branch-preview URL.");
+          }
+          console.log("Staging E2E configuration is present and target is non-production.");
+          NODE
+      - name: Wait for this commit's Vercel Preview deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const deadline = Date.now() + 12 * 60 * 1000;
+            let lastState = "not reported";
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.repos.getCombinedStatusForRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: context.sha,
+              });
+              const deployment = data.statuses.find((status) => status.context === "Vercel");
+              if (deployment?.state === "success") {
+                core.info(`Vercel Preview is ready for staging commit ${context.sha}.`);
+                return;
+              }
+              if (deployment?.state === "failure" || deployment?.state === "error") {
+                throw new Error(`Vercel Preview failed for staging commit ${context.sha}: ${deployment.description || deployment.state}.`);
+              }
+              lastState = deployment?.state || data.state || "not reported";
+              core.info(`Waiting for Vercel Preview status (current: ${lastState}).`);
+              await new Promise((resolve) => setTimeout(resolve, 15000));
+            }
+            throw new Error(`Timed out waiting for Vercel Preview status on ${context.sha}; last state: ${lastState}.`);
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: npm install
-      - run: npx playwright install --with-deps chromium
-      - name: Verify authenticated draft lifecycle without live provider actions
+          node-version: 22
+      - name: Install project dependencies
+        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run authenticated staging Playwright suite
         env:
           AIVANTA_E2E_BASE_URL: ${{ vars.AIVANTA_E2E_BASE_URL }}
           AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
           AIVANTA_E2E_PASSWORD: ${{ secrets.AIVANTA_E2E_PASSWORD }}
         run: npm run test:e2e
+      - name: Sanitize failure diagnostics
+        id: sanitize
+        if: failure()
+        env:
+          AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
+          AIVANTA_E2E_PASSWORD: ${{ secrets.AIVANTA_E2E_PASSWORD }}
+        run: python3 scripts/sanitize-e2e-artifacts.py
+      - name: Upload sanitized Playwright failure diagnostics
+        if: failure() && steps.sanitize.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rexnora-staging-playwright-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 6

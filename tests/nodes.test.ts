@@ -5,7 +5,7 @@ import { executeRegisteredOperation } from "../nodes/runner";
 import type { NodeContext } from "../nodes/types";
 
 test("registry includes versioned provider and data utility operations", () => {
-  assert.equal(nodes.length, 122);
+  assert.equal(nodes.length, 123);
   assert.ok(findOperation("mysql", "query", "action"));
   assert.ok(findOperation("mongodb", "find", "action"));
   assert.ok(findOperation("manual", "start", "trigger"));
@@ -36,7 +36,7 @@ test("registry includes versioned provider and data utility operations", () => {
   assert.ok(findOperation("if", "evaluate", "action"));
   assert.ok(findOperation("switch", "select_route", "action"));
   assert.ok(findOperation("merge", "merge_inputs", "action"));
-  assert.equal(nodes.length, 122);
+  assert.equal(nodes.length, 123);
   for (const id of ["deduplicate","sort","split_batches","crypto_hash","template","csv_parse","csv_stringify","markdown_html","text_transform","regex","array_ops","object_ops","math","uuid","base64","date_add","date_format","error_trigger","rate_limiter","json_encode"]) assert.ok(findOperation(id, id==="deduplicate"?"unique":id==="sort"?"sort_items":id==="split_batches"?"split":id==="crypto_hash"?"hash":id==="template"?"render":id==="csv_parse"?"parse":id==="csv_stringify"?"stringify":id==="markdown_html"?"convert":id==="text_transform"?"transform":id==="regex"?"match":id==="array_ops"||id==="object_ops"?"operate":id==="math"?"calculate":id==="uuid"?"generate":id==="base64"?"convert":id==="date_add"?"add":id==="date_format"?"format":id==="error_trigger"?"capture":id==="json_encode"?"encode":"check",id==="error_trigger"?"trigger":"action"));
 });
 
@@ -159,6 +159,15 @@ test("shared registry draft validator accepts only registered operations and sch
   assert.equal(validateRegisteredSteps(valid).steps?.length, 2);
   assert.match(validateRegisteredSteps([{ ...valid[0] }, { ...valid[1], nodeId: "unregistered" }]).error ?? "", /Unknown registry operation/);
   assert.match(validateRegisteredSteps([{ ...valid[0] }, { ...valid[1], input: { prompt: "ok", secret: "not-allowed" } }]).error ?? "", /Invalid input/);
+  const multipleInvalid = validateRegisteredSteps([
+    valid[0],
+    { ...valid[1], input: { prompt: 123 } },
+    { id: "email", nodeId: "email", operationId: "send_email", kind: "action", input: { to: "not-an-email", subject: 123, text: false } },
+  ]);
+  assert.deepEqual(multipleInvalid.invalidStepIds, ["ai", "email"]);
+  assert.ok(multipleInvalid.validationIssues?.some((issue) => issue.path.startsWith("registrySteps.1.input")));
+  assert.ok(multipleInvalid.validationIssues?.some((issue) => issue.path.startsWith("registrySteps.2.input")));
+  assert.equal(multipleInvalid.steps, undefined, "no partially validated graph may escape the validator");
   assert.match(validateRegisteredSteps([valid[1]]).error ?? "", /exactly one trigger/);
 });
 

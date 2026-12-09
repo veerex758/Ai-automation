@@ -4,6 +4,7 @@ import { hasWorkspacePermission } from "@/lib/supabase/permissions";
 import { validateDefinition } from "@/lib/workflows/validate-definition.cjs";
 import { runDryRun } from "@/lib/workflows/dry-run.cjs";
 import { executeRegisteredWorkflow, type RegisteredWorkflowStep } from "@/nodes/workflow-runner";
+import { buildDryRunExecutionReport } from "@/lib/workflows/dry-run-report";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import type { NodeContext } from "@/nodes/types";
 
@@ -117,23 +118,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ wo
         initialOutputs: { [trigger.id]: triggerOutput },
         completedStepIds: [trigger.id],
       });
-      result = {
-        mode: "dry_run",
-        status: execution.status === "succeeded" ? "succeeded" : "failed",
-        sideEffectsPerformed: false,
-        steps: execution.steps.map((step, index) => {
-          const definitionStep = steps[index];
-          const output = isRecord(step.output) ? step.output : {};
-          return {
-            stepId: step.stepId, position: index + 1,
-            type: definitionStep.nodeId === "if" || definitionStep.nodeId === "switch" ? "condition" : definitionStep.kind,
-            title: definitionStep.nodeId + "." + definitionStep.operationId,
-            status: step.status === "succeeded" ? "simulated" : step.status,
-            message: step.status === "skipped" ? "This branch was not selected." : step.status === "failed" ? (step.error || "This step failed.") : "No external action was executed.",
-            ...(typeof output.matched === "boolean" ? { conditionMatched: output.matched } : {}),
-          };
-        }),
-      };
+      result = buildDryRunExecutionReport(steps, execution);
       persistedSteps = execution.steps.map((step, index) => {
         const definitionStep = steps[index];
         const output = isRecord(step.output) ? step.output : {};

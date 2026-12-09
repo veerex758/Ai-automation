@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 export type WorkspaceCredentialProvider =
   | "openai" | "gemini" | "resend" | "slack" | "http"
-  | "notion" | "hubspot" | "twilio" | "shopify" | "stripe" | "linear" | "claude" | "mistral" | "groq" | "perplexity" | "discord" | "telegram" | "whatsapp_business" | "sendgrid" | "mailgun" | "postmark" | "github" | "gitlab" | "sentry" | "vercel" | "calendly" | "zendesk" | "freshdesk" | "serpapi" | "openweather" | "elevenlabs" | "stability_ai" | "hugging_face" | "pinecone" | "microsoft_teams" | "salesforce" | "pipedrive" | "zoho_crm" | "freshsales" | "close" | "apollo" | "intercom" | "jira" | "asana" | "trello" | "clickup" | "monday" | "todoist" | "airtable" | "bitbucket" | "netlify" | "woocommerce" | "paypal" | "paddle" | "lemon_squeezy" | "square" | "razorpay" | "zoom" | "cal_com" | "twilio_voice" | "docusign" | "x_twitter" | "linkedin" | "facebook_pages" | "instagram" | "tiktok" | "mailchimp" | "typeform" | "supabase" | "postgresql" | "mysql" | "mongodb" | "redis" | "firebase" | "dropbox" | "aws_s3" | "cloudflare_r2";
+  | "notion" | "hubspot" | "cloudflare" | "twilio" | "shopify" | "stripe" | "linear" | "claude" | "mistral" | "groq" | "perplexity" | "discord" | "telegram" | "whatsapp_business" | "sendgrid" | "mailgun" | "postmark" | "github" | "gitlab" | "sentry" | "vercel" | "calendly" | "zendesk" | "freshdesk" | "serpapi" | "openweather" | "elevenlabs" | "stability_ai" | "hugging_face" | "pinecone" | "microsoft_teams" | "salesforce" | "pipedrive" | "zoho_crm" | "freshsales" | "close" | "apollo" | "intercom" | "jira" | "asana" | "trello" | "clickup" | "monday" | "todoist" | "airtable" | "bitbucket" | "netlify" | "woocommerce" | "paypal" | "paddle" | "lemon_squeezy" | "square" | "razorpay" | "zoom" | "cal_com" | "twilio_voice" | "docusign" | "x_twitter" | "linkedin" | "facebook_pages" | "instagram" | "tiktok" | "mailchimp" | "typeform" | "supabase" | "postgresql" | "mysql" | "mongodb" | "redis" | "firebase" | "dropbox" | "aws_s3" | "cloudflare_r2";
 export type WorkspaceCredentials = Record<string, Record<string, string>>;
 
 const KEY_BYTES = 32;
@@ -22,10 +22,11 @@ const PROVIDER_FIELDS: Record<WorkspaceCredentialProvider, readonly string[]> = 
   claude: ["apiKey"],
   mistral: ["apiKey"],
   groq: ["apiKey"],
+  cloudflare: ["accountId", "apiToken"],
   perplexity: ["apiKey"],
   discord: ["botToken"],
   telegram: ["botToken"],
-  whatsapp_business: ["accessToken", "phoneNumberId"],
+  whatsapp_business: ["accessToken", "phoneNumberId", "templateName", "templateLanguage"],
   sendgrid: ["apiKey", "fromEmail"],
   mailgun: ["apiKey", "domain", "fromEmail"],
   postmark: ["serverToken", "fromEmail"],
@@ -78,6 +79,7 @@ function validateCredentials(value: unknown): WorkspaceCredentials {
       claude: ["apiKey"],
       mistral: ["apiKey"],
       groq: ["apiKey"],
+      cloudflare: ["accountId", "apiToken"],
       perplexity: ["apiKey"],
       discord: ["botToken"],
       telegram: ["botToken"],
@@ -115,6 +117,9 @@ function validateCredentials(value: unknown): WorkspaceCredentials {
     if (requiredFields[provider as WorkspaceCredentialProvider]?.some((field) => !credentials[field])) {
       throw new Error("WORKSPACE_CREDENTIALS_INVALID");
     }
+    if (provider === "cloudflare" && (!/^[a-f0-9]{32}$/i.test(credentials.accountId || "") || !credentials.apiToken?.trim())) {
+      throw new Error("WORKSPACE_CREDENTIALS_INVALID");
+    }
     if (provider === "slack" && !credentials.webhookUrl && !credentials.botToken) {
       throw new Error("WORKSPACE_CREDENTIALS_INVALID");
     }
@@ -123,38 +128,43 @@ function validateCredentials(value: unknown): WorkspaceCredentials {
   return result;
 }
 
-/** Encrypt workspace provider credentials using the versioned AES-256-GCM envelope. */
-export function encryptWorkspaceCredentials(credentials: WorkspaceCredentials, encodedKey = process.env.AIVANTA_CREDENTIALS_ENCRYPTION_KEY, associatedData?: string): string {
-  if (!encodedKey) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_NOT_CONFIGURED");
-  const validated = validateCredentials(credentials);
-  const plaintext = Buffer.from(JSON.stringify(validated), "utf8");
-  if (plaintext.length > MAX_CREDENTIAL_BYTES) throw new Error("WORKSPACE_CREDENTIALS_TOO_LARGE");
-  const key = Buffer.from(encodedKey, "base64");
-  if (key.length !== KEY_BYTES) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_INVALID");
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  if (associatedData) cipher.setAAD(Buffer.from(associatedData, "utf8"));
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), ciphertext.toString("base64url")].join(".");
+function encryptCredentialEnvelope(version: "v1" | "v2", credentials: WorkspaceCredentials, encodedKey: string | undefined, associatedData?: string): string {
+ if (!encodedKey) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_NOT_CONFIGURED");
+ if (version === "v2" && (!associatedData || !associatedData.trim())) throw new Error("WORKSPACE_CREDENTIAL_ASSOCIATED_DATA_REQUIRED");
+ const validated = validateCredentials(credentials);
+ const plaintext = Buffer.from(JSON.stringify(validated), "utf8");
+ if (plaintext.length > MAX_CREDENTIAL_BYTES) throw new Error("WORKSPACE_CREDENTIALS_TOO_LARGE");
+ const key = Buffer.from(encodedKey, "base64");
+ if (key.length !== KEY_BYTES) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_INVALID");
+ const iv = randomBytes(12);
+ const cipher = createCipheriv("aes-256-gcm", key, iv);
+ if (associatedData) cipher.setAAD(Buffer.from(associatedData, "utf8"));
+ const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+ return [version, iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), ciphertext.toString("base64url")].join(".");
 }
-
-/** Decrypt and strictly validate credentials read from workspace_integration_secrets. */
+export function encryptWorkspaceCredentials(credentials: WorkspaceCredentials, encodedKey = process.env.AIVANTA_CREDENTIALS_ENCRYPTION_KEY, associatedData?: string): string {
+ return encryptCredentialEnvelope("v1", credentials, encodedKey, associatedData);
+}
+export function encryptWorkspaceCredentialsV2(credentials: WorkspaceCredentials, associatedData: string, encodedKey = process.env.AIVANTA_CREDENTIALS_ENCRYPTION_KEY): string {
+ return encryptCredentialEnvelope("v2", credentials, encodedKey, associatedData);
+}
 export function decryptWorkspaceCredentials(envelope: string, encodedKey = process.env.AIVANTA_CREDENTIALS_ENCRYPTION_KEY, associatedData?: string): WorkspaceCredentials {
-  if (!encodedKey) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_NOT_CONFIGURED");
-  const key = Buffer.from(encodedKey, "base64");
-  if (key.length !== KEY_BYTES) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_INVALID");
-  if (typeof envelope !== "string" || envelope.length > MAX_CREDENTIAL_BYTES * 2) throw new Error("WORKSPACE_CREDENTIAL_ENVELOPE_INVALID");
-  const [version, ivValue, tagValue, encryptedValue, extra] = envelope.split(".");
-  if (version !== "v1" || !ivValue || !tagValue || !encryptedValue || extra) throw new Error("WORKSPACE_CREDENTIAL_ENVELOPE_INVALID");
-  const iv = Buffer.from(ivValue, "base64url");
-  const tag = Buffer.from(tagValue, "base64url");
-  const ciphertext = Buffer.from(encryptedValue, "base64url");
-  if (iv.length !== 12 || tag.length !== 16 || ciphertext.length < 1 || ciphertext.length > MAX_CREDENTIAL_BYTES) throw new Error("WORKSPACE_CREDENTIAL_ENVELOPE_INVALID");
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  if (associatedData) decipher.setAAD(Buffer.from(associatedData, "utf8"));
-  decipher.setAuthTag(tag);
-  const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  let parsed: unknown;
-  try { parsed = JSON.parse(plaintext.toString("utf8")); } catch { throw new Error("WORKSPACE_CREDENTIALS_INVALID"); }
-  return validateCredentials(parsed);
+ if (!encodedKey) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_NOT_CONFIGURED");
+ const key = Buffer.from(encodedKey, "base64");
+ if (key.length !== KEY_BYTES) throw new Error("WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_INVALID");
+ if (typeof envelope !== "string" || envelope.length > MAX_CREDENTIAL_BYTES * 2) throw new Error("WORKSPACE_CREDENTIAL_ENVELOPE_INVALID");
+ const [version, ivValue, tagValue, encryptedValue, extra] = envelope.split(".");
+ if ((version !== "v1" && version !== "v2") || !ivValue || !tagValue || !encryptedValue || extra) throw new Error("WORKSPACE_CREDENTIAL_ENVELOPE_INVALID");
+ if (version === "v2" && (!associatedData || !associatedData.trim())) throw new Error("WORKSPACE_CREDENTIAL_ASSOCIATED_DATA_REQUIRED");
+ const iv = Buffer.from(ivValue, "base64url");
+ const tag = Buffer.from(tagValue, "base64url");
+ const ciphertext = Buffer.from(encryptedValue, "base64url");
+ if (iv.length !== 12 || tag.length !== 16 || ciphertext.length < 1 || ciphertext.length > MAX_CREDENTIAL_BYTES) throw new Error("WORKSPACE_CREDENTIAL_ENVELOPE_INVALID");
+ const decipher = createDecipheriv("aes-256-gcm", key, iv);
+ if (associatedData) decipher.setAAD(Buffer.from(associatedData, "utf8"));
+ decipher.setAuthTag(tag);
+ const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+ let parsed: unknown;
+ try { parsed = JSON.parse(plaintext.toString("utf8")); } catch { throw new Error("WORKSPACE_CREDENTIALS_INVALID"); }
+ return validateCredentials(parsed);
 }

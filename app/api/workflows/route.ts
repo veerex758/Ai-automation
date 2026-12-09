@@ -6,8 +6,9 @@ import { validateDefinition } from "@/lib/workflows/validate-definition.cjs";
 import { buildRegistrySteps } from "@/lib/workflows/build-registry-steps";
 import { validateRegisteredSteps } from "@/nodes/validate-steps";
 import type { RegisteredWorkflowStep } from "@/nodes/workflow-runner";
+import playbookDefinition from "@/lib/playbooks/definition.cjs";
 
-const allowedStatuses = new Set(["draft", "active", "paused", "archived"]);
+const { validatePlaybookDefinition } = playbookDefinition;
 
 function formatUpdatedAt(value: string): string {
   const elapsedSeconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
@@ -27,6 +28,7 @@ function presentWorkflow(row: {
   description: string;
   status: string;
   updated_at: string;
+  definition?: unknown;
 }) {
   return {
     id: row.id,
@@ -38,7 +40,15 @@ function presentWorkflow(row: {
     updated: formatUpdatedAt(row.updated_at),
     icon: "✳",
     tone: "lime",
+    isPlaybook: isPlaybookDefinition(row.definition),
   };
+}
+
+function isPlaybookDefinition(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = (value as Record<string, unknown>).playbook;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
+  return (candidate as Record<string, unknown>).schema === "rexnora.playbook";
 }
 
 export async function GET() {
@@ -58,7 +68,7 @@ export async function GET() {
     }
     const { data, error } = await supabase
       .from("workflows")
-      .select("id, name, description, status, updated_at")
+      .select("id, name, description, status, updated_at, definition")
       .eq("workspace_id", workspace.id)
       .order("updated_at", { ascending: false });
 
@@ -68,9 +78,9 @@ export async function GET() {
       workflows: (data ?? []).map(presentWorkflow),
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    console.error("Failed to load Aivanta workflows:", error);
+    console.error("Failed to load Rexnora workflows:", error);
     return NextResponse.json(
-      { error: "Could not load workflows. Check the Aivanta database configuration and try again." },
+      { error: "Could not load workflows. Check the Rexnora database configuration and try again." },
       { status: 500, headers: { "Cache-Control": "private, no-store" } },
     );
   }
@@ -122,9 +132,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const status = "status" in body && typeof body.status === "string" && allowedStatuses.has(body.status)
-      ? body.status
-      : "draft";
+    if ("status" in body && body.status !== "draft") {
+      return NextResponse.json(
+        { error: "New workflows must be saved as inactive drafts. Run a successful safe test and use the explicit reviewed activation step." },
+        { status: 422, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    const status = "draft" as const;
 
     const definitionResult = "definition" in body
       ? validateDefinition(body.definition)
@@ -161,6 +175,14 @@ export async function POST(request: NextRequest) {
       ...(Array.isArray(rawDefinition.edges) ? { edges: rawDefinition.edges } : {}),
     };
 
+    if (Object.prototype.hasOwnProperty.call(rawDefinition, "playbook") && status !== "draft") {
+      return NextResponse.json(
+        { error: "New Playbooks must be saved as inactive drafts. Activation is a separate reviewed operation." },
+        { status: 422, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+
+    let registryStepsForPlaybook: RegisteredWorkflowStep[] | null = null;
     if ("registrySteps" in body) {
       if (!Array.isArray(body.registrySteps) || body.registrySteps.length < 1 || body.registrySteps.length > 30) {
         return NextResponse.json({ error: "Registry workflows require between 1 and 30 steps." }, { status: 400 });
@@ -219,29 +241,29 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Canvas connections and registered execution steps do not match. Regenerate the draft before saving." }, { status: 422 });
       }
       Object.assign(definitionToSave, { format: "aivanta-registry-v1", steps: checked.steps });
+      registryStepsForPlaybook = checked.steps;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(rawDefinition, "playbook")) {
+      if (!registryStepsForPlaybook) return NextResponse.json({ error: "A Playbook requires a registered execution plan." }, { status: 422 });
+      const checkedPlaybook = validatePlaybookDefinition(rawDefinition.playbook, definitionToSave, registryStepsForPlaybook);
+      if (!checkedPlaybook.playbook) return NextResponse.json({ error: checkedPlaybook.error || "Playbook configuration is invalid." }, { status: 422 });
+      definitionToSave.playbook = checkedPlaybook.playbook;
     }
 
     const workspace = await getOrCreateDefaultWorkspace(supabase);
     if (!(await hasWorkspacePermission(supabase, workspace.id, user.id, "workflows.create"))) {
       return NextResponse.json({ error: "Workspace workflows.create permission required." }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
     }
-    if (status === "active" && !(await hasWorkspacePermission(supabase, workspace.id, user.id, "workflows.execute"))) {
-      return NextResponse.json({ error: "Workspace workflows.execute permission required to create an active workflow." }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
-    }
-    // The database guard intentionally allows workflow creation only with an
-    // empty definition. Persist the validated graph through the audited RPC so
-    // version history and audit events are written atomically with the definition.
-    const { data: createdWorkflow, error: createError } = await supabase
-      .from("workflows")
-      .insert({
-        workspace_id: workspace.id,
-        name,
-        description,
-        status,
-        created_by: user.id,
-      })
-      .select("id, name, description, status, updated_at")
-      .single();
+    // Create the workflow row and save its validated definition in one database
+    // transaction. Any insert, version-history or audit failure rolls back the row.
+    const { data: createdRows, error: createError } = await supabase.rpc("create_workflow_with_definition", {
+      p_workspace_id: workspace.id,
+      p_name: name,
+      p_description: description,
+      p_status: status,
+      p_definition: definitionToSave,
+    });
 
     if (createError?.code === "P0001" && createError.message === "AIVANTA_WORKFLOW_LIMIT_REACHED") {
       return NextResponse.json({ error: "Workspace active-workflow limit reached. Upgrade your plan to activate more workflows." }, { status: 402, headers: { "Cache-Control": "private, no-store" } });
@@ -252,41 +274,34 @@ export async function POST(request: NextRequest) {
     if (createError?.code === "P0001" && createError.message === "AIVANTA_SUBSCRIPTION_INACTIVE") {
       return NextResponse.json({ error: "This workspace subscription is inactive. Update billing before activating workflows." }, { status: 402, headers: { "Cache-Control": "private, no-store" } });
     }
+    if (createError?.code === "P0002") {
+      return NextResponse.json({ error: "Workflow not found or you do not have access to it." }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+    }
     if (createError) throw createError;
 
-    const { data: savedRows, error: saveError } = await supabase.rpc("save_workflow_definition", {
-      p_workflow_id: createdWorkflow.id,
-      p_definition: definitionToSave,
-    });
-    if (saveError) {
-      // Do not leave an empty orphan if the validated save fails. Scope cleanup
-      // to the row just created by this authenticated user in this workspace.
-      const { error: cleanupError } = await supabase
-        .from("workflows")
-        .delete()
-        .eq("id", createdWorkflow.id)
-        .eq("workspace_id", workspace.id)
-        .eq("created_by", user.id);
-      if (cleanupError) console.error("Failed to clean up an unsaved workflow draft:", cleanupError);
-      if (saveError.code === "P0002") {
-        return NextResponse.json({ error: "Workflow not found or you do not have access to it." }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
-      }
-      throw saveError;
-    }
-
-    const saved = Array.isArray(savedRows) ? savedRows[0] : savedRows;
-    if (!saved || saved.saved_workflow_id !== createdWorkflow.id) {
-      throw new Error("The database did not confirm that the workflow definition was saved.");
+    const created = Array.isArray(createdRows) ? createdRows[0] : createdRows;
+    if (!created || !created.workflow_id || typeof created.saved_version !== "number") {
+      throw new Error("The database did not confirm that the workflow and definition were saved atomically.");
     }
 
     return NextResponse.json(
-      { workflow: presentWorkflow(createdWorkflow), version: saved.saved_version },
+      {
+        workflow: presentWorkflow({
+          id: created.workflow_id,
+          name: created.workflow_name,
+          description: created.workflow_description,
+          status: created.workflow_status,
+          updated_at: created.workflow_updated_at,
+          definition: created.workflow_definition,
+        }),
+        version: created.saved_version,
+      },
       { status: 201, headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
-    console.error("Failed to create Aivanta workflow:", error);
+    console.error("Failed to create Rexnora workflow:", error);
     return NextResponse.json(
-      { error: "Could not save this workflow. Check the Aivanta database configuration and try again." },
+      { error: "Could not save this workflow. Check the Rexnora database configuration and try again." },
       { status: 500, headers: { "Cache-Control": "private, no-store" } },
     );
   }

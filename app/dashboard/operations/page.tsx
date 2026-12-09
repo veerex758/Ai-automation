@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useState} from "react";
 import Link from "next/link";
+import DashboardSidebar from "../dashboard-sidebar";
 import AlertSettings from "./alert-settings";
 import "./operations.css";
 type Ops={workspace_id:string;alerts:string[];queue:Record<string,number>;workers:Array<{worker_id:string;status:string;health:string;last_seen_at:string;last_error_code:string|null}>;dead_letters:Array<{id:string;error_code:string;attempts:number;failed_at:string;replayed_at:string|null}>;performance:{runs_24h:number;average_latency_ms:number|null;failed_runs_24h:number};provider_failures:Record<string,number>;integrations:Array<{provider:string;status:string;last_test_status:string;updated_at:string}>;recent_jobs:Array<{id:string;status:string;attempts:number;worker_id:string|null;last_error_code:string|null;created_at:string}>};
@@ -8,8 +9,8 @@ export default function OperationsPage(){
  const [data,setData]=useState<Ops|null>(null);const [error,setError]=useState("");const [loading,setLoading]=useState(true);
  const load=useCallback(async()=>{setLoading(true);setError("");try{const r=await fetch("/api/operations",{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load operations.");setData(d as Ops);}catch(e){setError(e instanceof Error?e.message:"Could not load operations.");}finally{setLoading(false);}},[]);
  useEffect(()=>{void load()},[load]);
- return <main className="operations-shell">
-  <header className="operations-header"><div><Link href="/dashboard">← Workspace</Link><p>PLATFORM CONTROL</p><h1>Operational monitoring</h1><span>Queue, worker, execution and integration health for this workspace.</span></div><button onClick={()=>void load()} disabled={loading}>↻ Refresh diagnostics</button></header>
+ return <div className="app-shell"><DashboardSidebar activePage="operations" /><section className="dashboard-main"><main className="operations-shell">
+  <header className="operations-header"><div><Link href="/dashboard">← Workspace</Link><p>PLATFORM CONTROL</p><h1>Operational monitoring</h1><span>Queue, worker, execution and integration health for this workspace.</span></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><Link className="operations-link-button" href="/dashboard/operations/providers">AI provider health ↗</Link><button onClick={()=>void load()} disabled={loading}>↻ Refresh diagnostics</button></div></header>
   {error&&<p className="operations-error" role="alert">{error}</p>}
   {loading&&!data?<p>Loading operational diagnostics…</p>:data&&<>
    {data.alerts.length>0&&<section className="operations-panel operations-alerts"><h2>Active alerts</h2>{data.alerts.map(alert=><p key={alert}>⚠ {alert}</p>)}</section>}
@@ -30,5 +31,5 @@ export default function OperationsPage(){
    <AlertSettings workspaceId={data.workspace_id} />
    <p className="operations-footnote">Diagnostics are read-only. Job replay, credential changes and provider actions are not triggered from this screen.</p>
   </>}
- </main>;
+ </main></section></div>;
 }

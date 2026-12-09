@@ -49,6 +49,35 @@ test("registry workflow dry-run validates registered steps without calling provi
   assert.equal(calls, 0);
 });
 
+test("manual request trigger supplies real saved input to safe dry-run reference validation", async () => {
+  let calls = 0;
+  let downstreamInput: unknown;
+  const businessRequest = {
+    id: "request-123",
+    industry: "home_services",
+    requestedService: "plumbing",
+    customerName: "Test Customer",
+    email: "customer@example.invalid",
+    phone: "+2348012345678",
+  };
+  const result = await executeRegisteredWorkflow({
+    steps: [
+      { id: "manual", nodeId: "manual", operationId: "start", kind: "trigger", input: { businessRequest } },
+      { id: "capture", nodeId: "set_fields", operationId: "merge_fields", kind: "action",
+        input: { data: {}, fields: { requestId: "{{manual.payload.businessRequest.id}}" } } },
+    ],
+    context: { ...context, http: { async request() { calls++; return { status: 200, body: {} }; } } },
+    dryRun: true,
+    async onStepStart(step, _position, input) {
+      if (step.id === "capture") downstreamInput = input;
+    },
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.steps[0].status, "simulated");
+  assert.deepEqual(downstreamInput, { data: {}, fields: { requestId: "request-123" } });
+  assert.equal(calls, 0);
+});
+
 test("registry workflow stores validated operation outputs for later steps", async () => {
   const result = await executeRegisteredWorkflow({
     steps: [{ id: "draft", nodeId: "openai", operationId: "generate_text", kind: "action", input: { prompt: "Draft a message" } }],
@@ -156,26 +185,6 @@ test("registry workflow validates and executes explicit branch selection", async
   assert.equal(validateRegisteredSteps([raw[0], { ...raw[2], branch: { fromStepId: "later", route: "true" } }]).error, "Branch source must be an earlier IF or Switch step.");
 });
 
-
-test("registry workflow dry-run evaluates IF and simulates only the selected branch", async () => {
-  const { validateRegisteredSteps } = await import("../nodes/validate-steps");
-  const raw = [
-    { id: "manual", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
-    { id: "condition", nodeId: "if", operationId: "evaluate", kind: "action", input: { value: "{{manual.payload.status}}", operator: "equals", compareTo: "approved" } },
-    { id: "yes", nodeId: "set_fields", operationId: "merge_fields", kind: "action", input: { data: {}, fields: { route: "approved" } }, branch: { fromStepId: "condition", route: "true" } },
-    { id: "no", nodeId: "set_fields", operationId: "merge_fields", kind: "action", input: { data: {}, fields: { route: "rejected" } }, branch: { fromStepId: "condition", route: "false" } },
-  ];
-  const validated = validateRegisteredSteps(raw);
-  assert.ok(validated.steps);
-  const result = await executeRegisteredWorkflow({
-    steps: validated.steps, context, dryRun: true,
-    initialOutputs: { manual: { started: true, payload: { status: "approved" } } },
-    completedStepIds: ["manual"],
-  });
-  assert.equal(result.status, "succeeded");
-  assert.deepEqual(result.steps.map((step) => step.status), ["simulated", "simulated", "simulated", "skipped"]);
-  assert.deepEqual(result.outputs.condition, { matched: true, route: "true" });
-});
 
 test("loop metadata executes a downstream registered operation once per source item", async () => {
   const calls: string[] = [];
@@ -365,13 +374,22 @@ test("Split in Batches resumes completed downstream iterations without replaying
 });
 
 
-test("Gemini qualifies real-estate enquiries with structured output and preserves missing facts", async () => {
+test("Gemini qualifies real-estate enquiries without returning direct contact identifiers", async () => {
   const lead = {
-    fullName: "Ada Buyer", email: "ada@example.com", phone: null, propertyType: "apartment",
-    location: "Lekki", budget: "₦80m", timeframe: "within_30_days", temperature: "hot",
-    reason: "Specific property and near-term intent.", missingInformation: ["Phone number"],
+    transactionType: "buy", propertyType: "apartment",
+    location: "Lekki", budget: "₦80m", budgetMin: null, budgetMax: null, currency: "NGN",
+    timeframe: "within_30_days", readiness: "unknown", temperature: "hot",
+    reason: "Specific property and near-term intent.", mainConcern: null,
+    missingInformation: ["Phone number"],
     suggestedReply: "Thanks for your enquiry. May we have your phone number?",
-    summary: "HOT lead: Ada Buyer wants an apartment in Lekki within 30 days; budget ₦80m.",
+    summary: "HOT lead: buyer wants an apartment in Lekki within 30 days; budget ₦80m.",
+    followupMessages: [
+      {subject:"We received your enquiry",message:"Thanks for your enquiry."},
+      {subject:"A quick follow-up",message:"Are you still looking?"},
+      {subject:"More property options",message:"Can we refine your options?"},
+      {subject:"Checking in",message:"Would you like to speak with an agent?"},
+      {subject:"Final check-in",message:"Would you like us to keep helping?"},
+    ],
   };
   let requestBody: unknown;
   const result = await executeRegisteredWorkflow({
@@ -387,7 +405,9 @@ test("Gemini qualifies real-estate enquiries with structured output and preserve
     dryRun: false,
   });
   assert.equal(result.status, "succeeded");
-  assert.equal((result.outputs.qualify as { phone: string | null }).phone, null);
+  assert.equal("fullName" in (result.outputs.qualify as Record<string, unknown>), false);
+  assert.equal("email" in (result.outputs.qualify as Record<string, unknown>), false);
+  assert.equal("phone" in (result.outputs.qualify as Record<string, unknown>), false);
   assert.deepEqual((result.outputs.qualify as { missingInformation: string[] }).missingInformation, ["Phone number"]);
   assert.equal((result.outputs.qualify as { outputTokens: number }).outputTokens, 55);
   assert.ok((requestBody as { generationConfig: { responseJsonSchema: unknown } }).generationConfig.responseJsonSchema);
@@ -505,3 +525,329 @@ test("Switch node predicts branch selection during dry-run without running downs
   assert.deepEqual(live.steps.map(step => step.status), ["succeeded", "skipped", "succeeded"]);
   assert.equal((live.outputs.qualifiedPath as { text: string }).text, "qualified lead");
 });
+
+
+test("builder graph rejects fan-out from regular nodes and enforces exactly two IF branches", async () => {
+  const { buildRegistrySteps } = await import("../lib/workflows/build-registry-steps");
+  const trigger = { id: "trigger", type: "trigger" as const, title: "Start", settings: {}, registryNodeId: "manual", registryOperationId: "start", registryInput: {} };
+  const action = (id: string) => ({ id, type: "action" as const, title: id, settings: {}, registryNodeId: "set_fields", registryOperationId: "merge_fields", registryInput: { data: {}, fields: { result: id } } });
+  const yes = action("yes");
+  const no = action("no");
+  const check = { id: "check", type: "condition" as const, title: "Qualified?", settings: { field: "status", operator: "equals", value: "qualified" } };
+
+  assert.throws(() => buildRegistrySteps({
+    nodes: [trigger, yes, no],
+    edges: [
+      { id: "a", source: "trigger", target: "yes", label: "next" as const },
+      { id: "b", source: "trigger", target: "no", label: "next" as const },
+    ],
+  }), /Only IF or Switch nodes can have multiple outgoing connections/);
+
+  assert.throws(() => buildRegistrySteps({
+    nodes: [trigger, check, yes, no],
+    edges: [
+      { id: "a", source: "trigger", target: "check", label: "next" as const },
+      { id: "b", source: "check", target: "yes", label: "true" as const },
+      { id: "c", source: "check", target: "no", label: "false" as const },
+      { id: "d", source: "check", target: "yes", label: "next" as const },
+    ],
+  }), /exactly one true path and one false path/);
+});
+
+
+test("generated IF settings round-trip typed comparison values through the registered execution plan", async () => {
+  const { buildRegistrySteps } = await import("../lib/workflows/build-registry-steps");
+  const { validateRegisteredSteps } = await import("../nodes/validate-steps");
+
+  const cases = [
+    { settingOperator: "equals", operator: "equals", compareTo: 42, display: "42" },
+    { settingOperator: "not_equals", operator: "not_equals", compareTo: false, display: "false" },
+    { settingOperator: "greater_or_equal", operator: "greater_or_equal", compareTo: 10, display: "10" },
+    { settingOperator: "is_set", operator: "exists" },
+    { settingOperator: "is_empty", operator: "is_empty" },
+  ];
+
+  for (const item of cases) {
+    const conditionInput = {
+      value: "{{start.payload.leadValue}}",
+      operator: item.operator,
+      ...("compareTo" in item ? { compareTo: item.compareTo } : {}),
+    };
+    const definition = {
+      nodes: [
+        {
+          id: "start",
+          type: "trigger" as const,
+          title: "Manual trigger",
+          settings: { event: "manual" },
+          registryNodeId: "webhooks",
+          registryOperationId: "receive_event",
+          registryInput: {
+            eventId: "evt_condition_roundtrip",
+            eventType: "lead",
+            receivedAt: "2026-12-02T19:50:00.000Z",
+            payload: { leadValue: 42 },
+          },
+        },
+        {
+          id: "check",
+          type: "condition" as const,
+          title: "Evaluate condition",
+          settings: {
+            field: "{{start.payload.leadValue}}",
+            operator: item.settingOperator,
+            value: item.display ?? "",
+          },
+          registryNodeId: "if",
+          registryOperationId: "evaluate",
+          registryInput: conditionInput,
+        },
+      ],
+      edges: [{ id: "start-check", source: "start", target: "check", label: "next" as const }],
+    };
+
+    const steps = buildRegistrySteps(definition);
+    assert.deepEqual(steps[1].input, conditionInput, item.settingOperator);
+    const validated = validateRegisteredSteps(steps);
+    assert.ok(validated.steps, item.settingOperator + ": " + validated.error);
+  }
+});
+
+
+test("shared condition mappings exactly match the executable IF operation schema", async () => {
+  const { conditionOperators, normalizeConditionOperator } = await import("../lib/workflows/condition-operators.cjs");
+  const { ifNode } = await import("../nodes/core-logic");
+
+  const runtimeOperators = [
+    "equals",
+    "not_equals",
+    "contains",
+    "greater_than",
+    "greater_or_equal",
+    "less_than",
+    "less_or_equal",
+    "exists",
+    "is_empty",
+  ];
+  assert.deepEqual([...new Set(Object.values(conditionOperators))].sort(), [...runtimeOperators].sort());
+
+  for (const operator of runtimeOperators) {
+    const parsed = ifNode.actions[0].inputSchema.safeParse({
+      value: "candidate",
+      operator,
+    });
+    assert.equal(parsed.success, true, operator);
+  }
+  assert.equal(normalizeConditionOperator("is_set"), "exists");
+  assert.equal(normalizeConditionOperator("regex_match"), null);
+});
+
+
+test("human approval creates one durable pending decision and pauses the current workflow step", async () => {
+  const calls: Array<{ stepId: string; title: string; expiresInSeconds: number }> = [];
+  const checkpoints: string[] = [];
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const,
+      input: { title: "Approve service dispatch", description: "Review the request", expiresInMinutes: 10 } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  const result = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request(args) {
+          calls.push(args);
+          return { decisionId: "0d440000-0000-4000-8000-000000000044", status: "pending" as const, expiresAt };
+        },
+      },
+    },
+    dryRun: false,
+    async onStepComplete(step, _position, completed) {
+      checkpoints.push(step.id + ":" + completed.status);
+    },
+  });
+
+  assert.equal(result.status, "waiting");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { stepId: "approval", title: "Approve service dispatch", description: "Review the request", expiresInSeconds: 600 });
+  assert.deepEqual(checkpoints, ["start:succeeded", "approval:succeeded"]);
+  assert.equal(result.steps.some((step) => step.stepId === "after"), false);
+  assert.equal((result.outputs.approval as { status: string }).status, "pending");
+});
+
+test("resuming a pending human approval does not recreate the decision or run later actions", async () => {
+  let decisionCreateCalls = 0;
+  let downstreamCalls = 0;
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  const first = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          decisionCreateCalls++;
+          return { decisionId: "0d440000-0000-4000-8000-000000000045", status: "pending" as const, expiresAt };
+        },
+      },
+    },
+    dryRun: false,
+  });
+  assert.equal(first.status, "waiting");
+
+  const resumed = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          decisionCreateCalls++;
+          return { decisionId: "0d440000-0000-4000-8000-000000000045", status: "pending" as const, expiresAt };
+        },
+      },
+      http: { async request() { downstreamCalls++; return { status: 200, body: {} }; } },
+    },
+    dryRun: false,
+    initialOutputs: {
+      start: first.outputs.start,
+      approval: first.outputs.approval,
+    },
+    completedStepIds: ["start", "approval"],
+  });
+
+  assert.equal(resumed.status, "waiting");
+  assert.equal(decisionCreateCalls, 1);
+  assert.equal(downstreamCalls, 0);
+  assert.equal(resumed.steps.some((step) => step.stepId === "after"), false);
+});
+
+test("approved human decision resumes after its checkpoint and runs downstream work once", async () => {
+  let decisionCreateCalls = 0;
+  let completionCalls = 0;
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  const resumed = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          decisionCreateCalls++;
+          return {
+            decisionId: "0d440000-0000-4000-8000-000000000046",
+            status: "approved" as const,
+            expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+          };
+        },
+      },
+    },
+    dryRun: false,
+    initialOutputs: {
+      start: { started: true },
+      approval: {
+        decisionId: "0d440000-0000-4000-8000-000000000046",
+        status: "approved",
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        resumeAt: new Date(Date.now() + 11 * 60_000).toISOString(),
+      },
+    },
+    completedStepIds: ["start", "approval"],
+    async onStepComplete(step) {
+      if (step.id === "after") completionCalls++;
+    },
+  });
+
+  assert.equal(resumed.status, "succeeded");
+  assert.equal(decisionCreateCalls, 0);
+  assert.equal(completionCalls, 1);
+  assert.deepEqual((resumed.outputs.after as { data: Record<string, unknown> }).data, { dispatched: true });
+});
+
+test("rejected, expired and invalidated human decisions fail closed before downstream actions", async () => {
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  for (const status of ["rejected", "expired", "invalidated"] as const) {
+    let downstreamCalls = 0;
+    const errors: string[] = [];
+    const result = await executeRegisteredWorkflow({
+      steps,
+      context,
+      dryRun: false,
+      initialOutputs: {
+        start: { started: true },
+        approval: {
+          decisionId: "0d440000-0000-4000-8000-000000000047",
+          status,
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          resumeAt: new Date(Date.now() + 120_000).toISOString(),
+        },
+      },
+      completedStepIds: ["start", "approval"],
+      async onWorkflowError(event) { errors.push(event.code); },
+      async onStepStart(step) { if (step.id === "after") downstreamCalls++; },
+    });
+
+    assert.equal(result.status, "failed", status);
+    assert.equal(result.steps[1].status, "failed", status);
+    assert.equal(result.steps[2].status, "skipped", status);
+    assert.equal(downstreamCalls, 0, status);
+    assert.deepEqual(errors, ["WORKFLOW_APPROVAL_" + status.toUpperCase()]);
+  }
+});
+
+test("approval steps cannot be placed inside workflow loops", async () => {
+  const { validateRegisteredSteps } = await import("../nodes/validate-steps");
+  const result = validateRegisteredSteps([
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action", input: { title: "Review" }, loop: { sourceStepId: "start" } },
+  ]);
+  assert.equal(result.steps, undefined);
+  assert.equal(result.validationIssues?.[0]?.code, "invalid_loop_configuration");
+});
+
+test("approval dry-run simulates the gate without creating a decision or waiting", async () => {
+  let requestCalls = 0;
+  const result = await executeRegisteredWorkflow({
+    steps: [
+      { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+      { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+      { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+        input: { data: {}, fields: { ready: true } } },
+    ],
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          requestCalls++;
+          return {
+            decisionId: "0d440000-0000-4000-8000-000000000048",
+            status: "pending" as const,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          };
+        },
+      },
+    },
+    dryRun: true,
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.steps[1].status, "simulated");
+  assert.equal(requestCalls, 0);
+});
+

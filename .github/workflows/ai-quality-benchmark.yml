@@ -1,0 +1,152 @@
+name: AI provider quality benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Provider to benchmark (one provider per run)
+        type: choice
+        required: true
+        default: gemini
+        options:
+          - gemini
+          - groq
+          - cloudflare
+      task:
+        description: Task-specific qualification dataset
+        type: choice
+        required: true
+        default: workflow_generation
+        options:
+          - workflow_generation
+          - workflow_schema_repair
+          - workflow_debugging
+          - lead_qualification
+          - email_drafting
+          - data_extraction
+          - summarization
+          - agent_tool_calling
+      model:
+        description: Optional model override (leave empty for configured model)
+        type: string
+        required: false
+        default: ''
+      recovery_probes:
+        description: Controlled transient-failure recovery probes
+        type: choice
+        required: true
+        default: '4'
+        options:
+          - '3'
+          - '4'
+          - '5'
+          - '6'
+          - '7'
+          - '8'
+          - '9'
+          - '10'
+      persist_qualification:
+        description: Persist qualification in staging Supabase (otherwise dry-run)
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-quality-benchmark-${{ inputs.provider }}-${{ inputs.task }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Benchmark ${{ inputs.provider }} / ${{ inputs.task }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Restrict benchmark execution to the configured staging branch
+        env:
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/integration/saas-core-stage3-realestate-20261123" ]]; then
+            echo "AI provider benchmarks may run only against the configured staging branch."
+            exit 1
+          fi
+
+      - name: Check selected provider credentials
+        env:
+          BENCH_PROVIDER: ${{ inputs.provider }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PERSIST_QUALIFICATION: ${{ inputs.persist_qualification }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          AI_QUALITY_PRICING_JSON: ${{ secrets.AI_QUALITY_PRICING_JSON }}
+        run: |
+          set -euo pipefail
+          case "$BENCH_PROVIDER" in
+            gemini) test -n "$GEMINI_API_KEY" || { echo "GEMINI_API_KEY secret is missing."; exit 1; } ;;
+            groq) test -n "$GROQ_API_KEY" || { echo "GROQ_API_KEY secret is missing."; exit 1; } ;;
+            cloudflare)
+              test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "CLOUDFLARE_ACCOUNT_ID secret is missing."; exit 1; }
+              test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_API_TOKEN secret is missing."; exit 1; }
+              ;;
+            *) echo "Unsupported provider."; exit 1 ;;
+          esac
+          if [[ "$PERSIST_QUALIFICATION" == "true" ]]; then
+            test -n "$SUPABASE_URL" || { echo "SUPABASE_URL secret is required to persist qualification."; exit 1; }
+            test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "SUPABASE_SERVICE_ROLE_KEY secret is required to persist qualification."; exit 1; }
+            test -n "$AI_QUALITY_PRICING_JSON" || { echo "AI_QUALITY_PRICING_JSON is required to qualify cost-per-success."; exit 1; }
+          fi
+
+      - name: Check out staging source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run isolated provider benchmark
+        env:
+          BENCH_PROVIDER: ${{ inputs.provider }}
+          BENCH_TASK: ${{ inputs.task }}
+          BENCH_MODEL: ${{ inputs.model }}
+          BENCH_PROBES: ${{ inputs.recovery_probes }}
+          PERSIST_QUALIFICATION: ${{ inputs.persist_qualification }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AI_QUALITY_PRICING_JSON: ${{ secrets.AI_QUALITY_PRICING_JSON }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          args=( "--provider=$BENCH_PROVIDER" "--task=$BENCH_TASK" "--recovery-probes=$BENCH_PROBES" )
+          if [[ -n "$BENCH_MODEL" ]]; then
+            args+=( "--model=$BENCH_MODEL" )
+          fi
+          if [[ "$PERSIST_QUALIFICATION" != "true" ]]; then
+            args+=( "--dry-run=true" )
+          fi
+          node_modules/.bin/tsx scripts/run-ai-quality-benchmark.ts "${args[@]}" | tee ai-quality-benchmark-result.json
+
+      - name: Upload benchmark result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-quality-${{ inputs.provider }}-${{ inputs.task }}-${{ github.run_id }}
+          path: ai-quality-benchmark-result.json
+          if-no-files-found: ignore
+          retention-days: 14

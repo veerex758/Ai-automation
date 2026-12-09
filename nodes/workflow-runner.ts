@@ -7,6 +7,8 @@ export type RegisteredWorkflowStep = {
   operationId: string;
   kind: "trigger" | "action";
   input: unknown;
+  /** Metadata-only ID of a connection owned by this workflow's workspace. */
+  connectionId?: string;
   branch?: { fromStepId: string; route: string };
   /** OR across paths; predicates inside each path are ANDed. */
   branchPaths?: Array<Array<{ fromStepId: string; route: string }>>;
@@ -89,7 +91,28 @@ export async function executeRegisteredWorkflow(args: {
     seen.add(step.id);
     if (completedStepIds.has(step.id)) {
       if (Array.isArray(outputs[step.id])) loopOutputs.set(step.id, outputs[step.id] as unknown[]);
-      results.push({ stepId: step.id, status: args.dryRun ? "simulated" : "succeeded", output: outputs[step.id] });
+      if (step.nodeId === "approval" && step.operationId === "request") {
+        const decision = outputs[step.id] && typeof outputs[step.id] === "object" && !Array.isArray(outputs[step.id])
+          ? outputs[step.id] as Record<string, unknown> : {};
+        const status = decision.status;
+        if (status === "pending") {
+          const storedResumeAt = typeof decision.resumeAt === "string" ? Date.parse(decision.resumeAt) : NaN;
+          const resumeAt = new Date(Number.isFinite(storedResumeAt) && storedResumeAt > Date.now()
+            ? storedResumeAt : Date.now() + 60_000).toISOString();
+          results.push({ stepId: step.id, status: "succeeded", output: outputs[step.id] });
+          return { status: "waiting", steps: results, outputs, resumeAt };
+        }
+        if (status !== "approved") {
+          const code = status === "rejected" ? "WORKFLOW_APPROVAL_REJECTED"
+            : status === "expired" ? "WORKFLOW_APPROVAL_EXPIRED"
+              : "WORKFLOW_APPROVAL_INVALIDATED";
+          results.push({ stepId: step.id, status: "failed", output: outputs[step.id], error: code });
+          for (const remaining of args.steps.slice(results.length)) results.push({ stepId: remaining.id, status: "skipped", error: "PREVIOUS_STEP_FAILED" });
+          try { await args.onWorkflowError?.({ code, message: code, stepId: step.id }); } catch { /* preserve fail-closed execution state */ }
+          return { status: "failed", steps: results, outputs };
+        }
+      }
+      results.push({ stepId: step.id, status: "succeeded", output: outputs[step.id] });
       continue;
     }
     const branchPaths = step.branchPaths ?? (step.branch ? [[step.branch]] : undefined);
@@ -124,10 +147,12 @@ export async function executeRegisteredWorkflow(args: {
         const position = ++checkpointPosition;
         await args.onStepStart?.(checkpointStep, position, validatedInput);
         if (args.dryRun) {
-          // IF and Switch are deterministic, side-effect-free operations. Evaluate
-          // them during validation so dry-runs prove the selected branch without
-          // invoking external providers.
-          if ((step.nodeId === "if" && step.operationId === "evaluate") || (step.nodeId === "switch" && step.operationId === "select_route")) {
+          // Manual trigger input is inert data, so evaluate it in dry-run to
+          // validate downstream references against the saved request. Switch /
+          // Route is also deterministic; provider and other action code is never called.
+          if ((step.kind === "trigger" && step.nodeId === "manual" && step.operationId === "start") ||
+              (step.nodeId === "switch" && step.operationId === "select_route") ||
+              (step.nodeId === "if" && step.operationId === "evaluate")) {
             const output = operation.outputSchema.parse(await operation.run({ ...args.context, previousOutputs: localOutputs }, validatedInput));
             await args.onStepComplete?.(checkpointStep, position, { stepId: checkpointStep.id, status: "simulated", output });
             return { simulated: true as const, output };
@@ -136,7 +161,20 @@ export async function executeRegisteredWorkflow(args: {
           return { simulated: true as const };
         }
         await args.context.authorizeOperation?.({ nodeId: step.nodeId, operationId: step.operationId, kind: step.kind });
-        const output = await operation.run({ ...args.context, previousOutputs: localOutputs }, validatedInput);
+// Credentials are looked up immediately before each operation so two
+        // nodes using the same provider may safely select different accounts.
+        await args.context.resolveStepCredentials?.({
+          nodeId: step.nodeId,
+          operationId: step.operationId,
+          kind: step.kind,
+          ...(step.connectionId ? { connectionId: step.connectionId } : {}),
+        });
+        const output = await operation.run({
+          ...args.context,
+          previousOutputs: localOutputs,
+          workflowStepId: checkpointStep.id,
+          idempotencyKey: args.context.getIdempotencyKey?.(checkpointStep.id),
+        }, validatedInput);
         const parsed = operation.outputSchema.parse(output);
         await args.onStepComplete?.(checkpointStep, position, { stepId: checkpointStep.id, status: "succeeded", output: parsed });
         return { simulated: false as const, output: parsed };
@@ -186,6 +224,21 @@ export async function executeRegisteredWorkflow(args: {
       results.push({ stepId: step.id, status: "succeeded", output: outputs[step.id] });
       if (step.nodeId === "wait" && step.operationId === "delay" && once.output && typeof once.output === "object" && typeof (once.output as Record<string, unknown>).resumeAt === "string") {
         return { status: "waiting", steps: results, outputs, resumeAt: (once.output as Record<string, unknown>).resumeAt as string };
+      }
+      if (step.nodeId === "approval" && step.operationId === "request" && once.output && typeof once.output === "object") {
+        const status = (once.output as Record<string, unknown>).status;
+        if (status === "pending") {
+          return { status: "waiting", steps: results, outputs, resumeAt: (once.output as Record<string, unknown>).resumeAt as string };
+        }
+        if (status !== "approved") {
+          const code = status === "rejected" ? "WORKFLOW_APPROVAL_REJECTED"
+            : status === "expired" ? "WORKFLOW_APPROVAL_EXPIRED"
+              : "WORKFLOW_APPROVAL_INVALIDATED";
+          results[results.length - 1] = { stepId: step.id, status: "failed", output: once.output, error: code };
+          for (const remaining of args.steps.slice(results.length)) results.push({ stepId: remaining.id, status: "skipped", error: "PREVIOUS_STEP_FAILED" });
+          try { await args.onWorkflowError?.({ code, message: code, stepId: step.id }); } catch { /* preserve fail-closed execution state */ }
+          return { status: "failed", steps: results, outputs };
+        }
       }
     } catch (error) {
       const code = error instanceof Error ? error.message : "NODE_EXECUTION_FAILED";
