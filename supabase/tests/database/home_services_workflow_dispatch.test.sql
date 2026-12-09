@@ -123,7 +123,7 @@ select ok(
  'dispatcher is security-definer with an empty search path'
 );
 select throws_ok(
- $q$select public.dispatch_home_services_request_workflow(
+ $q$test$select public.dispatch_home_services_request_workflow(
   'bb220000-0000-4000-8000-000000000202','aa110000-0000-4000-8000-000000000401',
   (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),1,'bb220000-0000-4000-8000-000000000002',
   'cross-workspace-key',5,'dry_run'
@@ -222,7 +222,7 @@ select throws_ok(
   'home-service-request-live-before-activation',
   1,
   'live'
- )$,
+ )$test$,
  '22023',
  'Workflow is not eligible for this execution mode or its version changed',
  'live dispatch is rejected while the workflow remains a draft'
