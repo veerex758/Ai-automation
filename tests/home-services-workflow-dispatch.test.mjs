@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dispatch/route.ts", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
+const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
 const dashboard = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
 
@@ -99,4 +100,10 @@ test("Home Services quick-start creates a safe inactive approval-first workflow 
 test("business request payload preserves optional prompt fields as empty strings", () => {
   assert.match(migration, /'serviceArea', coalesce\(request_row\.service_area, ''\)/);
   assert.match(migration, /'requestSummary', coalesce\(request_row\.request_summary, ''\)/);
+});
+
+test("manual request payload is available to both dry-run and live workflow simulation", () => {
+  assert.match(worker, /steps\[0\]\?\.nodeId === "manual"/);
+  assert.match(worker, /Dry-run still simulates every operation/);
+  assert.match(worker, /job\.payload\.input as Record<string, unknown>/);
 });
