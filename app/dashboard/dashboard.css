@@ -89,7 +89,7 @@
 .quick-start-heading h2 span{color:#8caf5d}
 .quick-start-heading p{font-size:11px;color:#849087;margin:0}
 .template-count{font-size:9px;color:#687a68;border:1px solid #e5ebe0;border-radius:6px;background:#fff;padding:7px 9px;white-space:nowrap}
-.quick-start-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+.quick-start-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
 .quick-template-card{display:flex;flex-direction:column;align-items:flex-start;min-width:0;border:1px solid #e8ece5;border-radius:10px;padding:15px;background:#fff;transition:border-color .18s,transform .18s}
 .quick-template-card:hover{border-color:#cbd9bf;transform:translateY(-2px)}
 .quick-template-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;font-size:17px;margin-bottom:13px}
