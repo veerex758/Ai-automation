@@ -1,42 +1,58 @@
-name: Authenticated workflow lifecycle E2E
+name: Rexnora authenticated staging Playwright E2E
 
 on:
   push:
     branches:
-      - feature/rexnora-playwright-e2e-20261209
+      - integration/saas-core-stage3-realestate-20261123
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: rexnora-staging-playwright-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: rexnora-staging-playwright-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  workflow-lifecycle:
+  staging-playwright:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment: staging
     steps:
-      - name: Verify staging E2E URL is configured
+      - name: Verify staging E2E configuration
         env:
           AIVANTA_E2E_BASE_URL: ${{ vars.AIVANTA_E2E_BASE_URL }}
+          AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
+          AIVANTA_E2E_PASSWORD: ${{ secrets.AIVANTA_E2E_PASSWORD }}
         run: |
           if [ -z "$AIVANTA_E2E_BASE_URL" ]; then
-            echo "::error::Set AIVANTA_E2E_BASE_URL as a repository or staging-environment Actions variable."
+            echo "::error::Set AIVANTA_E2E_BASE_URL in the staging Actions environment."
             exit 1
           fi
-          case "$AIVANTA_E2E_BASE_URL" in
-            https://*) ;;
-            *) echo "::error::AIVANTA_E2E_BASE_URL must be an HTTPS staging URL."; exit 1 ;;
-          esac
+          if [ -z "$AIVANTA_E2E_EMAIL" ] || [ -z "$AIVANTA_E2E_PASSWORD" ]; then
+            echo "::error::Set the dedicated staging AIVANTA_E2E_EMAIL and AIVANTA_E2E_PASSWORD secrets."
+            exit 1
+          fi
+          node --input-type=module <<'NODE'
+          const target = new URL(process.env.AIVANTA_E2E_BASE_URL);
+          const host = target.hostname.toLowerCase();
+          const branchPreview = host.endsWith(".vercel.app")
+            && host.includes("-git-")
+            && !host.includes("-git-main-");
+          const namedStaging = /(^|[.-])(staging|preview)([.-]|$)/.test(host);
+          if (target.protocol !== "https:" || target.username || target.password || (!branchPreview && !namedStaging)) {
+            throw new Error("Refusing Playwright execution: AIVANTA_E2E_BASE_URL must be an HTTPS non-production staging/branch-preview URL.");
+          }
+          console.log("Staging E2E configuration is present and target is non-production.");
+          NODE
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
-      - run: npx playwright install --with-deps chromium
+      - name: Install project dependencies
+        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
       - name: Request short-lived Vercel Trusted Sources token
         id: vercel-oidc
         uses: actions/github-script@v7
@@ -60,17 +76,17 @@ jobs:
           });
           const location = response.headers.get("location");
           if (location && new URL(location, target).hostname.endsWith("vercel.com")) {
-            throw new Error("Vercel Deployment Protection rejected GitHub Actions. Add this repository/branch as a GitHub Actions Trusted Source for the Preview environment.");
+            throw new Error("Vercel Deployment Protection rejected GitHub Actions. Add the canonical staging branch as a GitHub Actions Trusted Source for Preview.");
           }
           if (response.status === 401 || response.status === 403) {
-            throw new Error(`Vercel Deployment Protection rejected the GitHub Actions identity (HTTP ${response.status}). Check the Trusted Sources repository, branch, audience, and Preview rule.`);
+            throw new Error(`Vercel Deployment Protection rejected the GitHub Actions identity (HTTP ${response.status}). Check Trusted Sources repository, branch, audience, and Preview rule.`);
           }
           if (response.status >= 500) {
             throw new Error(`Staging preflight returned HTTP ${response.status}; check the staging deployment before browser tests.`);
           }
           console.log(`Staging preflight passed with HTTP ${response.status}.`);
           NODE
-      - name: Verify authenticated draft lifecycle without live provider actions
+      - name: Run authenticated staging Playwright suite
         env:
           AIVANTA_E2E_BASE_URL: ${{ vars.AIVANTA_E2E_BASE_URL }}
           AIVANTA_E2E_EMAIL: ${{ secrets.AIVANTA_E2E_EMAIL }}
@@ -89,7 +105,7 @@ jobs:
         if: failure() && steps.sanitize.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: workflow-lifecycle-e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: rexnora-staging-playwright-failure-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/
           if-no-files-found: error
           retention-days: 7
