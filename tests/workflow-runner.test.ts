@@ -612,3 +612,213 @@ test("shared condition mappings exactly match the executable IF operation schema
   assert.equal(normalizeConditionOperator("is_set"), "exists");
   assert.equal(normalizeConditionOperator("regex_match"), null);
 });
+
+
+test("human approval creates one durable pending decision and pauses the current workflow step", async () => {
+  const calls: Array<{ stepId: string; title: string; expiresInSeconds: number }> = [];
+  const checkpoints: string[] = [];
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const,
+      input: { title: "Approve service dispatch", description: "Review the request", expiresInMinutes: 10 } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  const result = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request(args) {
+          calls.push(args);
+          return { decisionId: "0d440000-0000-4000-8000-000000000044", status: "pending" as const, expiresAt };
+        },
+      },
+    },
+    dryRun: false,
+    async onStepComplete(step, _position, completed) {
+      checkpoints.push(step.id + ":" + completed.status);
+    },
+  });
+
+  assert.equal(result.status, "waiting");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { stepId: "approval", title: "Approve service dispatch", description: "Review the request", expiresInSeconds: 600 });
+  assert.deepEqual(checkpoints, ["start:succeeded", "approval:succeeded"]);
+  assert.equal(result.steps.some((step) => step.stepId === "after"), false);
+  assert.equal((result.outputs.approval as { status: string }).status, "pending");
+});
+
+test("resuming a pending human approval does not recreate the decision or run later actions", async () => {
+  let decisionCreateCalls = 0;
+  let downstreamCalls = 0;
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  const first = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          decisionCreateCalls++;
+          return { decisionId: "0d440000-0000-4000-8000-000000000045", status: "pending" as const, expiresAt };
+        },
+      },
+    },
+    dryRun: false,
+  });
+  assert.equal(first.status, "waiting");
+
+  const resumed = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          decisionCreateCalls++;
+          return { decisionId: "0d440000-0000-4000-8000-000000000045", status: "pending" as const, expiresAt };
+        },
+      },
+      http: { async request() { downstreamCalls++; return { status: 200, body: {} }; } },
+    },
+    dryRun: false,
+    initialOutputs: {
+      start: first.outputs.start,
+      approval: first.outputs.approval,
+    },
+    completedStepIds: ["start", "approval"],
+  });
+
+  assert.equal(resumed.status, "waiting");
+  assert.equal(decisionCreateCalls, 1);
+  assert.equal(downstreamCalls, 0);
+  assert.equal(resumed.steps.some((step) => step.stepId === "after"), false);
+});
+
+test("approved human decision resumes after its checkpoint and runs downstream work once", async () => {
+  let decisionCreateCalls = 0;
+  let completionCalls = 0;
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  const resumed = await executeRegisteredWorkflow({
+    steps,
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          decisionCreateCalls++;
+          return {
+            decisionId: "0d440000-0000-4000-8000-000000000046",
+            status: "approved" as const,
+            expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+          };
+        },
+      },
+    },
+    dryRun: false,
+    initialOutputs: {
+      start: { started: true },
+      approval: {
+        decisionId: "0d440000-0000-4000-8000-000000000046",
+        status: "approved",
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        resumeAt: new Date(Date.now() + 11 * 60_000).toISOString(),
+      },
+    },
+    completedStepIds: ["start", "approval"],
+    async onStepComplete(step) {
+      if (step.id === "after") completionCalls++;
+    },
+  });
+
+  assert.equal(resumed.status, "succeeded");
+  assert.equal(decisionCreateCalls, 0);
+  assert.equal(completionCalls, 1);
+  assert.deepEqual((resumed.outputs.after as { data: Record<string, unknown> }).data, { dispatched: true });
+});
+
+test("rejected, expired and invalidated human decisions fail closed before downstream actions", async () => {
+  const steps = [
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+    { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+      input: { data: {}, fields: { dispatched: true } } },
+  ];
+  for (const status of ["rejected", "expired", "invalidated"] as const) {
+    let downstreamCalls = 0;
+    const errors: string[] = [];
+    const result = await executeRegisteredWorkflow({
+      steps,
+      context,
+      dryRun: false,
+      initialOutputs: {
+        start: { started: true },
+        approval: {
+          decisionId: "0d440000-0000-4000-8000-000000000047",
+          status,
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          resumeAt: new Date(Date.now() + 120_000).toISOString(),
+        },
+      },
+      completedStepIds: ["start", "approval"],
+      async onWorkflowError(event) { errors.push(event.code); },
+      async onStepStart(step) { if (step.id === "after") downstreamCalls++; },
+    });
+
+    assert.equal(result.status, "failed", status);
+    assert.equal(result.steps[1].status, "failed", status);
+    assert.equal(result.steps[2].status, "skipped", status);
+    assert.equal(downstreamCalls, 0, status);
+    assert.deepEqual(errors, ["WORKFLOW_APPROVAL_" + status.toUpperCase()]);
+  }
+});
+
+test("approval steps cannot be placed inside workflow loops", async () => {
+  const { validateRegisteredSteps } = await import("../nodes/validate-steps");
+  const result = validateRegisteredSteps([
+    { id: "start", nodeId: "manual", operationId: "start", kind: "trigger", input: {} },
+    { id: "approval", nodeId: "approval", operationId: "request", kind: "action", input: { title: "Review" }, loop: { sourceStepId: "start" } },
+  ]);
+  assert.equal(result.steps, undefined);
+  assert.equal(result.validationIssues?.[0]?.code, "invalid_loop_configuration");
+});
+
+test("approval dry-run simulates the gate without creating a decision or waiting", async () => {
+  let requestCalls = 0;
+  const result = await executeRegisteredWorkflow({
+    steps: [
+      { id: "start", nodeId: "manual", operationId: "start", kind: "trigger" as const, input: {} },
+      { id: "approval", nodeId: "approval", operationId: "request", kind: "action" as const, input: { title: "Review" } },
+      { id: "after", nodeId: "set_fields", operationId: "merge_fields", kind: "action" as const,
+        input: { data: {}, fields: { ready: true } } },
+    ],
+    context: {
+      ...context,
+      workflowDecisions: {
+        async request() {
+          requestCalls++;
+          return {
+            decisionId: "0d440000-0000-4000-8000-000000000048",
+            status: "pending" as const,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          };
+        },
+      },
+    },
+    dryRun: true,
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.steps[1].status, "simulated");
+  assert.equal(requestCalls, 0);
+});
+

@@ -26,6 +26,16 @@ export type NodeContext = {
   webhook?: { verified: boolean };
   /** Shared atomic rate-limit backend. Missing backend fails closed. */
   rateLimit?: { consume(args: { key: string; limit: number; windowMs: number }): Promise<{ allowed: boolean; remaining: number; retryAfterMs: number }> };
+  /** Current durable workflow step ID, supplied by the checkpoint-aware runner. */
+  workflowStepId?: string;
+  /** Creates or reuses a human decision bound to the active durable job and step. */
+  workflowDecisions?: {
+    request(args: { stepId: string; title: string; description?: string; expiresInSeconds: number }): Promise<{
+      decisionId: string;
+      status: "pending" | "approved" | "rejected" | "expired" | "invalidated";
+      expiresAt: string;
+    }>;
+  };
 };
 
 export type NodeOperation<I extends z.ZodTypeAny = z.ZodTypeAny, O extends z.ZodTypeAny = z.ZodTypeAny> = {
