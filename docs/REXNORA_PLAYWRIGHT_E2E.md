@@ -17,9 +17,13 @@ Set `AIVANTA_E2E_BASE_URL` to the canonical HTTPS branch-preview alias for:
 
 `integration/saas-core-stage3-realestate-20261123`
 
-The public and API suites reject known production aliases, non-HTTPS URLs, and hostnames that do not clearly identify a staging/preview target. The authenticated lifecycle test independently enforces an HTTPS preview target. Do not point the suite at a production domain.
+The public and API suites reject known production aliases, non-HTTPS URLs, and hostnames that do not clearly identify a staging/preview target. The authenticated lifecycle test independently enforces the same staging-origin guard. Do not point the suite at a production domain.
 
-For a Vercel-protected Preview deployment, the runner obtains a short-lived GitHub Actions OIDC token. It attaches that token only to requests for the exact validated preview origin. Do not save this token in the repository or paste it into chat.
+## Preview access and application authentication
+
+Vercel Deployment Protection (SSO, password protection, and trusted-IP protection) is disabled for this project so the automated browser runner can reach Preview deployments without an identity-bypass token. Anyone who obtains a Preview URL can therefore reach the deployed public surface. This does not grant access to a Rexnora workspace: dashboard routes and protected APIs must continue to enforce application authentication.
+
+Do not place production data, production credentials, or real customer information in staging. Use only the dedicated staging E2E account and staging data. Do not add an authentication bypass to the application or send Vercel access headers from the test suite.
 
 ## GitHub Actions
 
@@ -27,17 +31,14 @@ The authenticated staging Playwright suite runs automatically on every push to t
 
 `integration/saas-core-stage3-realestate-20261123`
 
-Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It is deliberately not tied to the temporary E2E feature branch and does not require a manual dispatch. When a change is merged or pushed to staging, GitHub Actions waits for the Vercel Preview status on that exact commit to succeed before opening the configured staging URL. This prevents tests from silently running against the previous branch deployment.
+Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It is deliberately not tied to the temporary E2E feature branch and does not require a manual dispatch. When a change is merged or pushed to staging, GitHub Actions waits for the Vercel Preview status to succeed for that exact commit before opening the configured staging URL. This prevents tests from silently running against the previous branch deployment.
 
 Required GitHub `staging` environment configuration:
 
 - Variable: `AIVANTA_E2E_BASE_URL`
 - Secrets: `AIVANTA_E2E_EMAIL`, `AIVANTA_E2E_PASSWORD`
-- GitHub OIDC: enabled through the workflow's `id-token: write` permission
 
-The workflow fails before browser execution if any required URL or credential is missing, or if the target is not HTTPS staging/preview. It uses Node.js 22, installs Chromium, obtains a short-lived GitHub Actions OIDC token, verifies Vercel Trusted Sources accepts it, and then runs `npm run test:e2e`. The job is allowed up to 40 minutes and does not cancel an active staging run when a later push arrives. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
-
-Vercel project setup (one-time): Settings → Deployment Protection → Trusted Sources → External Services → Add → GitHub Actions. Select GitHub account `veerex758`, repository `Ai-automation`, branch `integration/saas-core-stage3-realestate-20261123`, and allow the Preview environment. Leave the workflow-name filter blank unless its exact OIDC `workflow` claim has been verified. Keep Vercel Authentication enabled; do not create a public exception or disable protection.
+The workflow fails before browser execution if any required URL or credential is missing, or if the target is not HTTPS staging/preview. It uses Node.js 22, installs Chromium, and runs `npm run test:e2e`. The job is allowed up to 40 minutes and does not cancel an active staging run when a later push arrives. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
 
 ## Local execution
 
@@ -48,7 +49,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Authenticated lifecycle coverage requires the staging URL and dedicated staging test-account credentials. A protected preview also requires the short-lived Vercel OIDC token. Never use production credentials.
+Authenticated lifecycle coverage requires the staging URL and dedicated staging test-account credentials. Never use production credentials.
 
 ## Side-effect boundaries
 
