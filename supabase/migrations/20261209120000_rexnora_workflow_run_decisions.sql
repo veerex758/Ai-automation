@@ -88,6 +88,7 @@ begin
      or p_step_id is null or length(p_step_id) not between 1 and 64
      or p_title is null or length(btrim(p_title)) not between 1 and 160
      or (p_description is not null and length(p_description) > 500)
+     or p_expires_in_seconds is null
      or p_expires_in_seconds not between 60 and 604800 then
     raise exception using errcode = '22023', message = 'Invalid workflow decision request';
   end if;
