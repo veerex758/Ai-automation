@@ -108,7 +108,7 @@ begin
   if jsonb_typeof(job_row.workflow_definition -> 'steps') <> 'array'
      or not exists (
        select 1
-       from jsonb_array_elements(job_row.workflow_definition -> 'steps') step
+       from jsonb_array_elements(job_row.workflow_definition -> 'steps') as saved_step(step)
        where step ->> 'id' = p_step_id
          and step ->> 'nodeId' = 'approval'
          and step ->> 'operationId' = 'request'
@@ -324,7 +324,7 @@ declare
   affected integer := 0;
   prior_audit_flag text;
 begin
-  if p_limit not between 1 and 100 then
+  if p_limit is null or p_limit not between 1 and 100 then
     raise exception using errcode = '22023', message = 'Invalid workflow decision expiry limit';
   end if;
 
