@@ -72,6 +72,8 @@ test("dispatch is atomic, workspace-bound and idempotent with one run linked to 
   assert.match(migration, /pg_advisory_xact_lock/);
   assert.match(migration, /public\.dispatch_workflow_execution\(/);
   assert.match(migration, /set workflow_run_id = new_run_id/);
+  assert.match(migration, /previous_run\.mode = 'dry_run'/);
+  assert.match(migration, /r\.workflow_run_id = previous_run\.id/);
   assert.match(migration, /j\.idempotency_key = p_idempotency_key/);
   assert.match(migration, /is distinct from request_row/);
   assert.match(migration, /revoke all on function public\.dispatch_home_services_request_workflow/);
