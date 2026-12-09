@@ -127,3 +127,86 @@ test("core workspace modules remain reachable after authentication", async ({ pa
     await expect(page.getByRole("heading", { name: workspaceModule.heading })).toBeVisible();
   }
 });
+
+test("Home Services inbox can safely test a saved draft without enabling live dispatch", async ({ page }) => {
+  const requestId = "ee110000-0000-4000-8000-000000000101";
+  const workflowId = "ee110000-0000-4000-8000-000000000202";
+  let dispatchBody: unknown;
+
+  await page.route("**/api/business-requests?*", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        total: 1,
+        offset: 0,
+        limit: 50,
+        workspace: { id: "ee110000-0000-4000-8000-000000000001", name: "E2E workspace" },
+        requests: [{
+          id: requestId,
+          industry: "home_services",
+          request_type: "service_request",
+          source: "manual",
+          customer_name: "Rexnora E2E Plumbing Request",
+          email: null,
+          phone: null,
+          contact_preference: "email",
+          consent_status: "unknown",
+          consent_at: null,
+          consent_text: null,
+          requested_service: "plumbing",
+          urgency: "standard",
+          service_area: "Ikeja",
+          request_summary: "Synthetic E2E request; no customer record.",
+          preferred_appointment_at: null,
+          status: "new",
+          workflow_run_id: null,
+          created_at: "2026-12-09T10:00:00.000Z",
+          updated_at: "2026-12-09T10:00:00.000Z",
+        }],
+      }),
+    });
+  });
+
+  await page.route("**/api/workflows", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        workflows: [{
+          id: workflowId,
+          name: "Home Services E2E Draft",
+          description: "Mocked approval-first draft for UI acceptance.",
+          status: "Draft",
+        }],
+      }),
+    });
+  });
+
+  await page.route(`**/api/business-requests/${requestId}/dispatch`, async (route) => {
+    dispatchBody = route.request().postDataJSON();
+    await route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "queued",
+        runId: "ee110000-0000-4000-8000-000000000303",
+        jobId: "ee110000-0000-4000-8000-000000000404",
+        duplicate: false,
+        mode: "dry_run",
+      }),
+    });
+  });
+
+  await page.goto("/dashboard/business-requests");
+  const card = page.locator(".br-request-card").filter({ hasText: "Rexnora E2E Plumbing Request" });
+  await expect(card).toBeVisible();
+  await expect(card.getByLabel("Workflow to test")).toHaveValue(workflowId);
+  await expect(card.getByRole("button", { name: "Test safely" })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "Activate before live use" })).toBeDisabled();
+
+  await card.getByRole("button", { name: "Test safely" }).click();
+  await expect(page.getByText("Safe test queued. The saved workflow is simulated; no external provider actions will run.")).toBeVisible();
+  expect(dispatchBody).toEqual({ workflowId, mode: "dry_run" });
+  // The request and workflow APIs are mocked: no staging records, jobs or provider calls are created.
+});

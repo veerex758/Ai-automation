@@ -43,6 +43,10 @@ const reliabilityMigration = await readFile(
   new URL("../supabase/migrations/20261124130000_rexnora_execution_reliability_retries.sql", import.meta.url),
   "utf8",
 );
+const draftSafeDispatchMigration = await readFile(
+  new URL("../supabase/migrations/20261209160000_rexnora_shared_durable_draft_safe_test.sql", import.meta.url),
+  "utf8",
+);
 const deadLetterRecoveryMigration = await readFile(
   new URL("../supabase/migrations/20261117190000_rexnora_dry_run_dead_letter_recovery.sql", import.meta.url),
   "utf8",
@@ -159,11 +163,45 @@ test("PostgreSQL durable execution integration", { skip: !enabled, timeout: 6000
     await setup.query(runtimeReconciliationMigration);
     await setup.query(deadLetterRecoveryMigration);
     await setup.query(reliabilityMigration);
+    await setup.query(draftSafeDispatchMigration);
     ready = true;
   } finally {
     setup.release();
   }
 
+
+  await t.test("saved drafts accept dry-run dispatch but reject live dispatch", async () => {
+    await resetFixture();
+    const db = await client();
+    try {
+      await db.query("update public.workflows set status='draft' where id=$1", [ids.workflow]);
+      const dry = await dispatch(db, crypto.randomUUID(), 4);
+      const dryRun = await db.query(
+        "select mode,status from public.workflow_runs where id=$1",
+        [dry.run_id],
+      );
+      const dryJob = await db.query(
+        "select execution_mode,max_attempts from public.execution_jobs where id=$1",
+        [dry.job_id],
+      );
+      assert.equal(dryRun.rows[0].mode, "dry_run");
+      assert.equal(dryJob.rows[0].execution_mode, "dry_run");
+      assert.equal(dryJob.rows[0].max_attempts, 4);
+
+      await assert.rejects(
+        db.query(
+          "select public.dispatch_workflow_execution($1,$2,1,$3,$4,'{}'::jsonb,5,'live')",
+          [ids.workspace, ids.workflow, ids.user, crypto.randomUUID()],
+        ),
+        (error) => error.code === "22023",
+      );
+      const count = await db.query(
+        "select count(*)::int as live_runs from public.workflow_runs where workflow_id=$1 and mode='live'",
+        [ids.workflow],
+      );
+      assert.equal(count.rows[0].live_runs, 0);
+    } finally { db.release(); }
+  });
 
   await t.test("live dispatch caps explicitly approved retries and the legacy RPC stays dry-run", async () => {
     await resetFixture();
