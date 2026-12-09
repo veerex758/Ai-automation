@@ -416,7 +416,7 @@ set status='succeeded',completed_at=now(),duration_ms=1
 where id=(select (result->>'run_id')::uuid from clinic_dry_dispatch);
 
 select throws_ok(
- $select public.dispatch_business_request_workflow(
+ $clinic$select public.dispatch_business_request_workflow(
   'aa110000-0000-4000-8000-000000000101',
   'aa110000-0000-4000-8000-000000000402',
   (select workflow_id from dispatch_workflow_fixtures where fixture='private_clinic'),
@@ -425,7 +425,7 @@ select throws_ok(
   'private-clinic-request-live-before-activation',
   1,
   'live'
- )$,
+ )$clinic$,
  '22023',
  'Workflow is not eligible for this execution mode or its version changed',
  'Private Clinic live dispatch is rejected until the workflow is explicitly activated'
