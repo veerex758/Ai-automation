@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { attachPreviewAccess, getStagingTarget } from "./helpers/staging";
 
 test.skip(
   !process.env.AIVANTA_E2E_BASE_URL,
@@ -9,11 +8,6 @@ test.skip(
 // This suite does not enter credentials or create application data, so failure
 // screenshots are safe to retain. Authenticated tests keep their stricter policy.
 test.use({ screenshot: "only-on-failure" });
-
-test.beforeEach(async ({ page }) => {
-  const target = getStagingTarget();
-  await attachPreviewAccess(page, target);
-});
 
 test("public homepage renders Rexnora positioning and workspace entry point", async ({ page }) => {
   await page.goto("/");
