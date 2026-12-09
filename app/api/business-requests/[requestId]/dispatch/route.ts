@@ -75,6 +75,31 @@ function isApprovalFirstWorkflow(steps: RegisteredWorkflowStep[]) {
     && steps.filter((step) => step.nodeId === "approval" && step.operationId === "request").length === 1;
 }
 
+const HOME_SERVICES_LIVE_PILOT_STEPS = [
+  ["trigger", "manual", "start"],
+  ["action", "approval", "request"],
+  ["action", "gemini", "generate_text"],
+  ["action", "slack", "send_message"],
+] as const;
+
+function referencesCustomerIdentity(value: unknown): boolean {
+  if (typeof value === "string") {
+    return /\{\{\s*manual\.payload\.businessRequest\.(customerName|email|phone|consentText)\s*\}\}/i.test(value);
+  }
+  if (Array.isArray(value)) return value.some(referencesCustomerIdentity);
+  if (isRecord(value)) return Object.values(value).some(referencesCustomerIdentity);
+  return false;
+}
+
+function isHomeServicesLivePilotWorkflow(steps: RegisteredWorkflowStep[]) {
+  return steps.length === HOME_SERVICES_LIVE_PILOT_STEPS.length
+    && steps.every((step, index) => {
+      const [kind, nodeId, operationId] = HOME_SERVICES_LIVE_PILOT_STEPS[index];
+      return step.kind === kind && step.nodeId === nodeId && step.operationId === operationId && !step.loop;
+    })
+    && steps.every((step) => !referencesCustomerIdentity(step.input));
+}
+
 export async function POST(request: NextRequest, context: Context) {
   try {
     const { requestId } = await context.params;
@@ -149,6 +174,18 @@ export async function POST(request: NextRequest, context: Context) {
     }
 
     if (mode === "live") {
+      if (!isHomeServicesLivePilotWorkflow(steps)) {
+        return privateJson({
+          error: "The first live Home Services pilot supports only manual intake, human approval, Gemini qualification and internal Slack notification. Payments, bookings, customer messaging, CRM writes and arbitrary HTTP actions are not enabled.",
+          code: "HOME_SERVICES_LIVE_PILOT_SCOPE",
+        }, { status: 422 });
+      }
+      if (steps.some((step) => referencesCustomerIdentity(step.input))) {
+        return privateJson({
+          error: "The first live Home Services pilot must not pass customer names, contact details or consent wording into workflow prompts or messages.",
+          code: "HOME_SERVICES_CUSTOMER_IDENTITY_REFERENCE",
+        }, { status: 422 });
+      }
       const outboundChannels = steps.map(channelForStep).filter((channel): channel is CustomerContactChannel => channel !== null);
       if (outboundChannels.includes("unsupported")) {
         return privateJson({ error: "This request cannot use Telegram or Discord as a customer-contact channel. Use the recorded email, phone or WhatsApp preference." }, { status: 409 });
