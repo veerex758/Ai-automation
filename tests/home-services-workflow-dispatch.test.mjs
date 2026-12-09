@@ -28,7 +28,7 @@ test("the workflow must be a valid registered graph with human approval as its f
   assert.match(route, /APPROVAL_MUST_BE_FIRST_ACTION/);
   assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'nodeId' <> 'approval'/);
   assert.match(migration, /workflow_row\.definition -> 'steps' -> 1 ->> 'operationId' <> 'request'/);
-  assert.match(migration, /and item\.step ->> 'kind' = 'trigger'/);
+  assert.match(migration, /where item\.step ->> 'kind' = 'trigger'/);
 });
 
 test("workflow input is built from the saved request, not caller-provided fields", () => {
@@ -53,7 +53,7 @@ test("dispatch is atomic, workspace-bound and idempotent with one run linked to 
   assert.match(migration, /pg_advisory_xact_lock/);
   assert.match(migration, /public\.dispatch_workflow_execution\(/);
   assert.match(migration, /set workflow_run_id = new_run_id/);
-  assert.match(migration, /existing_job\.idempotency_key = p_idempotency_key/);
+  assert.match(migration, /j\.idempotency_key = p_idempotency_key/);
   assert.match(migration, /revoke all on function public\.dispatch_home_services_request_workflow/);
   assert.match(migration, /grant execute on function public\.dispatch_home_services_request_workflow[^;]*to service_role/);
 });
