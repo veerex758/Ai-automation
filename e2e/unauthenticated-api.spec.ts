@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { getStagingTarget, previewAccessHeaders } from "./helpers/staging";
+import { getStagingTarget } from "./helpers/staging";
 
 test.skip(
   !process.env.AIVANTA_E2E_BASE_URL,
@@ -10,41 +10,33 @@ function endpoint(path: string): string {
   return new URL(path, getStagingTarget()).toString();
 }
 
-const headers = previewAccessHeaders();
-
 test("health endpoint reports a healthy application", async ({ request }) => {
-  const response = await request.get(endpoint("/api/health"), { headers });
+  const response = await request.get(endpoint("/api/health"));
   expect(response.status()).toBe(200);
   expect(response.headers()["content-type"]).toContain("application/json");
   expect((await response.json()).status).toBe("ok");
 });
 
 test("workflow action catalogue rejects unauthenticated access", async ({ request }) => {
-  const response = await request.get(endpoint("/api/workflows/actions"), { headers });
+  const response = await request.get(endpoint("/api/workflows/actions"));
   expect(response.status()).toBe(401);
   expect((await response.json()).error).toBe("Authentication required.");
 });
 
 test("AI workflow generation rejects unauthenticated access before processing", async ({ request }) => {
-  const response = await request.post(endpoint("/api/ai/generate-workflow"), {
-    data: {},
-    headers,
-  });
+  const response = await request.post(endpoint("/api/ai/generate-workflow"), { data: {} });
   expect(response.status()).toBe(401);
   expect((await response.json()).error).toBe("Authentication required.");
 });
 
 test("workflow validation rejects unauthenticated access", async ({ request }) => {
-  const response = await request.post(endpoint("/api/workflows/validate"), {
-    data: {},
-    headers,
-  });
+  const response = await request.post(endpoint("/api/workflows/validate"), { data: {} });
   expect(response.status()).toBe(401);
   expect((await response.json()).error).toBe("Authentication required.");
 });
 
 test("internal scheduler does not process unauthenticated requests", async ({ request }) => {
-  const response = await request.post(endpoint("/api/internal/scheduler"), { headers });
+  const response = await request.post(endpoint("/api/internal/scheduler"));
   const body = await response.json() as Record<string, unknown>;
 
   // Staging deliberately disables scheduler execution. That route returns a
