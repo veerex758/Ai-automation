@@ -269,4 +269,4 @@ grant execute on function public.dispatch_home_services_request_workflow(uuid,uu
   to service_role;
 
 comment on function public.dispatch_home_services_request_workflow(uuid,uuid,uuid,integer,uuid,text,integer,text) is
-  'Atomically creates a durable, tenant-scoped Home Services workflow run from a saved request, requires an approval-first workflow, and links the run to that request.';
+  'Atomically creates a tenant-scoped Home Services run; safe dry-runs may use saved drafts, live dispatch requires an explicitly activated approval-first workflow, and the run is linked to its request.';
