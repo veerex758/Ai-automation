@@ -1,6 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { attachPreviewAccess, getStagingTarget } from "./helpers/staging";
 
 test.skip(
   !process.env.AIVANTA_E2E_BASE_URL
@@ -13,7 +12,6 @@ function redact(value: string): string {
   for (const [secret, replacement] of [
     [process.env.AIVANTA_E2E_EMAIL, "[REDACTED_EMAIL]"],
     [process.env.AIVANTA_E2E_PASSWORD, "[REDACTED_PASSWORD]"],
-    [process.env.VERCEL_TRUSTED_OIDC_TOKEN, "[REDACTED_OIDC_TOKEN]"],
   ] as Array<[string | undefined, string]>) {
     if (secret) value = value.split(secret).join(replacement);
   }
@@ -66,8 +64,6 @@ async function captureSafeFailure(page: Page, testInfo: TestInfo): Promise<void>
 }
 
 test.beforeEach(async ({ page }) => {
-  const target = getStagingTarget();
-  await attachPreviewAccess(page, target);
   await signIn(page);
 });
 
