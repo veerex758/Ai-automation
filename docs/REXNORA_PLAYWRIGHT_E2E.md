@@ -17,27 +17,27 @@ Set `AIVANTA_E2E_BASE_URL` to the canonical HTTPS branch-preview alias for:
 
 `integration/saas-core-stage3-realestate-20261123`
 
-The new public and API suites reject known production aliases, non-HTTPS URLs, and hostnames that do not clearly identify a staging/preview target. Do not point the suite at a production domain.
+The public and API suites reject known production aliases, non-HTTPS URLs, and hostnames that do not clearly identify a staging/preview target. The authenticated lifecycle test independently enforces an HTTPS preview target. Do not point the suite at a production domain.
 
-For a Vercel-protected Preview deployment, the runner also needs a short-lived `VERCEL_TRUSTED_OIDC_TOKEN`. The token is attached only to requests for the exact validated preview origin. Do not save this token in the repository or paste it into chat.
+For a Vercel-protected Preview deployment, the runner obtains a short-lived GitHub Actions OIDC token. It attaches that token only to requests for the exact validated preview origin. Do not save this token in the repository or paste it into chat.
 
 ## GitHub Actions
 
-The authenticated staging Playwright workflow runs automatically whenever the agent pushes an update to the dedicated E2E branch:
+The authenticated staging Playwright suite runs automatically on every push to the canonical staging branch:
 
-`feature/rexnora-playwright-e2e-20261209`
+`integration/saas-core-stage3-realestate-20261123`
 
-Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It targets the canonical staging deployment only. There is no manual dispatch requirement.
+Workflow: `.github/workflows/workflow-lifecycle-e2e.yml`. It is deliberately not tied to the temporary E2E feature branch and does not require a manual dispatch. When a change is merged or pushed to staging, GitHub Actions runs the suite against the configured staging preview.
 
-Required GitHub environment configuration:
+Required GitHub `staging` environment configuration:
 
 - Variable: `AIVANTA_E2E_BASE_URL`
 - Secrets: `AIVANTA_E2E_EMAIL`, `AIVANTA_E2E_PASSWORD`
-- GitHub OIDC: already requested by the workflow using `id-token: write`
+- GitHub OIDC: enabled through the workflow's `id-token: write` permission
 
-The workflow uses Node.js 22, installs Chromium, obtains a short-lived GitHub Actions OIDC token, verifies Vercel Trusted Sources accepts it, and then runs `npm run test:e2e`. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
+The workflow fails before browser execution if any required URL or credential is missing, or if the target is not HTTPS staging/preview. It uses Node.js 22, installs Chromium, obtains a short-lived GitHub Actions OIDC token, verifies Vercel Trusted Sources accepts it, and then runs `npm run test:e2e`. The job is allowed up to 30 minutes and does not cancel an active staging run when a later push arrives. On failure it sanitizes `test-results/` before uploading diagnostics for seven days.
 
-Vercel project setup (one-time): Settings → Deployment Protection → Trusted Sources → External Services → Add → GitHub Actions. Select GitHub account `veerex758`, repository `Ai-automation`, branch `feature/rexnora-playwright-e2e-20261209`, and allow the Preview environment. Leave the workflow-name filter blank unless its exact OIDC `workflow` claim has been verified. Keep Vercel Authentication enabled; do not create a public exception or disable protection.
+Vercel project setup (one-time): Settings → Deployment Protection → Trusted Sources → External Services → Add → GitHub Actions. Select GitHub account `veerex758`, repository `Ai-automation`, branch `integration/saas-core-stage3-realestate-20261123`, and allow the Preview environment. Leave the workflow-name filter blank unless its exact OIDC `workflow` claim has been verified. Keep Vercel Authentication enabled; do not create a public exception or disable protection.
 
 ## Local execution
 
@@ -48,7 +48,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Authenticated lifecycle coverage additionally requires the staging URL and dedicated staging test-account credentials. A protected preview also requires the short-lived Vercel OIDC token. Never use production credentials.
+Authenticated lifecycle coverage requires the staging URL and dedicated staging test-account credentials. A protected preview also requires the short-lived Vercel OIDC token. Never use production credentials.
 
 ## Side-effect boundaries
 
