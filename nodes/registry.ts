@@ -1,6 +1,7 @@
 import type { NodeDefinition } from "./types";
 import { openaiNode } from "./openai";
 import { geminiNode } from "./gemini";
+import { aiNode } from "./ai";
 import { webhooksNode } from "./webhooks";
 import { slackNode } from "./slack";
 import { emailNode } from "./email";
@@ -30,7 +31,7 @@ import { sqlDocumentDatabaseNodes } from "./sql-document-databases";
 
 /** Only these definitions have validated schemas and executable server handlers. */
 export const nodes: NodeDefinition[] = [
-  manualNode, webhooksNode, openaiNode, geminiNode, slackNode, emailNode,
+  manualNode, webhooksNode, aiNode, openaiNode, geminiNode, slackNode, emailNode,
   gmailNode, sheetsNode, notionNode, hubspotNode, twilioNode, shopifyNode, stripeNode, linearNode,
   ...dataNodes, logicNode, dataNode, ifNode, switchNode, mergeNode, httpRequestNode, waitNode, approvalNode, scheduleNode, loopNode, javascriptNode, ...utilityPack, ...providerPack, ...catalogueAiNodes, ...catalogueCrmNodes, ...catalogueGoogleNodes, ...catalogueProductivityNodes, ...catalogueCommerceSupportNodes, ...catalogueMarketingNodes, ...catalogueDatabaseNodes, ...sqlDocumentDatabaseNodes,
 ];
