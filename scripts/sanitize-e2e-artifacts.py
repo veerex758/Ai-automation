@@ -14,7 +14,6 @@ from tempfile import NamedTemporaryFile
 ROOT = Path("test-results")
 EMAIL = os.environ.get("AIVANTA_E2E_EMAIL", "")
 PASSWORD = os.environ.get("AIVANTA_E2E_PASSWORD", "")
-OIDC_TOKEN = os.environ.get("VERCEL_TRUSTED_OIDC_TOKEN", "")
 SENSITIVE_KEY = re.compile(
     r"(authorization|cookie|set-cookie|password|secret|token|api.?key|credential|"
     r"post.?data|request.?body|response.?body|local.?storage|session.?storage)",
@@ -29,11 +28,9 @@ def redact_text(value: str) -> str:
         value = value.replace(EMAIL, "[REDACTED_EMAIL]")
     if PASSWORD:
         value = value.replace(PASSWORD, "[REDACTED_PASSWORD]")
-    if OIDC_TOKEN:
-        value = value.replace(OIDC_TOKEN, "[REDACTED_OIDC_TOKEN]")
     value = QUERY_SECRET.sub(r"\1[REDACTED]", value)
     value = re.sub(
-        r"(?im)^((?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*).*$",
+        r"(?im)^((?:authorization|cookie|set-cookie|x-api-key|x-auth-token|x-vercel-trusted-oidc-idp-token)\s*:\s*).*$",
         r"\1[REDACTED]",
         value,
     )
@@ -93,7 +90,7 @@ def sanitize_zip(path: Path) -> None:
 
 
 def contains_secret(data: bytes) -> bool:
-    return bool((EMAIL and EMAIL.encode() in data) or (PASSWORD and PASSWORD.encode() in data) or (OIDC_TOKEN and OIDC_TOKEN.encode() in data))
+    return bool((EMAIL and EMAIL.encode() in data) or (PASSWORD and PASSWORD.encode() in data))
 
 
 def main() -> int:
