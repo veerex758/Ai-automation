@@ -1,5 +1,5 @@
 begin;
-select plan(34);
+select plan(35);
 
 insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) values
  ('ee550000-0000-4000-8000-000000000001','authenticated','authenticated','decision-a@example.invalid','',now(),now(),now()),
@@ -73,6 +73,12 @@ select ok(
  not has_table_privilege('authenticated','public.workflow_run_decisions','SELECT')
  and not has_table_privilege('authenticated','public.workflow_run_decisions','INSERT'),
  'authenticated clients cannot bypass the workspace permission-checked API'
+);
+select ok(
+ not has_table_privilege('service_role','public.workflow_run_decisions','INSERT')
+ and not has_table_privilege('service_role','public.workflow_run_decisions','UPDATE')
+ and not has_table_privilege('service_role','public.workflow_run_decisions','DELETE'),
+ 'service-role API clients can list decisions but cannot mutate them outside guarded RPCs'
 );
 select ok(
  has_table_privilege('service_role','public.workflow_run_decisions','SELECT'),
