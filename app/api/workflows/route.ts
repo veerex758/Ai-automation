@@ -10,8 +10,6 @@ import playbookDefinition from "@/lib/playbooks/definition.cjs";
 
 const { validatePlaybookDefinition } = playbookDefinition;
 
-const allowedStatuses = new Set(["draft", "active", "paused", "archived"]);
-
 function formatUpdatedAt(value: string): string {
   const elapsedSeconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
   if (elapsedSeconds < 60) return "Just now";
@@ -134,9 +132,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const status = "status" in body && typeof body.status === "string" && allowedStatuses.has(body.status)
-      ? body.status
-      : "draft";
+    if ("status" in body && body.status !== "draft") {
+      return NextResponse.json(
+        { error: "New workflows must be saved as inactive drafts. Run a successful safe test and use the explicit reviewed activation step." },
+        { status: 422, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    const status = "draft" as const;
 
     const definitionResult = "definition" in body
       ? validateDefinition(body.definition)
@@ -252,9 +254,6 @@ export async function POST(request: NextRequest) {
     const workspace = await getOrCreateDefaultWorkspace(supabase);
     if (!(await hasWorkspacePermission(supabase, workspace.id, user.id, "workflows.create"))) {
       return NextResponse.json({ error: "Workspace workflows.create permission required." }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
-    }
-    if (status === "active" && !(await hasWorkspacePermission(supabase, workspace.id, user.id, "workflows.execute"))) {
-      return NextResponse.json({ error: "Workspace workflows.execute permission required to create an active workflow." }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
     }
     // Create the workflow row and save its validated definition in one database
     // transaction. Any insert, version-history or audit failure rolls back the row.
