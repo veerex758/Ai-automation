@@ -8,6 +8,7 @@ const schema = readFileSync(new URL("../lib/business-requests/schema.ts", import
 const dashboard = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
 const inbox = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
+const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 
 test("Private Clinic dispatch uses the same approval-first registered graph and durable worker", () => {
   assert.match(route, /businessRequest\.industry === "private_clinic" && !isPrivateClinicPilotWorkflow\(steps\)/);
@@ -92,5 +93,5 @@ test("Private Clinic safe tests cannot call provider or patient-facing operation
   assert.doesNotMatch(migration, /'phone'\s*,\s*request_row\.phone/);
   assert.match(inbox, /selectedWorkflowForRequest\(request\.id\)\?\.status\.toLowerCase\(\) !== "active"/);
   assert.match(inbox, /Activate before live use/);
-  assert.match(worker, /if \(args\.dryRun\)[\s\S]*?without calling provider code/);
+  assert.match(runner, /if \(args\.dryRun\)[\s\S]*?without calling provider code/);
 });
