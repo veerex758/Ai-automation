@@ -31,11 +31,18 @@ function deterministicIdempotencyKey(workspaceId: string, requestId: string, wor
   return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-4" + hex.slice(13, 16) + "-a" + hex.slice(17, 20) + "-" + hex.slice(20, 32);
 }
 
-function channelForStep(step: RegisteredWorkflowStep): "email" | "phone" | "whatsapp" | null {
+type CustomerContactChannel = "email" | "phone" | "whatsapp" | "unsupported";
+
+function channelForStep(step: RegisteredWorkflowStep): CustomerContactChannel | null {
   if (step.kind !== "action") return null;
-  if (["email", "gmail", "resend"].includes(step.nodeId) && step.operationId.includes("send")) return "email";
+  if (step.nodeId === "email" && step.operationId === "send_email") return "email";
+  if (["sendgrid", "mailgun", "postmark"].includes(step.nodeId) && step.operationId === "execute") return "email";
   if (step.nodeId === "twilio" && step.operationId === "send_sms") return "phone";
-  if (step.nodeId === "whatsapp_business" && step.operationId === "send_template") return "whatsapp";
+  if (step.nodeId === "whatsapp_business" && ["execute", "send_template"].includes(step.operationId)) return "whatsapp";
+  // These registered nodes send customer/chat messages, but the intake contract
+  // has no matching consent preference. Fail closed instead of treating them
+  // as internal actions.
+  if (["telegram", "discord"].includes(step.nodeId) && step.operationId === "execute") return "unsupported";
   return null;
 }
 
@@ -126,7 +133,10 @@ export async function POST(request: NextRequest, context: Context) {
     }
 
     if (mode === "live") {
-      const outboundChannels = steps.map(channelForStep).filter((channel): channel is "email" | "phone" | "whatsapp" => channel !== null);
+      const outboundChannels = steps.map(channelForStep).filter((channel): channel is CustomerContactChannel => channel !== null);
+      if (outboundChannels.includes("unsupported")) {
+        return privateJson({ error: "This request cannot use Telegram or Discord as a customer-contact channel. Use the recorded email, phone or WhatsApp preference." }, { status: 409 });
+      }
       if (outboundChannels.length > 0) {
         if (businessRequest.consent_status !== "granted" || !businessRequest.consent_at || !businessRequest.consent_text) {
           return privateJson({ error: "Record explicit customer consent before a live workflow containing an outbound contact action." }, { status: 409 });
