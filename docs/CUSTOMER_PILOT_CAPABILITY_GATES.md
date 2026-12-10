@@ -55,9 +55,11 @@ The following capability is implemented in the PR branch but is not yet a merged
 
 | Capability | Implementation in PR #312 | Verification boundary |
 |---|---|---|
-| Shared request lifecycle | Workspace-member owner assignment, status update, follow-up timestamp, controlled industry outcome, and a compact audit timeline | Permission-checked API; service-only writer RPC; workspace actor/assignee checks; audit metadata contains only operational field names/values; exact-head CI and clean migration replay pending |
+| Shared request lifecycle | Workspace-member owner assignment, status update, follow-up timestamp, controlled industry outcome, compact audit timeline, and linked durable-run status/attempt/next-action visibility with a run-diagnostics link | Permission-checked API; service-only writer RPC; workspace actor/assignee checks; audit metadata contains only operational field names/values; execution summary is workspace-scoped and excludes job payloads/checkpoints/provider output; latest inbox changes still need exact-head CI |
 | Private Clinic request handling | Administrative outcomes and staff follow-up only | Cannot set scheduled status; does not send messages, book or confirm appointments, or store clinical notes |
 | Home Services request handling | Controlled callbacks, estimate/inspection requests, service status and outcome tracking | Recording an outcome is an operator action, not proof of a verified quote, technician slot or customer notification |
+
+The request inbox also shows the latest durable execution state (`queued`, `running`, `retry_wait`, `waiting`, `succeeded`, `dead_letter` or `cancelled`), bounded attempt counts, and the retry/resume time for waiting jobs. It links to the existing activity detail view for safe failure explanations. This is read-only visibility over the existing execution job; it does not create a new queue or expose job payloads, checkpoints, credentials or provider output.
 
 Follow-up timestamps are staff reminders only. They do not create a scheduled workflow, send an email/WhatsApp message, or call an external provider. The last three lifecycle audit entries are displayed without exposing before/after data, patient/customer contact details, consent wording, or free text.
 
