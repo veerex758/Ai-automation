@@ -147,7 +147,7 @@ insert into public.workspace_business_requests(
  (
   'aa110000-0000-4000-8000-000000000402','aa110000-0000-4000-8000-000000000101',
   'private_clinic','appointment_request','manual','Clinic Customer','clinic@example.invalid','+2348012349999',
-  'email','unknown',now(),'Synthetic consent text must not be included in clinic AI input.','2027-01-12 10:00:00+00',
+  'email','granted',now(),'Synthetic request-submission consent. Exclude consent text from clinic AI input.','2027-01-12 10:00:00+00',
   'dental',null,null,null,'new',
   'aa110000-0000-4000-8000-000000000001'
  );
