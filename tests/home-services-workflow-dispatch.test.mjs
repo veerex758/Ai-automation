@@ -151,10 +151,10 @@ test("canvas validation accepts only ai.generate_text through the shared workspa
 });
 
 test("database canvas validation permits only the registered provider-neutral AI operation", () => {
-  assert.match(aiCanvasSaveMigration, /action_provider not in \\('internal', 'email', 'slack', 'webhook', 'ai'\\)/);
-  assert.match(aiCanvasSaveMigration, /action_operation not in \\('create_task', 'send_email', 'send_message', 'http_request', 'generate_text'\\)/);
+  assert.match(aiCanvasSaveMigration, /action_provider not in \('internal', 'email', 'slack', 'webhook', 'ai'\)/);
+  assert.match(aiCanvasSaveMigration, /action_operation not in \('create_task', 'send_email', 'send_message', 'http_request', 'generate_text'\)/);
   assert.match(aiCanvasSaveMigration, /action_provider = 'ai' and action_operation <> 'generate_text'/);
-  assert.match(aiCanvasSaveMigration, /create or replace function private\\.save_workflow_definition_legacy/);
+  assert.match(aiCanvasSaveMigration, /create or replace function private\.save_workflow_definition_legacy/);
 });
 
 test("Home Services quick-start creates a safe inactive approval-first workflow draft", () => {
