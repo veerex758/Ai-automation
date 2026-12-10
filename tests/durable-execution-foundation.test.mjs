@@ -13,6 +13,7 @@ const liveModeMigration = readFileSync(new URL("../supabase/migrations/202611020
 const reliabilityMigration = readFileSync(new URL("../supabase/migrations/20261124130000_rexnora_execution_reliability_retries.sql", import.meta.url), "utf8");
 const utilityMigration = readFileSync(new URL("../supabase/migrations/20261105045346_aivanta_utility_execution_hardening.sql", import.meta.url), "utf8");
 const utilityIndexesMigration = readFileSync(new URL("../supabase/migrations/20261105045900_aivanta_utility_execution_indexes.sql", import.meta.url), "utf8");
+const workerAICreditMigration = readFileSync(new URL("../supabase/migrations/20261210110000_rexnora_worker_ai_credit_lifecycle.sql", import.meta.url), "utf8");
 const runPanel = readFileSync(new URL("../app/dashboard/workflows/[workflowId]/run-test-panel.tsx", import.meta.url), "utf8");
 
 test("queue enforces workspace-scoped idempotent dispatch and bounded payloads", () => {
@@ -95,6 +96,36 @@ test("legacy enqueue RPC also writes the immutable workflow snapshot", () => {
   assert.match(migration, /run_row\.workflow_version, workflow_row\.definition/);
 });
 
+
+
+test("workflow AI credits reuse the existing idempotent ledger through lease-bound worker RPCs", () => {
+  assert.match(workerAICreditMigration, /auth\.role\(\) is distinct from 'service_role'/);
+  assert.match(workerAICreditMigration, /job\.status = 'running'/);
+  assert.match(workerAICreditMigration, /job\.execution_mode = 'live'/);
+  assert.match(workerAICreditMigration, /job\.lease_token = p_lease_token/);
+  assert.match(workerAICreditMigration, /job\.lease_until > now\(\)/);
+  assert.match(workerAICreditMigration, /checkpoint\.status = 'started'/);
+  assert.match(workerAICreditMigration, /run\.created_by/);
+  assert.match(workerAICreditMigration, /set_config\('request\.jwt\.claim\.sub', v_actor_user_id::text, true\)/);
+  assert.match(workerAICreditMigration, /public\.reserve_ai_generation_usage/);
+  assert.match(workerAICreditMigration, /public\.consume_ai_generation_usage/);
+  assert.match(workerAICreditMigration, /public\.release_ai_generation_usage/);
+  assert.match(workerAICreditMigration, /grant execute on function public\.reserve_execution_ai_generation_usage[\s\S]*?to service_role/i);
+});
+
+test("durable workflow AI supports Rexnora credits and BYOK without hard-coding a provider", () => {
+  assert.doesNotMatch(workerService, /AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED/);
+  assert.match(workerService, /reserve_execution_ai_generation_usage/);
+  assert.match(workerService, /consume_execution_ai_generation_usage/);
+  assert.match(workerService, /release_execution_ai_generation_usage/);
+  assert.match(workerService, /deterministicWorkflowAiOperationId/);
+  assert.match(workerService, /requestFingerprint/);
+  assert.match(workerService, /settings\.billingMode === "rexnora_credits"/);
+  assert.match(workerService, /settings\.billingMode === "byok"/);
+  assert.doesNotMatch(workerService, /excludedProviders:\s*\["gemini"\]/);
+  assert.match(workerService, /AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN/);
+  assert.match(workerService, /AI_WORKFLOW_CREDIT_SETTLEMENT_FAILED/);
+});
 
 test("durable worker executes registered steps only for explicitly gated live jobs", () => {
   assert.match(workerService, /executeRegisteredWorkflow\(/);
