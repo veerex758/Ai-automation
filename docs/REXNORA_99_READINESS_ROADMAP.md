@@ -258,7 +258,7 @@ The score is evidence-weighted. Each category is scored only when its exit evide
 
 | Category | Weight | Evidence required for full credit |
 |---|---:|---|
-| AI workflow generation and graph UX | 15% | Gemini graph generation, branch correctness, edit/save/reload, invalid-output handling |
+| AI workflow generation and graph UX | 15% | Provider-neutral graph generation through the workspace AI gateway, branch correctness, edit/save/reload, invalid-output handling |
 | Execution lifecycle and reliability | 15% | Activation, worker safety, retries, idempotency, cancellation, webhooks and schedules |
 | Integrations and credentials | 12% | Accurate registry inventory, secure workspace connections, verified pilot providers |
 | Security and tenant isolation | 12% | Authenticated cross-workspace tests, secret protection, permissions and webhook defenses |
