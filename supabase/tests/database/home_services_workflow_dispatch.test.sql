@@ -104,7 +104,7 @@ from public.create_workflow_with_definition(
    {"id":"manual","type":"trigger","title":"Saved clinic request","description":"Starts when an operator dispatches a saved Private Clinic request.","settings":{"event":"manual"}},
    {"id":"approval","type":"action","title":"Staff review and approval","description":"Pause for authorized clinic staff to approve internal administrative processing.","settings":{"provider":"internal","operation":"create_task"}},
    {"id":"qualify","type":"action","title":"Prepare administrative summary","description":"Summarize only request category and preferred time for staff.","settings":{"provider":"ai","operation":"generate_text"}},
-   {"id":"notify","type":"action","title":"Notify clinic team","description":"Send an internal Slack summary after approval.","settings":{"provider":"slack","operation":"send_message"}}
+   {"id":"notify","type":"action","title":"Notify clinic team","description":"Send an internal Slack summary after approval.","settings":{"provider":"slack","operation":"send_message","recipient":"Configured internal Slack webhook"}}
   ],
   "edges":[
    {"id":"manual_to_approval","source":"manual","target":"approval","label":"next"},
