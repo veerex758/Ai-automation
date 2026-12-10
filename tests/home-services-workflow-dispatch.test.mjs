@@ -228,3 +228,27 @@ test("live Home Services dispatch is restricted to the exact staff-only four-ste
   assert.match(businessRequestMigration, /item\.step \? 'loop'/);
   assert.match(businessRequestMigration, /customerName\|email\|phone\|consentText/);
 });
+
+
+test("database canvas save validation accepts the same bounded action delays as the application validator", () => {
+  const definition = {
+    version: 1,
+    nodes: [
+      { id: "manual", type: "trigger", title: "Manual request", description: "Start from a saved request.", settings: { event: "manual" } },
+      { id: "followup", type: "action", title: "Wait before follow-up", description: "Use a bounded follow-up delay.", settings: { provider: "internal", operation: "create_task", delay: "15_minutes" } },
+    ],
+    edges: [{ id: "manual_to_followup", source: "manual", target: "followup", label: "next" }],
+  };
+  const accepted = validateDefinition(definition);
+  assert.ok(accepted.definition, accepted.error || "15-minute action delay should be accepted");
+
+  const rejected = validateDefinition({
+    ...definition,
+    nodes: definition.nodes.map((node) => node.id === "followup"
+      ? { ...node, settings: { ...node.settings, delay: "unbounded" } }
+      : node),
+  });
+  assert.equal(rejected.error, "Choose a supported follow-up delay.");
+  assert.match(aiCanvasSaveMigration, /setting_key not in \\('provider', 'operation', 'recipient', 'message', 'url', 'delay'\\)/);
+  assert.match(aiCanvasSaveMigration, /node_settings ->> 'delay' not in \\('immediate', '15_minutes', '1_hour', '1_day'\\)/);
+});
