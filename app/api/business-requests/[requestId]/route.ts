@@ -90,7 +90,7 @@ export async function PATCH(request: NextRequest, context: Context) {
     if (Object.hasOwn(body, "followUpAt")) {
       if (body.followUpAt !== null &&
           (typeof body.followUpAt !== "string" ||
-           !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,3})?)?(?:Z|[+-]\\d{2}:\\d{2})$/.test(body.followUpAt) ||
+           !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(body.followUpAt) ||
            !Number.isFinite(Date.parse(body.followUpAt)))) {
         return NextResponse.json({ error: "Follow-up time must be a valid ISO timestamp with a timezone." }, { status: 400, headers });
       }
