@@ -132,7 +132,7 @@ test("the Business Requests inbox exposes safe-test and approval-gated live cont
 
 test("AI workflow generation remains vendor-neutral in errors and provider diagnostics", () => {
   assert.match(aiGenerationRoute, /createWorkspaceAIGateway\(workspace\.id\)/);
-  assert.doesNotMatch(aiGenerationRoute, /Gemini selected/);
+  assert.doesNotMatch(aiGenerationRoute, /error:\s*"[^"]*Gemini|Gemini\x27s/);
   assert.doesNotMatch(aiGenerationRoute, /latestSuccessfulProvider = "gemini"/);
   assert.doesNotMatch(aiGenerationRoute, /latestAttemptProvider = "gemini"/);
   assert.match(aiGenerationRoute, /AI_PROVIDER_ID_MISSING/);
