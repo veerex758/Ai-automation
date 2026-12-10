@@ -9,6 +9,7 @@ const safeTestMigration = readFileSync(new URL("../supabase/migrations/202612091
 const sharedDispatchMigration = readFileSync(new URL("../supabase/migrations/20261209160000_rexnora_shared_durable_draft_safe_test.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
 const businessRequestMigration = readFileSync(new URL("../supabase/migrations/20261209170000_rexnora_shared_business_request_workflow_dispatch.sql", import.meta.url), "utf8");
+const aiCanvasSaveMigration = readFileSync(new URL("../supabase/migrations/20261210100000_rexnora_ai_canvas_save_compat.sql", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
@@ -124,11 +125,18 @@ test("the Business Requests inbox exposes safe-test and approval-gated live cont
   assert.match(page, /The workflow must pause at its first human-approval step/);
 });
 
+test("database canvas validation permits only the registered provider-neutral AI operation", () => {
+  assert.match(aiCanvasSaveMigration, /action_provider not in \\('internal', 'email', 'slack', 'webhook', 'ai'\\)/);
+  assert.match(aiCanvasSaveMigration, /action_operation not in \\('create_task', 'send_email', 'send_message', 'http_request', 'generate_text'\\)/);
+  assert.match(aiCanvasSaveMigration, /action_provider = 'ai' and action_operation <> 'generate_text'/);
+  assert.match(aiCanvasSaveMigration, /create or replace function private\\.save_workflow_definition_legacy/);
+});
+
 test("Home Services quick-start creates a safe inactive approval-first workflow draft", () => {
   assert.match(dashboard, /createHomeServicesStarter/);
   assert.match(dashboard, /status: "draft"/);
   assert.match(dashboard, /nodeId: "approval", operationId: "request"/);
-  assert.match(dashboard, /nodeId: "gemini", operationId: "generate_text"/);
+  assert.match(dashboard, /nodeId: "ai", operationId: "generate_text"/);
   assert.match(dashboard, /nodeId: "slack", operationId: "send_message"/);
   assert.ok(dashboard.indexOf('id: "approval"') < dashboard.indexOf('id: "qualify"'));
   assert.ok(dashboard.indexOf('id: "qualify"') < dashboard.indexOf('id: "notify"'));
@@ -168,20 +176,20 @@ test("live Home Services dispatch is restricted to the exact staff-only four-ste
   for (const [nodeId, operationId] of [
     ["manual", "start"],
     ["approval", "request"],
-    ["gemini", "generate_text"],
+    ["ai", "generate_text"],
     ["slack", "send_message"],
   ]) {
     assert.ok(route.includes('["' + (nodeId === "manual" ? "trigger" : "action") + '", "' + nodeId + '", "' + operationId + '"]'));
-    assert.ok(migration.includes("nodeId' is distinct from '" + nodeId + "'"));
-    assert.ok(migration.includes("operationId' is distinct from '" + operationId + "'"));
+    assert.ok(businessRequestMigration.includes("nodeId' is distinct from '" + nodeId + "'"));
+    assert.ok(businessRequestMigration.includes("operationId' is distinct from '" + operationId + "'"));
   }
   assert.match(route, /HOME_SERVICES_LIVE_PILOT_STEPS/);
   assert.match(route, /HOME_SERVICES_LIVE_PILOT_SCOPE/);
   assert.match(route, /referencesCustomerIdentity/);
-  assert.match(migration, /p_execution_mode = 'live'/);
+  assert.match(businessRequestMigration, /p_execution_mode = 'live'/);
   assert.match(migration, /jsonb_array_length\(workflow_row\.definition -> 'steps'\) <> 4/);
-  assert.match(migration, /steps' -> 2 ->> 'kind' is distinct from 'action'/);
-  assert.match(migration, /steps' -> 3 ->> 'kind' is distinct from 'action'/);
+  assert.match(businessRequestMigration, /steps' -> 2 ->> 'kind' is distinct from 'action'/);
+  assert.match(businessRequestMigration, /steps' -> 3 ->> 'kind' is distinct from 'action'/);
   assert.match(migration, /item\.step \? 'loop'/);
   assert.match(migration, /customerName\|email\|phone\|consentText/);
 });
