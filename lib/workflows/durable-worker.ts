@@ -389,13 +389,13 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
             reservationHeld = false;
             if (released.reason === "already_consumed") {
               void recordAIProviderCreditLifecycle({
-                workspaceId, provider: "platform", model: "workflow-ai-credit",
-                task: args.task, action: "charged", credits: 1,
+                workspaceId, provider: "platform", model: "credit-reservation",
+                task: "workflow_generation", action: "charged", credits: 1,
               });
             } else if (released.released === true) {
               void recordAIProviderCreditLifecycle({
-                workspaceId, provider: "platform", model: "workflow-ai-credit",
-                task: args.task, action: "rolled_back", credits: 1,
+                workspaceId, provider: "platform", model: "credit-reservation",
+                task: "workflow_generation", action: "rolled_back", credits: 1,
               });
             }
           }
@@ -518,15 +518,15 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
               if (releaseResult.reason === "already_consumed") {
                 reservationHeld = false;
                 void recordAIProviderCreditLifecycle({
-                  workspaceId, provider: "platform", model: "workflow-ai-credit",
-                  task: args.task, action: "charged", credits: 1,
+                  workspaceId, provider: "platform", model: "credit-reservation",
+                  task: "workflow_generation", action: "charged", credits: 1,
                 });
               } else if (releaseResult.released === true || releaseResult.reason === "already_released") {
                 reservationHeld = false;
                 if (releaseResult.released === true) {
                   void recordAIProviderCreditLifecycle({
-                    workspaceId, provider: "platform", model: "workflow-ai-credit",
-                    task: args.task, action: "rolled_back", credits: 1,
+                    workspaceId, provider: "platform", model: "credit-reservation",
+                    task: "workflow_generation", action: "rolled_back", credits: 1,
                   });
                 }
                 throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_FAILED");
@@ -544,8 +544,8 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
               reservationHeld = false;
               if (settlement.duplicate !== true) {
                 void recordAIProviderCreditLifecycle({
-                  workspaceId, provider: "platform", model: "workflow-ai-credit",
-                  task: args.task, action: "charged", credits: 1,
+                  workspaceId, provider: "platform", model: "credit-reservation",
+                  task: "workflow_generation", action: "charged", credits: 1,
                 });
               }
             }
