@@ -120,8 +120,8 @@ test("durable workflow AI supports Rexnora credits and BYOK without hard-coding 
   assert.match(workerService, /release_execution_ai_generation_usage/);
   assert.match(workerService, /deterministicWorkflowAiOperationId/);
   assert.match(workerService, /requestFingerprint/);
-  assert.match(workerService, /settings\.billingMode === "rexnora_credits"/);
-  assert.match(workerService, /settings\.billingMode === "byok"/);
+  assert.match(workerService, /if \(workspaceAIGateway\.settings\.billingMode === "rexnora_credits"\)/);
+  assert.doesNotMatch(workerService, /settings\.billingMode === "byok"/);
   assert.doesNotMatch(workerService, /excludedProviders:\s*\["gemini"\]/);
   assert.match(workerService, /AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN/);
   assert.match(workerService, /AI_WORKFLOW_CREDIT_SETTLEMENT_FAILED/);
