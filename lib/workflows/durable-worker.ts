@@ -16,9 +16,8 @@ import { performSafeHttpRequest } from "@/nodes/safe-http";
 import { getWorkerOperationMapping, getWorkerProvider } from "@/lib/workflows/worker-operation-map";
 import { redactSensitiveData } from "@/lib/integrations/redact-sensitive";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
-import { recordAIProviderAttemptMetric } from "@/lib/ai/observability/provider-health";
+import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 import type { AIProviderAttempt, AIProviderId } from "@/lib/ai/types";
-import { recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
 
 type Job = {
@@ -498,8 +497,9 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
             if (error) {
               // If the settlement committed but its response was lost, the
               // release RPC reports already_consumed and prevents a duplicate charge.
+              let releaseData: unknown;
               try {
-                const { data: releaseData, error: releaseError } = await db.rpc("release_execution_ai_generation_usage", {
+                const release = await db.rpc("release_execution_ai_generation_usage", {
                   p_job_id: job.id,
                   p_lease_token: job.lease_token,
                   p_step_id: stepId,
@@ -507,29 +507,30 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
                   p_release_reason: "settlement_response_unknown",
                   p_provider_usage: providerUsage(),
                 });
-                if (releaseError) throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
-                const releaseResult = releaseData && typeof releaseData === "object"
-                  ? releaseData as { reason?: string; released?: boolean }
-                  : {};
-                if (releaseResult.reason === "already_consumed") {
-                  reservationHeld = false;
+                if (release.error) throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
+                releaseData = release.data;
+              } catch {
+                throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
+              }
+              const releaseResult = releaseData && typeof releaseData === "object"
+                ? releaseData as { reason?: string; released?: boolean }
+                : {};
+              if (releaseResult.reason === "already_consumed") {
+                reservationHeld = false;
+                void recordAIProviderCreditLifecycle({
+                  workspaceId, provider: "platform", model: "workflow-ai-credit",
+                  task: args.task, action: "charged", credits: 1,
+                });
+              } else if (releaseResult.released === true || releaseResult.reason === "already_released") {
+                reservationHeld = false;
+                if (releaseResult.released === true) {
                   void recordAIProviderCreditLifecycle({
                     workspaceId, provider: "platform", model: "workflow-ai-credit",
-                    task: args.task, action: "charged", credits: 1,
+                    task: args.task, action: "rolled_back", credits: 1,
                   });
-                } else if (releaseResult.released === true || releaseResult.reason === "already_released") {
-                  reservationHeld = false;
-                  if (releaseResult.released === true) {
-                    void recordAIProviderCreditLifecycle({
-                      workspaceId, provider: "platform", model: "workflow-ai-credit",
-                      task: args.task, action: "rolled_back", credits: 1,
-                    });
-                  }
-                  throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_FAILED");
-                } else {
-                  throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
                 }
-              } catch {
+                throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_FAILED");
+              } else {
                 throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
               }
             } else {
