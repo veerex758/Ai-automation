@@ -25,10 +25,12 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
   assert.match(migration, /steps' -> 2 ->> 'nodeId' is distinct from 'ai'/);
   assert.match(route, /allowedFields = new Set\(\["requestType", "requestedService", "preferredAppointmentAt"\]\)/);
   assert.match(route, /system\.includes\("private clinic operations team"\)/);
+  assert.match(route, /system\.includes\("do not prescribe"\)/);
+  assert.match(route, /system\.includes\("do not triage"\)/);
   assert.match(worker, /createWorkspaceAIGateway\(workspaceId\)/);
   assert.doesNotMatch(worker, /excludedProviders:\s*\["gemini"\]/);
-  assert.match(worker, /settings\.billingMode === "rexnora_credits"/);
-  assert.match(worker, /settings\.billingMode === "byok"/);
+  assert.match(worker, /if \(workspaceAIGateway\.settings\.billingMode === "rexnora_credits"\)/);
+  assert.doesNotMatch(worker, /settings\.billingMode === "byok"/);
   assert.match(worker, /reserve_execution_ai_generation_usage/);
   assert.match(worker, /consume_execution_ai_generation_usage/);
   assert.match(worker, /release_execution_ai_generation_usage/);
