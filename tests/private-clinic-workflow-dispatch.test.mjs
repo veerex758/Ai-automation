@@ -26,10 +26,14 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
   assert.match(route, /allowedFields = new Set\(\["requestType", "requestedService", "preferredAppointmentAt"\]\)/);
   assert.match(route, /system\.includes\("private clinic operations team"\)/);
   assert.match(worker, /createWorkspaceAIGateway\(workspaceId\)/);
-  assert.match(worker, /excludedProviders: \["gemini"\]/);
+  assert.doesNotMatch(worker, /excludedProviders:\s*\["gemini"\]/);
+  assert.match(worker, /settings\.billingMode === "rexnora_credits"/);
+  assert.match(worker, /settings\.billingMode === "byok"/);
+  assert.match(worker, /reserve_execution_ai_generation_usage/);
+  assert.match(worker, /consume_execution_ai_generation_usage/);
+  assert.match(worker, /release_execution_ai_generation_usage/);
   assert.match(worker, /AIVANTA_LIVE_AI_GATEWAY_ENABLED/);
-  assert.match(worker, /settings\.billingMode !== "byok"/);
-  assert.match(worker, /AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED/);
+  assert.doesNotMatch(worker, /AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED/);
   for (const [kind, nodeId, operationId] of [
     ["trigger", "manual", "start"],
     ["action", "approval", "request"],
