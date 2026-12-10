@@ -249,6 +249,6 @@ test("database canvas save validation accepts the same bounded action delays as 
       : node),
   });
   assert.equal(rejected.error, "Choose a supported follow-up delay.");
-  assert.match(aiCanvasSaveMigration, /setting_key not in \\('provider', 'operation', 'recipient', 'message', 'url', 'delay'\\)/);
-  assert.match(aiCanvasSaveMigration, /node_settings ->> 'delay' not in \\('immediate', '15_minutes', '1_hour', '1_day'\\)/);
+  assert.ok(aiCanvasSaveMigration.includes("setting_key not in ('provider', 'operation', 'recipient', 'message', 'url', 'delay')"));
+  assert.ok(aiCanvasSaveMigration.includes("node_settings ->> 'delay' not in ('immediate', '15_minutes', '1_hour', '1_day')"));
 });
