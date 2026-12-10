@@ -427,9 +427,10 @@ select ok(
    'id','industry','requestType','requestedService','preferredAppointmentAt','createdAt'
   ] from public.execution_jobs
   where id=(select (result->>'job_id')::uuid from clinic_dry_dispatch))
- and (select jsonb_object_length(payload #> '{input,businessRequest}') = 6
-  from public.execution_jobs
-  where id=(select (result->>'job_id')::uuid from clinic_dry_dispatch))
+ and (select count(*) = 6
+  from public.execution_jobs as job,
+       pg_catalog.jsonb_object_keys(job.payload #> '{input,businessRequest}') as request_key
+  where job.id=(select (result->>'job_id')::uuid from clinic_dry_dispatch))
  and not (select (payload #> '{input,businessRequest}') ?| array[
    'customerName','email','phone','consentStatus','consentAt','consentText',
    'contactPreference','symptoms','diagnosis','medication','medicalHistory'
