@@ -396,7 +396,7 @@ export default function DashboardPage() {
                 <div className="quick-template-icon lime">⌂</div>
                 <div className="quick-template-meta"><span>Home Services & Trades</span><span>First pilot</span></div>
                 <h3>Intake, approval & qualification</h3>
-                <p>Create a manual-request workflow that pauses for staff approval, uses Rexnora's workspace-routed AI gateway to qualify the job and sends an internal Slack summary. It never messages the customer or confirms a quote, booking or technician.</p>
+                <p>Create a manual-request workflow that pauses for staff approval, uses Rexnora&apos;s workspace-routed AI gateway to qualify the job and sends an internal Slack summary. It never messages the customer or confirms a quote, booking or technician.</p>
                 <button type="button" onClick={() => void createHomeServicesStarter()} disabled={savingWorkflow}>
                   {savingWorkflow ? "Creating draft…" : "Create Home Services draft"} <span>↗</span>
                 </button>
