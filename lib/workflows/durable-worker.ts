@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { getAdminSupabaseConfig } from "@/lib/supabase/admin";
 import { decryptWorkspaceCredentials, encryptWorkspaceCredentialsV2, type WorkspaceCredentials } from "@/lib/integrations/workspace-credentials";
@@ -16,7 +17,8 @@ import { getWorkerOperationMapping, getWorkerProvider } from "@/lib/workflows/wo
 import { redactSensitiveData } from "@/lib/integrations/redact-sensitive";
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
 import { recordAIProviderAttemptMetric } from "@/lib/ai/observability/provider-health";
-import type { AITask } from "@/lib/ai/types";
+import type { AIProviderAttempt, AIProviderId, AITask } from "@/lib/ai/types";
+import { recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
 
 type Job = {
@@ -28,6 +30,11 @@ type Job = {
 
 type DbClient = ReturnType<typeof client>;
 const MAX_LIVE_ACTION_STEPS = 30;
+
+function deterministicWorkflowAiOperationId(jobId: string, stepId: string): string {
+  const digest = createHash("sha256").update("rexnora:workflow-ai-credit:" + jobId + ":" + stepId).digest("hex").slice(0, 32);
+  return digest.slice(0, 8) + "-" + digest.slice(8, 12) + "-4" + digest.slice(13, 16) + "-a" + digest.slice(17, 20) + "-" + digest.slice(20, 32);
+}
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
 
@@ -339,63 +346,215 @@ function executionContext(credentials: WorkspaceCredentials, webhookVerified: bo
         if (leaseState.cancelled || leaseState.controller.signal.aborted) throw new Error("EXECUTION_CANCELLED");
         if (leaseState.lost) throw new Error("EXECUTION_LEASE_LOST");
         workspaceAIGateway ??= await createWorkspaceAIGateway(workspaceId);
-        // Workflow-step AI billing is not yet connected to a worker-safe
-        // reservation/settlement RPC. Never spend platform credits here until
-        // that lifecycle exists; BYOK calls are billed directly by the provider.
-        if (workspaceAIGateway.settings.billingMode !== "byok") {
-          throw new Error("AI_WORKFLOW_CREDIT_METERING_NOT_SUPPORTED");
+
+        const idempotencyPrefix = "rexnora:" + job.id + ":";
+        const stepId = typeof args.operationId === "string" && args.operationId.startsWith(idempotencyPrefix)
+          ? args.operationId.slice(idempotencyPrefix.length)
+          : "";
+        if (!/^[a-zA-Z0-9_-]{1,64}$/.test(stepId)) {
+          throw new Error("AI_WORKFLOW_STEP_CONTEXT_INVALID");
         }
-        const deadlineAt = Date.now() + 45_000;
-        const result = await workspaceAIGateway.gateway.generateText({
-          systemPrompt: args.system,
+        const operationId = deterministicWorkflowAiOperationId(job.id, stepId);
+        const requestFingerprint = createHash("sha256").update(JSON.stringify({
+          task: args.task,
+          system: args.system,
           prompt: args.prompt,
           temperature: args.temperature ?? 0.2,
           maxOutputTokens: args.maxOutputTokens ?? 400,
-        }, {
-          task: args.task,
-          operationId: args.operationId || ("rexnora:" + job.id + ":ai-step"),
-          // Gemini is temporarily excluded from pilot workflow calls. The
-          // shared gateway chooses from the remaining configured, qualified
-          // providers and still applies workspace health/fallback settings.
-          excludedProviders: ["gemini"],
-          signal: leaseState.controller.signal,
-          timeoutMs: 15_000,
-          deadlineAt,
-          attemptBudget: {
-            remainingProviderAttempts: 6,
-            totalProviderAttempts: 0,
-            deadlineAt,
-            maxProviderAttempts: 6,
-            maxAttemptsPerProvider: 2,
-          },
-          onProviderAttempt: (attempt) => {
-            if (!attempt.provider) return;
-            void recordAIProviderAttemptMetric({
-              workspaceId,
-              provider: attempt.provider,
-              model: attempt.model,
-              task: args.task,
-              outcome: attempt.status >= 200 && attempt.status < 300 ? "success" : "failure",
-              statusCode: attempt.status,
-              latencyMs: attempt.durationMs ?? 0,
-              fallbackUsed: attempt.fallbackUsed === true,
-              schemaEvaluated: false,
-              schemaFailure: false,
-              inputTokens: attempt.inputTokens ?? 0,
-              outputTokens: attempt.outputTokens ?? 0,
-            });
-          },
-        });
-        if (leaseState.cancelled || leaseState.controller.signal.aborted) throw new Error("EXECUTION_CANCELLED");
-        if (leaseState.lost) throw new Error("EXECUTION_LEASE_LOST");
-        return {
-          text: result.output,
-          provider: result.provider,
-          model: result.model,
-          inputTokens: result.usage.inputTokens,
-          outputTokens: result.usage.outputTokens,
-          fallbackUsed: result.fallbackUsed,
+        })).digest("hex");
+        const providerUsageByModel = new Map<string, {
+          provider: AIProviderId;
+          model: string;
+          inputTokens: number;
+          outputTokens: number;
+          totalTokens: number;
+          providerCostUsd?: number;
+          fallbackUsed: boolean;
+        }>();
+        let reservationHeld = false;
+
+        const providerUsage = () => Array.from(providerUsageByModel.values());
+        const releaseCreditReservation = async (reason: string) => {
+          if (!reservationHeld || workspaceAIGateway?.settings.billingMode !== "rexnora_credits") return;
+          const { data, error } = await db.rpc("release_execution_ai_generation_usage", {
+            p_job_id: job.id,
+            p_lease_token: job.lease_token,
+            p_step_id: stepId,
+            p_operation_id: operationId,
+            p_release_reason: reason,
+            p_provider_usage: providerUsage(),
+          });
+          if (error) throw new Error("AI_WORKFLOW_CREDIT_RELEASE_FAILED");
+          const released = data && typeof data === "object" ? data as { released?: boolean; reason?: string } : {};
+          if (released.released === true || released.reason === "already_consumed" || released.reason === "already_released") {
+            reservationHeld = false;
+            if (released.released === true) {
+              void recordAIProviderCreditLifecycle({
+                workspaceId, provider: "platform", model: "workflow-ai-credit",
+                task: args.task, action: "rolled_back", credits: 1,
+              });
+            }
+          }
         };
+
+        if (workspaceAIGateway.settings.billingMode === "rexnora_credits") {
+          const { data, error } = await db.rpc("reserve_execution_ai_generation_usage", {
+            p_job_id: job.id,
+            p_lease_token: job.lease_token,
+            p_step_id: stepId,
+            p_operation_id: operationId,
+            p_request_fingerprint: requestFingerprint,
+          });
+          if (error) throw new Error("AI_WORKFLOW_CREDIT_RESERVATION_FAILED");
+          const reservation = data && typeof data === "object"
+            ? data as { allowed?: boolean; reason?: string }
+            : {};
+          if (reservation.allowed !== true) {
+            if (reservation.reason === "limit_reached" || reservation.reason === "subscription_inactive" ||
+                reservation.reason === "enterprise_limits_not_configured") {
+              throw new Error("AI_CREDIT_LIMIT_REACHED");
+            }
+            if (reservation.reason === "operation_in_progress") throw new Error("AI_WORKFLOW_CREDIT_OPERATION_IN_PROGRESS");
+            if (reservation.reason === "already_consumed") throw new Error("AI_WORKFLOW_CREDIT_ALREADY_CONSUMED");
+            throw new Error("AI_WORKFLOW_CREDIT_RESERVATION_FAILED");
+          }
+          reservationHeld = true;
+        }
+
+        const deadlineAt = Date.now() + 45_000;
+        const onProviderAttempt = (attempt: AIProviderAttempt) => {
+          if (!attempt.provider) return;
+          void recordAIProviderAttemptMetric({
+            workspaceId,
+            provider: attempt.provider,
+            model: attempt.model,
+            task: args.task,
+            outcome: attempt.status >= 200 && attempt.status < 300 ? "success" : "failure",
+            statusCode: attempt.status,
+            latencyMs: attempt.durationMs ?? 0,
+            fallbackUsed: attempt.fallbackUsed === true,
+            schemaEvaluated: false,
+            schemaFailure: false,
+            inputTokens: attempt.inputTokens ?? 0,
+            outputTokens: attempt.outputTokens ?? 0,
+          });
+          const usageKey = attempt.provider + "\u0000" + attempt.model;
+          const current = providerUsageByModel.get(usageKey) ?? {
+            provider: attempt.provider,
+            model: attempt.model,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            fallbackUsed: false,
+          };
+          current.inputTokens += attempt.inputTokens ?? 0;
+          current.outputTokens += attempt.outputTokens ?? 0;
+          current.totalTokens += attempt.totalTokens ?? ((attempt.inputTokens ?? 0) + (attempt.outputTokens ?? 0));
+          if (typeof attempt.providerCostUsd === "number" && Number.isFinite(attempt.providerCostUsd) && attempt.providerCostUsd >= 0) {
+            current.providerCostUsd = (current.providerCostUsd ?? 0) + attempt.providerCostUsd;
+          }
+          current.fallbackUsed ||= attempt.fallbackUsed === true;
+          providerUsageByModel.set(usageKey, current);
+        };
+
+        try {
+          const result = await workspaceAIGateway.gateway.generateText({
+            systemPrompt: args.system,
+            prompt: args.prompt,
+            temperature: args.temperature ?? 0.2,
+            maxOutputTokens: args.maxOutputTokens ?? 400,
+          }, {
+            task: args.task,
+            operationId: "rexnora:" + job.id + ":" + stepId,
+            signal: leaseState.controller.signal,
+            timeoutMs: 15_000,
+            deadlineAt,
+            attemptBudget: {
+              remainingProviderAttempts: 6,
+              totalProviderAttempts: 0,
+              deadlineAt,
+              maxProviderAttempts: 6,
+              maxAttemptsPerProvider: 2,
+            },
+            onProviderAttempt,
+          });
+
+          if (leaseState.cancelled || leaseState.controller.signal.aborted) throw new Error("EXECUTION_CANCELLED");
+          if (leaseState.lost) throw new Error("EXECUTION_LEASE_LOST");
+
+          if (reservationHeld) {
+            const { data, error } = await db.rpc("consume_execution_ai_generation_usage", {
+              p_job_id: job.id,
+              p_lease_token: job.lease_token,
+              p_step_id: stepId,
+              p_operation_id: operationId,
+              p_provider_usage: providerUsage(),
+            });
+            if (error) {
+              // If the settlement committed but its response was lost, the
+              // release RPC reports already_consumed and prevents a duplicate charge.
+              try {
+                const { data: releaseData, error: releaseError } = await db.rpc("release_execution_ai_generation_usage", {
+                  p_job_id: job.id,
+                  p_lease_token: job.lease_token,
+                  p_step_id: stepId,
+                  p_operation_id: operationId,
+                  p_release_reason: "settlement_response_unknown",
+                  p_provider_usage: providerUsage(),
+                });
+                if (releaseError) throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
+                const releaseResult = releaseData && typeof releaseData === "object"
+                  ? releaseData as { reason?: string; released?: boolean }
+                  : {};
+                if (releaseResult.reason !== "already_consumed" && releaseResult.released !== true) {
+                  throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
+                }
+                reservationHeld = false;
+                if (releaseResult.reason === "already_consumed") {
+                  void recordAIProviderCreditLifecycle({
+                    workspaceId, provider: "platform", model: "workflow-ai-credit",
+                    task: args.task, action: "charged", credits: 1,
+                  });
+                }
+              } catch {
+                throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN");
+              }
+            } else {
+              const settlement = data && typeof data === "object"
+                ? data as { allowed?: boolean; duplicate?: boolean }
+                : {};
+              if (settlement.allowed !== true) {
+                await releaseCreditReservation("settlement_rejected");
+                throw new Error("AI_WORKFLOW_CREDIT_SETTLEMENT_FAILED");
+              }
+              reservationHeld = false;
+              if (settlement.duplicate !== true) {
+                void recordAIProviderCreditLifecycle({
+                  workspaceId, provider: "platform", model: "workflow-ai-credit",
+                  task: args.task, action: "charged", credits: 1,
+                });
+              }
+            }
+          }
+
+          return {
+            text: result.output,
+            provider: result.provider,
+            model: result.model,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            fallbackUsed: result.fallbackUsed,
+          };
+        } catch (error) {
+          if (reservationHeld) {
+            try { await releaseCreditReservation("generation_failed"); }
+            catch {
+              // The reservation expires automatically if cleanup cannot reach
+              // the database. It is never converted into a customer charge.
+            }
+          }
+          throw error;
+        }
       },
     },
     signal: leaseState.controller.signal,
