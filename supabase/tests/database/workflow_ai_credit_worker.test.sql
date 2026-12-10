@@ -46,7 +46,7 @@ insert into public.workflow_runs(
   'd5611111-1111-4111-8111-111111111111',
   'b5611111-1111-4111-8111-111111111111',
   'c5611111-1111-4111-8111-111111111111',
-  2,'live','running','a5611111-1111-4111-8111-111111111111',
+  1,'live','running','a5611111-1111-4111-8111-111111111111',
   'workflow-ai-credit-test-run',now()
 );
 
@@ -58,7 +58,7 @@ insert into public.execution_jobs(
   'b5611111-1111-4111-8111-111111111111',
   'c5611111-1111-4111-8111-111111111111',
   'd5611111-1111-4111-8111-111111111111',
-  2,'{"version":1,"nodes":[{"id":"manual","type":"trigger","title":"Manual","description":"A manual test trigger.","settings":{"event":"manual"}}]}'::jsonb,'live',
+  1,'{"version":1,"nodes":[{"id":"manual","type":"trigger","title":"Manual","description":"A manual test trigger.","settings":{"event":"manual"}}]}'::jsonb,'live',
   'workflow-ai-credit-test-job','{}'::jsonb,'running',1,1,
   'f5611111-1111-4111-8111-111111111111',now()+interval '2 minutes','pgTAP-worker',now()
 );
