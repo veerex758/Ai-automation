@@ -25,6 +25,9 @@ type BusinessRequest = {
   preferred_appointment_at: string | null;
   status: string;
   workflow_run_id: string | null;
+  assigned_to: string | null;
+  follow_up_at: string | null;
+  outcome_code: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -34,6 +37,7 @@ type RequestResponse = {
   total?: number;
   offset?: number;
   limit?: number;
+  currentUserId?: string;
   workspace?: { id?: string; name?: string };
 };
 type WorkspaceWorkflow = { id: string; name: string; description?: string; status: string };
@@ -100,6 +104,13 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+function formatDateTimeLocal(value: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 function titleCase(value: string) {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
@@ -112,6 +123,7 @@ function serviceLabel(request: BusinessRequest) {
 export default function BusinessRequestsPage() {
   const [requests, setRequests] = useState<BusinessRequest[]>([]);
   const [workspaceName, setWorkspaceName] = useState("Your workspace");
+  const [currentUserId, setCurrentUserId] = useState("");
   const [industryFilter, setIndustryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -127,6 +139,7 @@ export default function BusinessRequestsPage() {
   const [workflowLoadError, setWorkflowLoadError] = useState("");
   const [selectedWorkflowByRequest, setSelectedWorkflowByRequest] = useState<Record<string, string>>({});
   const [dispatchingRequestId, setDispatchingRequestId] = useState("");
+  const [updatingRequestId, setUpdatingRequestId] = useState("");
   const submissionIdRef = useRef<string | null>(null);
 
   const fetchRequests = useCallback(async (offset: number, append: boolean) => {
@@ -142,6 +155,7 @@ export default function BusinessRequestsPage() {
       if (!response.ok) throw new Error(result.error || "Could not load business requests.");
       const next = Array.isArray(result.requests) ? result.requests : [];
       setRequests((current) => append ? [...current, ...next] : next);
+      if (typeof result.currentUserId === "string") setCurrentUserId(result.currentUserId);
       setTotal(typeof result.total === "number" ? result.total : next.length);
       if (typeof result.workspace?.name === "string" && result.workspace.name.trim()) {
         setWorkspaceName(result.workspace.name.trim());
@@ -238,6 +252,28 @@ export default function BusinessRequestsPage() {
       setDispatchingRequestId("");
     }
   }
+  async function updateBusinessRequest(request: BusinessRequest, changes: Record<string, unknown>) {
+    if (updatingRequestId) return;
+    setUpdatingRequestId(request.id);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/business-requests/" + encodeURIComponent(request.id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(changes),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Could not update this business request.");
+      setNotice("Request lifecycle updated and recorded in workspace audit history.");
+      await fetchRequests(0, false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not update this business request.");
+    } finally {
+      setUpdatingRequestId("");
+    }
+  }
+
   function updateForm<K extends keyof RequestForm>(key: K, value: RequestForm[K]) {
     submissionIdRef.current = null;
     setForm((current) => ({ ...current, [key]: value }));
@@ -473,6 +509,57 @@ export default function BusinessRequestsPage() {
                     {request.industry === "private_clinic" && request.preferred_appointment_at && <span>Requested time: {formatDate(request.preferred_appointment_at)}</span>}
                   </div>
                   {request.industry === "home_services" && request.request_summary && <p className="br-request-summary">{request.request_summary}</p>}
+                  <section className="br-lifecycle-panel" aria-label="Request owner, follow-up and outcome">
+                    <div className="br-lifecycle-heading"><strong>Request handling</strong><span>{updatingRequestId === request.id ? "Saving…" : "Operator recorded"}</span></div>
+                    <div className="br-lifecycle-grid">
+                      <div className="br-owner-control">
+                        <span>Owner</span>
+                        <strong>{request.assigned_to === currentUserId ? "Assigned to you" : request.assigned_to ? "Assigned to a workspace member" : "Unassigned"}</strong>
+                        <button type="button" onClick={() => void updateBusinessRequest(request, { assignedTo: request.assigned_to === currentUserId ? null : currentUserId })} disabled={!currentUserId || updatingRequestId === request.id}>
+                          {request.assigned_to === currentUserId ? "Unassign me" : "Assign to me"}
+                        </button>
+                      </div>
+                      <label>Status
+                        <select value={request.status} onChange={(event) => void updateBusinessRequest(request, { status: event.target.value })} disabled={updatingRequestId === request.id}>
+                          <option value="new">New</option>
+                          <option value="needs_review">Needs review</option>
+                          <option value="approved">Approved</option>
+                          {request.industry === "home_services" && <option value="scheduled">Scheduled</option>}
+                          <option value="in_progress">In progress</option>
+                          <option value="completed">Completed</option>
+                          <option value="cancelled">Cancelled</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                      </label>
+                      <label>Follow-up time
+                        <input type="datetime-local" value={formatDateTimeLocal(request.follow_up_at)} onChange={(event) => void updateBusinessRequest(request, { followUpAt: event.target.value ? new Date(event.target.value).toISOString() : null })} disabled={updatingRequestId === request.id} />
+                      </label>
+                      <label>Outcome
+                        <select value={request.outcome_code ?? ""} onChange={(event) => void updateBusinessRequest(request, { outcomeCode: event.target.value || null })} disabled={updatingRequestId === request.id}>
+                          <option value="">Not recorded</option>
+                          {request.industry === "home_services" ? <>
+                            <option value="callback_scheduled">Callback scheduled</option>
+                            <option value="estimate_requested">Estimate requested</option>
+                            <option value="inspection_requested">Inspection requested</option>
+                            <option value="service_scheduled">Service scheduled</option>
+                            <option value="service_completed">Service completed</option>
+                            <option value="not_proceeded">Did not proceed</option>
+                            <option value="unreachable">Unable to reach</option>
+                            <option value="declined">Declined</option>
+                            <option value="cancelled">Cancelled</option>
+                          </> : <>
+                            <option value="appointment_request_received">Appointment request received</option>
+                            <option value="staff_follow_up_required">Staff follow-up required</option>
+                            <option value="not_proceeded">Did not proceed</option>
+                            <option value="unreachable">Unable to reach</option>
+                            <option value="declined">Declined</option>
+                            <option value="cancelled">Cancelled</option>
+                          </>}
+                        </select>
+                      </label>
+                    </div>
+                    <small>{request.industry === "private_clinic" ? "Administrative tracking only. Scheduling, patient messaging and clinical decisions are not enabled." : "Recording a follow-up or outcome does not automatically contact the customer or confirm technician availability."}</small>
+                  </section>
                   {request.workflow_run_id && <small className="br-linked-run">Latest linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
                   {(request.industry === "home_services" || request.industry === "private_clinic") && (request.status === "new" || request.status === "needs_review") && (
                     <div className="br-workflow-controls">
