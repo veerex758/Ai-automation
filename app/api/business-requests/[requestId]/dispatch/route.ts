@@ -78,7 +78,7 @@ function isApprovalFirstWorkflow(steps: RegisteredWorkflowStep[]) {
 const HOME_SERVICES_LIVE_PILOT_STEPS = [
   ["trigger", "manual", "start"],
   ["action", "approval", "request"],
-  ["action", "gemini", "generate_text"],
+  ["action", "ai", "generate_text"],
   ["action", "slack", "send_message"],
 ] as const;
 
@@ -98,6 +98,45 @@ function isHomeServicesLivePilotWorkflow(steps: RegisteredWorkflowStep[]) {
       return step.kind === kind && step.nodeId === nodeId && step.operationId === operationId && !step.loop;
     })
     && steps.every((step) => !referencesCustomerIdentity(step.input));
+}
+
+function referencesPrivateClinicSensitiveData(value: unknown): boolean {
+  const allowedFields = new Set(["requestType", "requestedService", "preferredAppointmentAt"]);
+  if (typeof value === "string") {
+    const references = value.matchAll(/\{\{\s*manual\.payload\.businessRequest\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/gi);
+    for (const reference of references) {
+      if (!allowedFields.has(reference[1])) return true;
+    }
+    return false;
+  }
+  if (Array.isArray(value)) return value.some(referencesPrivateClinicSensitiveData);
+  if (isRecord(value)) return Object.values(value).some(referencesPrivateClinicSensitiveData);
+  return false;
+}
+
+function isPrivateClinicPilotWorkflow(steps: RegisteredWorkflowStep[]) {
+  const qualificationInput = steps[2] && isRecord(steps[2].input) ? steps[2].input : {};
+  const notificationInput = steps[3] && isRecord(steps[3].input) ? steps[3].input : {};
+  const system = typeof qualificationInput.system === "string" ? qualificationInput.system.toLowerCase() : "";
+  const prompt = typeof qualificationInput.prompt === "string" ? qualificationInput.prompt : "";
+  const message = typeof notificationInput.message === "string" ? notificationInput.message : "";
+  return steps.length === HOME_SERVICES_LIVE_PILOT_STEPS.length
+    && steps.every((step, index) => {
+      const [kind, nodeId, operationId] = HOME_SERVICES_LIVE_PILOT_STEPS[index];
+      return step.kind === kind && step.nodeId === nodeId && step.operationId === operationId && !step.loop;
+    })
+    && steps.every((step) => !referencesPrivateClinicSensitiveData(step.input))
+    && system.includes("private clinic operations team")
+    && system.includes("administrative routing only")
+    && system.includes("do not diagnose")
+    && system.includes("do not prescribe")
+    && system.includes("do not triage")
+    && prompt.includes("{{manual.payload.businessRequest.requestType}}")
+    && prompt.includes("{{manual.payload.businessRequest.requestedService}}")
+    && prompt.includes("{{manual.payload.businessRequest.preferredAppointmentAt}}")
+    && message.toLowerCase().includes("clinic request for staff review")
+    && message.includes("{{qualify.text}}")
+    && message.includes("No appointment has been booked or confirmed.");
 }
 
 export async function POST(request: NextRequest, context: Context) {
@@ -147,8 +186,8 @@ export async function POST(request: NextRequest, context: Context) {
       .maybeSingle();
     if (requestError) throw requestError;
     if (!businessRequest) return privateJson({ error: "Business request not found in this workspace." }, { status: 404 });
-    if (businessRequest.industry !== "home_services") {
-      return privateJson({ error: "The first workflow dispatch path currently supports Home Services requests only." }, { status: 409 });
+    if (businessRequest.industry !== "home_services" && businessRequest.industry !== "private_clinic") {
+      return privateJson({ error: "This workflow dispatch path supports the configured Home Services and Private Clinic pilots only." }, { status: 409 });
     }
 
     const { data: workflow, error: workflowError } = await supabase.from("workflows")
@@ -179,10 +218,17 @@ export async function POST(request: NextRequest, context: Context) {
       }, { status: 422 });
     }
 
-    if (mode === "live") {
+    if (businessRequest.industry === "private_clinic" && !isPrivateClinicPilotWorkflow(steps)) {
+      return privateJson({
+        error: "Private Clinic workflows are limited to manual intake, human approval, administrative qualification and an internal staff notification. Patient messaging, appointment booking, clinical assessment and arbitrary external actions are not enabled.",
+        code: "PRIVATE_CLINIC_PILOT_SCOPE",
+      }, { status: 422 });
+    }
+
+    if (mode === "live" && businessRequest.industry === "home_services") {
       if (!isHomeServicesLivePilotWorkflow(steps)) {
         return privateJson({
-          error: "The first live Home Services pilot supports only manual intake, human approval, Gemini qualification and internal Slack notification. Payments, bookings, customer messaging, CRM writes and arbitrary HTTP actions are not enabled.",
+          error: "The first live Home Services pilot supports only manual intake, human approval, workspace-routed AI qualification and internal Slack notification. Payments, bookings, customer messaging, CRM writes and arbitrary HTTP actions are not enabled.",
           code: "HOME_SERVICES_LIVE_PILOT_SCOPE",
         }, { status: 422 });
       }
@@ -218,6 +264,12 @@ export async function POST(request: NextRequest, context: Context) {
           }
         }
       }
+    }
+
+    // Every live business-request dispatch, including the Private Clinic pilot,
+    // must pass the same provider/connection/runtime policy before a durable job
+    // is created. Industry-specific scope checks above remain stricter.
+    if (mode === "live") {
       const livePolicyError = validateDurableLiveSteps(steps);
       if (livePolicyError) {
         return privateJson({ error: "This workflow is not approved for live execution.", code: livePolicyError }, { status: 403 });
@@ -225,7 +277,12 @@ export async function POST(request: NextRequest, context: Context) {
     }
 
     const idempotencyKey = deterministicIdempotencyKey(workspace.id, requestId, workflow.id, workflow.version, mode);
-    const { data, error } = await db.rpc("dispatch_home_services_request_workflow", {
+    // Preserve the Home Services RPC as a compatibility wrapper; both paths
+    // ultimately use the same canonical business-request dispatcher and queue.
+    const dispatchProcedure = businessRequest.industry === "private_clinic"
+      ? "dispatch_business_request_workflow"
+      : "dispatch_home_services_request_workflow";
+    const { data, error } = await db.rpc(dispatchProcedure, {
       p_workspace_id: workspace.id,
       p_request_id: requestId,
       p_workflow_id: workflow.id,
@@ -251,11 +308,11 @@ export async function POST(request: NextRequest, context: Context) {
     after(async () => {
       try {
         const workerResult = await runDurableWorker();
-        console.info("Home Services workflow wake-up completed.", { jobId: result.job_id, status: workerResult });
+        console.info("Business request workflow wake-up completed.", { jobId: result.job_id, status: workerResult });
       } catch (workerError) {
         const errorCode = workerError instanceof Error && /^[A-Z0-9_]{1,64}$/.test(workerError.message)
           ? workerError.message : "WORKER_WAKEUP_FAILED";
-        console.error("Home Services workflow wake-up failed.", { errorCode, jobId: result.job_id });
+        console.error("Business request workflow wake-up failed.", { errorCode, jobId: result.job_id });
       }
     });
 
@@ -268,7 +325,7 @@ export async function POST(request: NextRequest, context: Context) {
       duplicate: result.duplicate === true,
     }, { status: result.duplicate ? 200 : 202 });
   } catch (error) {
-    console.error("Home Services workflow dispatch failed.", {
+    console.error("Business request workflow dispatch failed.", {
       errorCode: error instanceof Error && /^[A-Z0-9_]{1,64}$/.test(error.message) ? error.message : "BUSINESS_REQUEST_DISPATCH_FAILED",
     });
     return privateJson({ error: "Could not dispatch this business request." }, { status: 500 });

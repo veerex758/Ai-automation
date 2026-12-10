@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { AITask, AIProviderId } from "@/lib/ai/types";
 
 export type AuthConfig =
   | { type: "none" }
@@ -28,6 +29,24 @@ export type NodeContext = {
   rateLimit?: { consume(args: { key: string; limit: number; windowMs: number }): Promise<{ allowed: boolean; remaining: number; retryAfterMs: number }> };
   /** Current durable workflow step ID, supplied by the checkpoint-aware runner. */
   workflowStepId?: string;
+  /** Workspace-routed AI generation; callers choose a task, never a provider or model. */
+  ai?: {
+    generateText(args: {
+      task: AITask;
+      prompt: string;
+      system?: string;
+      maxOutputTokens?: number;
+      temperature?: number;
+      operationId?: string;
+    }): Promise<{
+      text: string;
+      provider: AIProviderId;
+      model: string;
+      inputTokens: number;
+      outputTokens: number;
+      fallbackUsed: boolean;
+    }>;
+  };
   /** Creates or reuses a human decision bound to the active durable job and step. */
   workflowDecisions?: {
     request(args: { stepId: string; title: string; description?: string; expiresInSeconds: number }): Promise<{

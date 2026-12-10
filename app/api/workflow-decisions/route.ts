@@ -34,8 +34,63 @@ export async function GET(request: NextRequest) {
       hasWorkspacePermission(supabase, workspace.id, user.id, "operations.manage"),
     ]);
     if (error) throw error;
+
+    const rows = data ?? [];
+    const workflowNames = new Map<string, string>();
+    const requestByRun = new Map<string, {
+      id: string;
+      industry: string;
+      request_type: string;
+      requested_service: string;
+      urgency: string | null;
+      service_area: string | null;
+      preferred_appointment_at: string | null;
+    }>();
+
+    if (rows.length > 0) {
+      const workflowIds = Array.from(new Set(rows.map((row) => row.workflow_id)));
+      const runIds = Array.from(new Set(rows.map((row) => row.run_id)));
+      const [workflowResult, requestResult] = await Promise.all([
+        db.from("workflows")
+          .select("id,name")
+          .eq("workspace_id", workspace.id)
+          .in("id", workflowIds),
+        // Deliberately omit customer identity, contact details, consent wording
+        // and free-text summaries. Clinic context stays administrative-only.
+        db.from("workspace_business_requests")
+          .select("id,workflow_run_id,industry,request_type,requested_service,urgency,service_area,preferred_appointment_at")
+          .eq("workspace_id", workspace.id)
+          .in("workflow_run_id", runIds),
+      ]);
+      if (workflowResult.error) throw workflowResult.error;
+      if (requestResult.error) throw requestResult.error;
+
+      for (const workflow of workflowResult.data ?? []) {
+        if (typeof workflow.id === "string" && typeof workflow.name === "string") {
+          workflowNames.set(workflow.id, workflow.name);
+        }
+      }
+      for (const request of requestResult.data ?? []) {
+        if (typeof request.workflow_run_id === "string" && typeof request.id === "string") {
+          requestByRun.set(request.workflow_run_id, {
+            id: request.id,
+            industry: request.industry,
+            request_type: request.request_type,
+            requested_service: request.requested_service,
+            urgency: request.urgency,
+            service_area: request.service_area,
+            preferred_appointment_at: request.preferred_appointment_at,
+          });
+        }
+      }
+    }
+
     return NextResponse.json({
-      decisions: data ?? [],
+      decisions: rows.map((decision) => ({
+        ...decision,
+        workflow_name: workflowNames.get(decision.workflow_id) ?? null,
+        business_request: requestByRun.get(decision.run_id) ?? null,
+      })),
       canResolve,
       workspace: { id: workspace.id, name: workspace.name },
     }, { headers });

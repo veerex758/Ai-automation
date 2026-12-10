@@ -210,3 +210,89 @@ test("Home Services inbox can safely test a saved draft without enabling live di
   expect(dispatchBody).toEqual({ workflowId, mode: "dry_run" });
   // The request and workflow APIs are mocked: no staging records, jobs or provider calls are created.
 });
+
+test("Private Clinic inbox safely tests an administrative draft without exposing patient details", async ({ page }) => {
+  const requestId = "ee220000-0000-4000-8000-000000000101";
+  const workflowId = "ee220000-0000-4000-8000-000000000202";
+  let dispatchBody: unknown;
+
+  await page.route("**/api/business-requests?*", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        total: 1,
+        offset: 0,
+        limit: 50,
+        workspace: { id: "ee220000-0000-4000-8000-000000000001", name: "E2E workspace" },
+        requests: [{
+          id: requestId,
+          industry: "private_clinic",
+          request_type: "appointment_request",
+          source: "manual",
+          customer_name: "Rexnora E2E Clinic Request",
+          email: null,
+          phone: null,
+          contact_preference: "email",
+          consent_status: "unknown",
+          consent_at: null,
+          consent_text: null,
+          requested_service: "dental",
+          urgency: null,
+          service_area: null,
+          request_summary: null,
+          preferred_appointment_at: "2027-01-12T10:00:00.000Z",
+          status: "new",
+          workflow_run_id: null,
+          created_at: "2026-12-09T10:00:00.000Z",
+          updated_at: "2026-12-09T10:00:00.000Z",
+        }],
+      }),
+    });
+  });
+
+  await page.route("**/api/workflows", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        workflows: [{
+          id: workflowId,
+          name: "Private Clinic E2E Draft",
+          description: "Mocked administrative approval-first draft for UI acceptance.",
+          status: "Draft",
+        }],
+      }),
+    });
+  });
+
+  await page.route(`**/api/business-requests/${requestId}/dispatch`, async (route) => {
+    dispatchBody = route.request().postDataJSON();
+    await route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "queued",
+        runId: "ee220000-0000-4000-8000-000000000303",
+        jobId: "ee220000-0000-4000-8000-000000000404",
+        duplicate: false,
+        mode: "dry_run",
+      }),
+    });
+  });
+
+  await page.goto("/dashboard/business-requests");
+  const card = page.locator(".br-request-card").filter({ hasText: "Rexnora E2E Clinic Request" });
+  await expect(card).toBeVisible();
+  await expect(card.getByText("PRIVATE CLINIC")).toBeVisible();
+  await expect(card.getByText(/Requested time:/)).toBeVisible();
+  await expect(card.getByLabel("Workflow to test")).toHaveValue(workflowId);
+  await expect(card.getByRole("button", { name: "Test safely" })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "Activate before live use" })).toBeDisabled();
+  await expect(card.getByText(/No patient contact, clinical assessment or booking confirmation is enabled/)).toBeVisible();
+
+  await card.getByRole("button", { name: "Test safely" }).click();
+  await expect(page.getByText("Safe test queued. The saved workflow is simulated; no AI provider or external integration step is called.")).toBeVisible();
+  expect(dispatchBody).toEqual({ workflowId, mode: "dry_run" });
+  // All request/workflow/dispatch endpoints are mocked; no synthetic patient row or provider call is created.
+});

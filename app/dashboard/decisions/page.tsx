@@ -6,6 +6,15 @@ import DashboardSidebar from "../dashboard-sidebar";
 import "./decisions.css";
 
 type DecisionStatus = "pending" | "approved" | "rejected" | "expired" | "invalidated";
+type BusinessRequestContext = {
+  id: string;
+  industry: "home_services" | "private_clinic";
+  request_type: string;
+  requested_service: string;
+  urgency: string | null;
+  service_area: string | null;
+  preferred_appointment_at: string | null;
+};
 type Decision = {
   id: string;
   workflow_id: string;
@@ -20,6 +29,8 @@ type Decision = {
   expires_at: string;
   decided_at: string | null;
   decision_note: string | null;
+  workflow_name: string | null;
+  business_request: BusinessRequestContext | null;
 };
 type InboxResponse = {
   error?: string;
@@ -33,6 +44,10 @@ function formatDate(value: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Unknown";
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+function titleCase(value: string) {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function timeRemaining(value: string) {
@@ -166,8 +181,27 @@ export default function DecisionInboxPage() {
                     </div>
                     <div className="decision-card-title"><h3>{decision.title}</h3><small>{decision.step_id}</small></div>
                     {decision.description && <p className="decision-description">{decision.description}</p>}
+                    {decision.business_request && (
+                      <section className="decision-business-context" aria-label="Linked business request context">
+                        <div className="decision-business-context-header">
+                          <span>{decision.business_request.industry === "private_clinic" ? "PRIVATE CLINIC · ADMINISTRATIVE REQUEST" : "HOME SERVICES REQUEST"}</span>
+                          <code>#{decision.business_request.id.slice(0, 8)}</code>
+                        </div>
+                        <strong>{titleCase(decision.business_request.requested_service)} · {titleCase(decision.business_request.request_type)}</strong>
+                        {decision.business_request.industry === "home_services" && decision.business_request.urgency && (
+                          <span>Customer-reported urgency: {titleCase(decision.business_request.urgency)}. This is not a safety assessment.</span>
+                        )}
+                        {decision.business_request.industry === "home_services" && decision.business_request.service_area && (
+                          <span>Service area: {decision.business_request.service_area}</span>
+                        )}
+                        {decision.business_request.industry === "private_clinic" && decision.business_request.preferred_appointment_at && (
+                          <span>Preferred time requested: {formatDate(decision.business_request.preferred_appointment_at)}. This is not an available slot or a confirmed booking.</span>
+                        )}
+                        <Link href="/dashboard/business-requests">Open business request inbox</Link>
+                      </section>
+                    )}
                     <div className="decision-context-grid">
-                      <div><span>Workflow</span><code>{decision.workflow_id.slice(0, 8)}</code></div>
+                      <div><span>Workflow</span><span>{decision.workflow_name || decision.workflow_id.slice(0, 8)}</span></div>
                       <div><span>Run</span><code>{decision.run_id.slice(0, 8)}</code></div>
                       <div><span>Requested</span><span>{formatDate(decision.requested_at)}</span></div>
                       <div><span>Deadline</span><span>{formatDate(decision.expires_at)}</span></div>

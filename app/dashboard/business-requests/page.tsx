@@ -6,7 +6,19 @@ import DashboardSidebar from "../dashboard-sidebar";
 import "./business-requests.css";
 
 type Industry = "home_services" | "private_clinic";
+type BusinessRequestAuditEvent = {
+  actor: "you" | "workspace_member" | "system";
+  created_at: string;
+  changed_fields: string[];
+};
+type BusinessRequestExecution = {
+  status: "queued" | "running" | "retry_wait" | "waiting" | "succeeded" | "dead_letter" | "cancelled";
+  attempts: number;
+  max_attempts: number;
+  available_at: string;
+};
 type BusinessRequest = {
+  execution_state: BusinessRequestExecution | null;
   id: string;
   industry: Industry;
   request_type: string;
@@ -25,6 +37,10 @@ type BusinessRequest = {
   preferred_appointment_at: string | null;
   status: string;
   workflow_run_id: string | null;
+  assigned_to: string | null;
+  follow_up_at: string | null;
+  outcome_code: string | null;
+  lifecycle_events: BusinessRequestAuditEvent[];
   created_at: string;
   updated_at: string;
 };
@@ -34,6 +50,7 @@ type RequestResponse = {
   total?: number;
   offset?: number;
   limit?: number;
+  currentUserId?: string;
   workspace?: { id?: string; name?: string };
 };
 type WorkspaceWorkflow = { id: string; name: string; description?: string; status: string };
@@ -100,6 +117,13 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+function formatDateTimeLocal(value: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 function titleCase(value: string) {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
@@ -109,9 +133,22 @@ function serviceLabel(request: BusinessRequest) {
   return choices.find((choice) => choice.value === request.requested_service)?.label ?? titleCase(request.requested_service);
 }
 
+function executionStatusLabel(status: BusinessRequestExecution["status"]) {
+  switch (status) {
+    case "queued": return "Queued";
+    case "running": return "Running";
+    case "retry_wait": return "Retry scheduled";
+    case "waiting": return "Paused / waiting";
+    case "succeeded": return "Completed";
+    case "dead_letter": return "Stopped after retry limit";
+    case "cancelled": return "Cancelled";
+  }
+}
+
 export default function BusinessRequestsPage() {
   const [requests, setRequests] = useState<BusinessRequest[]>([]);
   const [workspaceName, setWorkspaceName] = useState("Your workspace");
+  const [currentUserId, setCurrentUserId] = useState("");
   const [industryFilter, setIndustryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -127,6 +164,7 @@ export default function BusinessRequestsPage() {
   const [workflowLoadError, setWorkflowLoadError] = useState("");
   const [selectedWorkflowByRequest, setSelectedWorkflowByRequest] = useState<Record<string, string>>({});
   const [dispatchingRequestId, setDispatchingRequestId] = useState("");
+  const [updatingRequestId, setUpdatingRequestId] = useState("");
   const submissionIdRef = useRef<string | null>(null);
 
   const fetchRequests = useCallback(async (offset: number, append: boolean) => {
@@ -142,6 +180,7 @@ export default function BusinessRequestsPage() {
       if (!response.ok) throw new Error(result.error || "Could not load business requests.");
       const next = Array.isArray(result.requests) ? result.requests : [];
       setRequests((current) => append ? [...current, ...next] : next);
+      if (typeof result.currentUserId === "string") setCurrentUserId(result.currentUserId);
       setTotal(typeof result.total === "number" ? result.total : next.length);
       if (typeof result.workspace?.name === "string" && result.workspace.name.trim()) {
         setWorkspaceName(result.workspace.name.trim());
@@ -210,7 +249,9 @@ export default function BusinessRequestsPage() {
       return;
     }
     if (mode === "live" && !window.confirm(
-      "Queue this Home Services request for live execution? The workflow must pause at its first human-approval step. After an authorized person approves, later configured actions may run. Customer contact actions also require recorded consent."
+      request.industry === "private_clinic"
+        ? "Queue this administrative Private Clinic workflow for live execution? It must pause for staff approval. Patient messaging, clinical assessment and appointment booking are not enabled."
+        : "Queue this Home Services request for live execution? The workflow must pause at its first human-approval step. After an authorized person approves, later configured actions may run. Customer contact actions also require recorded consent."
     )) return;
 
     setDispatchingRequestId(request.id);
@@ -225,13 +266,36 @@ export default function BusinessRequestsPage() {
       const result = await response.json() as { error?: string; runId?: string; duplicate?: boolean; status?: string };
       if (!response.ok) throw new Error(result.error || "Could not dispatch this business request.");
       setNotice(mode === "dry_run"
-        ? "Safe test queued. The saved workflow is simulated; no external provider actions will run."
-        : "Live workflow queued. Review and resolve its approval in the Decision Inbox before downstream actions continue.");
+        ? "Safe test queued. The saved workflow is simulated; no AI provider or external integration step is called."
+        : request.industry === "private_clinic"
+          ? "Private Clinic administrative workflow queued. Authorized staff must resolve its approval in the Decision Inbox; no patient-facing action or booking is enabled."
+          : "Home Services workflow queued. Review and resolve its approval in the Decision Inbox before downstream actions continue.");
       await fetchRequests(0, false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not dispatch this business request.");
     } finally {
       setDispatchingRequestId("");
+    }
+  }
+  async function updateBusinessRequest(request: BusinessRequest, changes: Record<string, unknown>) {
+    if (updatingRequestId) return;
+    setUpdatingRequestId(request.id);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/business-requests/" + encodeURIComponent(request.id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(changes),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Could not update this business request.");
+      setNotice("Request lifecycle updated and recorded in workspace audit history.");
+      await fetchRequests(0, false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not update this business request.");
+    } finally {
+      setUpdatingRequestId("");
     }
   }
 
@@ -470,8 +534,79 @@ export default function BusinessRequestsPage() {
                     {request.industry === "private_clinic" && request.preferred_appointment_at && <span>Requested time: {formatDate(request.preferred_appointment_at)}</span>}
                   </div>
                   {request.industry === "home_services" && request.request_summary && <p className="br-request-summary">{request.request_summary}</p>}
-                  {request.workflow_run_id && <small className="br-linked-run">Latest linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
-                  {request.industry === "home_services" && (request.status === "new" || request.status === "needs_review") && (
+                  <section className="br-lifecycle-panel" aria-label="Request owner, follow-up and outcome">
+                    <div className="br-lifecycle-heading"><strong>Request handling</strong><span>{updatingRequestId === request.id ? "Saving…" : "Operator recorded"}</span></div>
+                    <div className="br-lifecycle-grid">
+                      <div className="br-owner-control">
+                        <span>Owner</span>
+                        <strong>{request.assigned_to === currentUserId ? "Assigned to you" : request.assigned_to ? "Assigned to a workspace member" : "Unassigned"}</strong>
+                        <button type="button" onClick={() => void updateBusinessRequest(request, { assignedTo: request.assigned_to === currentUserId ? null : currentUserId })} disabled={!currentUserId || updatingRequestId === request.id}>
+                          {request.assigned_to === currentUserId ? "Unassign me" : "Assign to me"}
+                        </button>
+                      </div>
+                      <label>Status
+                        <select value={request.status} onChange={(event) => void updateBusinessRequest(request, { status: event.target.value })} disabled={updatingRequestId === request.id}>
+                          <option value="new">New</option>
+                          <option value="needs_review">Needs review</option>
+                          <option value="approved">Approved</option>
+                          {request.industry === "home_services" && <option value="scheduled">Scheduled</option>}
+                          <option value="in_progress">In progress</option>
+                          <option value="completed">Completed</option>
+                          <option value="cancelled">Cancelled</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                      </label>
+                      <label>Follow-up time
+                        <input type="datetime-local" value={formatDateTimeLocal(request.follow_up_at)} onChange={(event) => void updateBusinessRequest(request, { followUpAt: event.target.value ? new Date(event.target.value).toISOString() : null })} disabled={updatingRequestId === request.id} />
+                      </label>
+                      <label>Outcome
+                        <select value={request.outcome_code ?? ""} onChange={(event) => void updateBusinessRequest(request, { outcomeCode: event.target.value || null })} disabled={updatingRequestId === request.id}>
+                          <option value="">Not recorded</option>
+                          {request.industry === "home_services" ? <>
+                            <option value="callback_scheduled">Callback scheduled</option>
+                            <option value="estimate_requested">Estimate requested</option>
+                            <option value="inspection_requested">Inspection requested</option>
+                            <option value="service_scheduled">Service scheduled</option>
+                            <option value="service_completed">Service completed</option>
+                            <option value="not_proceeded">Did not proceed</option>
+                            <option value="unreachable">Unable to reach</option>
+                            <option value="declined">Declined</option>
+                            <option value="cancelled">Cancelled</option>
+                          </> : <>
+                            <option value="appointment_request_received">Appointment request received</option>
+                            <option value="staff_follow_up_required">Staff follow-up required</option>
+                            <option value="not_proceeded">Did not proceed</option>
+                            <option value="unreachable">Unable to reach</option>
+                            <option value="declined">Declined</option>
+                            <option value="cancelled">Cancelled</option>
+                          </>}
+                        </select>
+                      </label>
+                    </div>
+                    <small>{request.industry === "private_clinic" ? "Administrative tracking only. Scheduling, patient messaging and clinical decisions are not enabled." : "Recording a follow-up or outcome does not automatically contact the customer or confirm technician availability."}</small>
+                  </section>
+                  {request.lifecycle_events.length > 0 && (
+                    <section className="br-request-timeline" aria-label="Recent request audit history">
+                      <strong>Recent updates</strong>
+                      {request.lifecycle_events.map((event, index) => (
+                        <div key={request.id + "-audit-" + index}>
+                          <span>{formatDate(event.created_at)}</span>
+                          <span>{event.actor === "you" ? "Updated by you" : event.actor === "workspace_member" ? "Updated by a workspace member" : "System update"}</span>
+                          <small>{event.changed_fields.map(titleCase).join(" · ") || "Request updated"}</small>
+                        </div>
+                      ))}
+                    </section>
+                  )}
+                  {request.workflow_run_id && <small className="br-linked-run">
+                    Latest workflow run: {request.execution_state
+                      ? executionStatusLabel(request.execution_state.status) + " · attempt " + request.execution_state.attempts + "/" + request.execution_state.max_attempts
+                      : request.workflow_run_id.slice(0, 8)}
+                    {request.execution_state && ["retry_wait", "waiting"].includes(request.execution_state.status)
+                      ? " · Next attempt or resume: " + formatDate(request.execution_state.available_at)
+                      : ""}
+                    {" · "}<Link href={"/dashboard/activity/" + encodeURIComponent(request.workflow_run_id)}>View run details</Link>
+                  </small>}
+                  {(request.industry === "home_services" || request.industry === "private_clinic") && (request.status === "new" || request.status === "needs_review") && (
                     <div className="br-workflow-controls">
                       <label>Workflow to test
                         <select
@@ -499,10 +634,14 @@ export default function BusinessRequestsPage() {
                           className="br-live-button"
                           onClick={() => void dispatchBusinessRequest(request, "live")}
                           disabled={dispatchingRequestId === request.id || selectedWorkflowForRequest(request.id)?.status.toLowerCase() !== "active"}
-                        >{selectedWorkflowForRequest(request.id)?.status.toLowerCase() === "active" ? "Queue live approval" : "Activate before live use"}</button>
+                        >{selectedWorkflowForRequest(request.id)?.status.toLowerCase() === "active"
+                          ? request.industry === "private_clinic" ? "Queue staff approval" : "Queue live approval"
+                          : "Activate before live use"}</button>
                       </div>
                       <small className="br-workflow-note">
-                        Saved drafts and active workflows can be tested safely. Live dispatch is available only after explicit activation checks pass. Live runs pause at human approval; outbound customer contact requires recorded consent and the recorded contact channel.
+                        {request.industry === "private_clinic"
+                          ? "Clinic runs are restricted to administrative qualification and internal staff notification after approval. No patient contact, clinical assessment or booking confirmation is enabled."
+                          : "Home Services live runs pause at human approval. Customer contact is not part of the first pilot; later contact actions require explicit consent and the recorded channel."}
                       </small>
                       {workflowLoadError && workflows.length === 0 && <small className="br-workflow-error">{workflowLoadError}</small>}
                     </div>
@@ -511,7 +650,7 @@ export default function BusinessRequestsPage() {
               ))}
             </div>
             {requests.length < total && <div className="br-load-more"><button type="button" className="br-secondary-button" onClick={() => void fetchRequests(requests.length, true)} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more requests"}</button></div>}
-            <p className="br-footnote">Home Services requests can be tested safely or queued through an approval-first workflow. A live run does not itself authorize customer messaging, confirm a quote, book an appointment or promise technician availability.</p>
+            <p className="br-footnote">Home Services and Private Clinic requests use the same approval-first workflow engine. The clinic pilot is limited to a privacy-minimized administrative summary and internal staff notification: it does not contact patients, perform clinical assessment or confirm appointments. Home Services also requires staff review before downstream work and does not promise quotes, bookings or technician availability.</p>
           </section>
         </div>
       </section>

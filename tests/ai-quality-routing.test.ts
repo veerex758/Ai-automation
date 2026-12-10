@@ -172,3 +172,19 @@ test("schema repair reuses the end-to-end workflow-generation qualification pool
   assert.equal(out[0].primaryModel, "openai/gpt-oss-120b");
   assert.deepEqual(out[0].fallbackModels, []);
 });
+
+test("an excluded configured primary does not block a qualified available provider", async () => {
+  const store: AIModelQualityStore = {
+    listEligibleModels: async () => [q("groq", "summarization", "llama")],
+    recordEvaluation: async () => ({ eligible: true, reasons: [] }),
+  };
+  // Gemini is the workspace primary but was excluded for this operation.
+  // Groq is present only because it is configured and benchmark-qualified.
+  const routes = [
+    { provider: { id: "groq" }, primaryModel: "llama", fallbackModels: [] },
+  ] as never;
+  const out = await applyQualityAwareRouting(routes, "summarization", store, true, "gemini");
+  assert.equal(out.length, 1);
+  assert.equal(out[0].provider.id, "groq");
+  assert.equal(out[0].primaryModel, "llama");
+});

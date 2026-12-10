@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
 const sidebar = readFileSync(new URL("../app/dashboard/dashboard-sidebar.tsx", import.meta.url), "utf8");
 const api = readFileSync(new URL("../app/api/business-requests/route.ts", import.meta.url), "utf8");
+const updateApi = readFileSync(new URL("../app/api/business-requests/[requestId]/route.ts", import.meta.url), "utf8");
 
 test("business requests are reachable from workspace navigation", () => {
   assert.match(sidebar, /"business-requests"/);
@@ -56,8 +57,14 @@ test("Clinic appointment preferences are explicitly not confirmations", () => {
   assert.match(page, /preferredAppointmentAt/);
 });
 
-test("request inbox exposes only the guarded Home Services dispatch path", () => {
-  assert.doesNotMatch(page, /method: "PATCH"|method: "DELETE"|send_email|send_whatsapp/i);
+test("request inbox combines guarded workflow dispatch with bounded lifecycle updates", () => {
+  assert.doesNotMatch(page, /method: "DELETE"|send_email|send_whatsapp/i);
+  assert.match(page, /method: "PATCH"/);
+  assert.match(page, /updateBusinessRequest\(request, \{ assignedTo:/);
+  assert.match(page, /updateBusinessRequest\(request, \{ followUpAt:/);
+  assert.match(page, /updateBusinessRequest\(request, \{ outcomeCode:/);
+  assert.match(updateApi, /"operations\.manage"/);
+  assert.match(updateApi, /allowedKeys = \["status", "assignedTo", "followUpAt", "outcomeCode"\]/);
   assert.match(page, /dispatchBusinessRequest\(request, "dry_run"\)/);
   assert.match(page, /dispatchBusinessRequest\(request, "live"\)/);
   assert.match(page, /Queue live approval/);
@@ -69,4 +76,15 @@ test("requests remain workspace-scoped in the rendered view and are paginated", 
   assert.match(page, /Workspace scoped/);
   assert.match(page, /Load more requests/);
   assert.match(page, /offset: String\(offset\)/);
+});
+
+
+test("business request cards show the durable run state and link to safe run diagnostics", () => {
+  assert.ok(page.includes("execution_state: BusinessRequestExecution | null"));
+  assert.ok(page.includes("function executionStatusLabel"));
+  assert.ok(page.includes("Retry scheduled"));
+  assert.ok(page.includes("Paused / waiting"));
+  assert.ok(page.includes("Stopped after retry limit"));
+  assert.ok(page.includes("View run details"));
+  assert.ok(page.includes('href={"/dashboard/activity/" + encodeURIComponent(request.workflow_run_id)}'));
 });
