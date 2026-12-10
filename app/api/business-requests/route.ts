@@ -53,8 +53,51 @@ export async function GET(request: NextRequest) {
 
     const { data, error, count } = await query;
     if (error) throw error;
+
+    const requestRows = data ?? [];
+    const lifecycleByRequest = new Map<string, Array<{
+      actor: "you" | "workspace_member" | "system";
+      created_at: string;
+      changed_fields: string[];
+    }>>();
+    if (requestRows.length > 0) {
+      const requestIds = requestRows.map((row) => row.id);
+      const { data: events, error: auditError } = await db.from("audit_events")
+        .select("resource_id,actor_user_id,created_at,metadata")
+        .eq("workspace_id", workspace.id)
+        .eq("resource_type", "workspace_business_request")
+        .eq("event_type", "business_request.updated")
+        .in("resource_id", requestIds)
+        .order("created_at", { ascending: false })
+        .limit(Math.min(500, requestIds.length * 8));
+      if (auditError) throw auditError;
+
+      const allowedChangedFields = new Set(["status", "assigned_to", "follow_up_at", "outcome_code"]);
+      for (const event of events ?? []) {
+        if (typeof event.resource_id !== "string" || typeof event.created_at !== "string") continue;
+        const metadata = event.metadata && typeof event.metadata === "object" && !Array.isArray(event.metadata)
+          ? event.metadata as Record<string, unknown> : {};
+        const changedFields = Array.isArray(metadata.changed_fields)
+          ? metadata.changed_fields.filter((field): field is string =>
+              typeof field === "string" && allowedChangedFields.has(field))
+          : [];
+        const history = lifecycleByRequest.get(event.resource_id) ?? [];
+        if (history.length < 3) {
+          history.push({
+            actor: event.actor_user_id === user.id ? "you" : event.actor_user_id ? "workspace_member" : "system",
+            created_at: event.created_at,
+            changed_fields: changedFields,
+          });
+          lifecycleByRequest.set(event.resource_id, history);
+        }
+      }
+    }
+
     return NextResponse.json({
-      requests: data ?? [],
+      requests: requestRows.map((row) => ({
+        ...row,
+        lifecycle_events: lifecycleByRequest.get(row.id) ?? [],
+      })),
       total: count ?? 0,
       limit,
       offset,
