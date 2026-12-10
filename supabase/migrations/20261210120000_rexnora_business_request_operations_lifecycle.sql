@@ -192,7 +192,7 @@ begin
     raise exception 'Outcome is not available for this business-request industry' using errcode = '22023';
   end if;
 
-  if request_row.industry = 'private_clinic' and v_status = 'scheduled' then
+  if p_changes ? 'status' and request_row.industry = 'private_clinic' and v_status = 'scheduled' then
     raise exception 'Clinic appointment scheduling is not enabled by this pilot' using errcode = '22023';
   end if;
 
