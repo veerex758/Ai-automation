@@ -29,8 +29,16 @@ on conflict (workspace_id) do update set plan_key='free',status='active';
 insert into public.workflows(id,workspace_id,name,description,definition,status,version,created_by) values
   ('c5611111-1111-4111-8111-111111111111','b5611111-1111-4111-8111-111111111111',
    'Worker AI credit test','Tests a lease-bound AI step reservation.',
-   '{"version":1,"nodes":[]}'::jsonb,'active',1,'a5611111-1111-4111-8111-111111111111')
+   '{}'::jsonb,'active',1,'a5611111-1111-4111-8111-111111111111')
 on conflict (id) do nothing;
+
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"a5611111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+select * from public.save_workflow_definition(
+  'c5611111-1111-4111-8111-111111111111',
+  '{"version":1,"nodes":[{"id":"manual","type":"trigger","title":"Manual","description":"A manual test trigger.","settings":{"event":"manual"}}]}'::jsonb
+);
+reset role;
 
 insert into public.workflow_runs(
   id,workspace_id,workflow_id,workflow_version,mode,status,created_by,idempotency_key,started_at
@@ -38,7 +46,7 @@ insert into public.workflow_runs(
   'd5611111-1111-4111-8111-111111111111',
   'b5611111-1111-4111-8111-111111111111',
   'c5611111-1111-4111-8111-111111111111',
-  1,'live','running','a5611111-1111-4111-8111-111111111111',
+  2,'live','running','a5611111-1111-4111-8111-111111111111',
   'workflow-ai-credit-test-run',now()
 );
 
@@ -50,7 +58,7 @@ insert into public.execution_jobs(
   'b5611111-1111-4111-8111-111111111111',
   'c5611111-1111-4111-8111-111111111111',
   'd5611111-1111-4111-8111-111111111111',
-  1,'{"version":1,"nodes":[]}'::jsonb,'live',
+  2,'{"version":1,"nodes":[{"id":"manual","type":"trigger","title":"Manual","description":"A manual test trigger.","settings":{"event":"manual"}}]}'::jsonb,'live',
   'workflow-ai-credit-test-job','{}'::jsonb,'running',1,1,
   'f5611111-1111-4111-8111-111111111111',now()+interval '2 minutes','pgTAP-worker',now()
 );
