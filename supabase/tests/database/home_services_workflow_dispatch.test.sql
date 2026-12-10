@@ -369,19 +369,23 @@ select is(
  'request links to the latest live workflow run without deleting earlier run history'
 );
 
--- Temporary diagnostic of the exact persisted definition consumed by the
--- SQL-level Private Clinic pilot validator.
+-- Diagnose the exact predicate results from the persisted Clinic starter.
 select diag((
  select jsonb_build_object(
    'step_count', jsonb_array_length(w.definition -> 'steps'),
-   'system', w.definition -> 'steps' -> 2 -> 'input' ->> 'system',
-   'prompt', w.definition -> 'steps' -> 2 -> 'input' ->> 'prompt',
-   'message', w.definition -> 'steps' -> 3 -> 'input' ->> 'message',
-   'has_loop', exists(
-     select 1 from jsonb_array_elements(w.definition -> 'steps') as item(step)
-     where item.step ? 'loop'
-   ),
-   'forbidden_references', (
+   'system_private_clinic', lower(w.definition -> 'steps' -> 2 -> 'input' ->> 'system') like '%private clinic operations team%',
+   'system_admin_only', lower(w.definition -> 'steps' -> 2 -> 'input' ->> 'system') like '%administrative routing only%',
+   'system_no_diagnose', lower(w.definition -> 'steps' -> 2 -> 'input' ->> 'system') like '%do not diagnose%',
+   'system_no_prescribe', lower(w.definition -> 'steps' -> 2 -> 'input' ->> 'system') like '%do not prescribe%',
+   'system_no_triage', lower(w.definition -> 'steps' -> 2 -> 'input' ->> 'system') like '%do not triage%',
+   'prompt_request_type', position('{{manual.payload.businessRequest.requestType}}' in w.definition -> 'steps' -> 2 -> 'input' ->> 'prompt') > 0,
+   'prompt_service', position('{{manual.payload.businessRequest.requestedService}}' in w.definition -> 'steps' -> 2 -> 'input' ->> 'prompt') > 0,
+   'prompt_preferred_at', position('{{manual.payload.businessRequest.preferredAppointmentAt}}' in w.definition -> 'steps' -> 2 -> 'input' ->> 'prompt') > 0,
+   'message_heading', lower(w.definition -> 'steps' -> 3 -> 'input' ->> 'message') like '%clinic request for staff review%',
+   'message_ai_output', position('{{qualify.text}}' in w.definition -> 'steps' -> 3 -> 'input' ->> 'message') > 0,
+   'message_no_booking', position('No appointment has been booked or confirmed.' in w.definition -> 'steps' -> 3 -> 'input' ->> 'message') > 0,
+   'has_loop', exists(select 1 from jsonb_array_elements(w.definition -> 'steps') as item(step) where item.step ? 'loop'),
+   'forbidden_reference_steps', (
      select coalesce(jsonb_agg(item.step ->> 'id'), '[]'::jsonb)
      from jsonb_array_elements(w.definition -> 'steps') as item(step)
      where coalesce(item.step -> 'input', '{}'::jsonb)::text
@@ -392,7 +396,7 @@ select diag((
  where w.id=(select workflow_id from pg_temp.dispatch_workflow_fixtures where fixture='private_clinic')
 )::text);
 
--- The Private Clinic path uses the shared dispatcher and a minimal
+-- The Private Clinic path uses the shared dispatcher-- The Private Clinic path uses the shared dispatcher and a minimal
 -- administrative payload. It must not forward customer identifiers or consent.
 create temporary table clinic_dry_dispatch as
 select public.dispatch_business_request_workflow(
