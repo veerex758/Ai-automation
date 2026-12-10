@@ -55,6 +55,39 @@ export async function GET(request: NextRequest) {
     if (error) throw error;
 
     const requestRows = data ?? [];
+    // Each business request points to its latest durable workflow run. Read only
+    // safe queue metadata; never return job payloads, workflow definitions,
+    // checkpoints, lease tokens or provider output to the request inbox.
+    const executionByRun = new Map<string, {
+      status: "queued" | "running" | "retry_wait" | "waiting" | "succeeded" | "dead_letter" | "cancelled";
+      attempts: number;
+      max_attempts: number;
+      available_at: string;
+    }>();
+    const runIds = Array.from(new Set(requestRows
+      .map((row) => row.workflow_run_id)
+      .filter((runId): runId is string => typeof runId === "string" && runId.length > 0)));
+    if (runIds.length > 0) {
+      const { data: jobs, error: jobsError } = await db.from("execution_jobs")
+        .select("run_id,status,attempts,max_attempts,available_at,created_at")
+        .eq("workspace_id", workspace.id)
+        .in("run_id", runIds)
+        .order("created_at", { ascending: false });
+      if (jobsError) throw jobsError;
+      const allowedExecutionStatuses = new Set([
+        "queued", "running", "retry_wait", "waiting", "succeeded", "dead_letter", "cancelled",
+      ]);
+      for (const job of jobs ?? []) {
+        if (typeof job.run_id !== "string" || executionByRun.has(job.run_id)) continue;
+        if (typeof job.status !== "string" || !allowedExecutionStatuses.has(job.status)) continue;
+        executionByRun.set(job.run_id, {
+          status: job.status as "queued" | "running" | "retry_wait" | "waiting" | "succeeded" | "dead_letter" | "cancelled",
+          attempts: Number.isInteger(job.attempts) ? job.attempts : 0,
+          max_attempts: Number.isInteger(job.max_attempts) ? job.max_attempts : 0,
+          available_at: typeof job.available_at === "string" ? job.available_at : "",
+        });
+      }
+    }
     const lifecycleByRequest = new Map<string, Array<{
       actor: "you" | "workspace_member" | "system";
       created_at: string;
@@ -96,6 +129,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       requests: requestRows.map((row) => ({
         ...row,
+        execution_state: typeof row.workflow_run_id === "string"
+          ? executionByRun.get(row.workflow_run_id) ?? null
+          : null,
         lifecycle_events: lifecycleByRequest.get(row.id) ?? [],
       })),
       total: count ?? 0,
