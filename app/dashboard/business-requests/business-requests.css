@@ -92,3 +92,11 @@
 .br-lifecycle-panel>small{display:block;margin-top:10px;color:#8194a9;font-size:8px;line-height:1.55}
 @media(max-width:760px){.br-lifecycle-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.br-lifecycle-grid{grid-template-columns:1fr}.br-lifecycle-heading{align-items:flex-start;flex-direction:column}}
+
+.br-request-timeline{display:grid;gap:8px;margin-top:11px;padding:11px 13px;border-left:2px solid #425a73;background:#0b131c}
+.br-request-timeline>strong{font-size:8px;text-transform:uppercase;letter-spacing:.7px;color:#a8bbd0}
+.br-request-timeline>div{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:4px 10px;align-items:baseline}
+.br-request-timeline>div>span{font-size:8px;color:#91a4b8}
+.br-request-timeline>div>span:nth-child(2){color:#c2d0df}
+.br-request-timeline>div>small{grid-column:2;font-size:7px;color:#71859b}
+@media(max-width:520px){.br-request-timeline>div{grid-template-columns:1fr;gap:2px}.br-request-timeline>div>small{grid-column:1}}
