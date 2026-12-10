@@ -16,7 +16,7 @@ import { sanitizeProviderMessage } from "@/lib/ai/errors";
 const { assessWorkflowFeasibility } = conversationalBuilder;
 import { createWorkspaceAIGateway } from "@/lib/ai/workspace-gateway";
 import { validateWorkflowPlannerEnvelope, WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA } from "@/lib/ai/validation/workflow-schema";
-import type { AIProviderAttempt, AIRequestStage } from "@/lib/ai/types";
+import type { AIProviderAttempt, AIProviderId, AIRequestStage } from "@/lib/ai/types";
 import { recordAIProviderAttemptMetric, recordAIProviderCreditLifecycle } from "@/lib/ai/observability/provider-health";
 
 export const runtime = "nodejs";
@@ -26,6 +26,13 @@ export const maxDuration = 60;
 const MAX_REAL_ESTATE_OUTCOME_LENGTH = 240;
 const REAL_ESTATE_CRM_PROVIDERS = new Set(["pipedrive", "zoho_crm", "freshsales"]);
 const IDEMPOTENCY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function configuredModelForProvider(provider?: AIProviderId): string | undefined {
+  if (provider === "gemini") return (process.env.GEMINI_AI_MODEL || "gemini-3.8-flash").trim();
+  if (provider === "groq") return (process.env.GROQ_AI_MODEL || "openai/gpt-oss-120b").trim();
+  if (provider === "cloudflare") return (process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+  return undefined;
+}
+
 
 export async function POST(request: NextRequest) {
   let gatewayForRequest: ReturnType<typeof createAIGateway> | undefined;
@@ -39,9 +46,9 @@ export async function POST(request: NextRequest) {
   const pendingMetricWrites: Promise<void>[] = [];
   let releaseReservation: (() => Promise<{ released?: boolean; duplicate?: boolean; reason?: string }>) | null = null;
   let reservationConsumed = false;
-  let latestSuccessfulProvider = "gemini";
+  let latestSuccessfulProvider: AIProviderId | undefined;
   let latestSuccessfulModel = "";
-  let latestAttemptProvider = "gemini";
+  let latestAttemptProvider: AIProviderId | undefined;
   let latestAttemptModel = "";
   let providerAttemptObserver: ((attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair", stage: AIRequestStage) => void) | undefined;
   const aiAttemptBudget = {
@@ -75,7 +82,10 @@ export async function POST(request: NextRequest) {
         ...(args.task === "workflow_generation"
           ? {
               schema: WORKFLOW_PLANNER_ENVELOPE_JSON_SCHEMA,
-              validate: (value: unknown, provider) => validateWorkflowPlannerEnvelope(value, "registry", provider || "gemini"),
+              validate: (value: unknown, provider) => {
+                if (!provider) throw new Error("AI_PROVIDER_ID_MISSING");
+                return validateWorkflowPlannerEnvelope(value, "registry", provider);
+              },
             }
           : {}),
       },
@@ -277,7 +287,20 @@ export async function POST(request: NextRequest) {
     }
 
     const onProviderAttempt = (attempt: AIProviderAttempt, task: "workflow_generation" | "workflow_schema_repair" = "workflow_generation", stage: AIRequestStage = "business_outcome") => {
-      const provider = attempt.provider || "gemini";
+      const provider = attempt.provider;
+      if (!provider) {
+        // The gateway normally attaches the selected provider to every attempt.
+        // Never attribute an unknown attempt to a particular vendor.
+        logOperationalEvent({
+          event: "workflow_generation",
+          requestId,
+          operationId,
+          route: "/api/ai/generate-workflow",
+          outcome: "failure",
+          errorCode: "AI_PROVIDER_ID_MISSING",
+        }, console.error);
+        return;
+      }
       latestAttemptProvider = provider;
       latestAttemptModel = typeof attempt.model === "string" ? attempt.model : latestAttemptModel;
       if (typeof attempt.model === "string" &&
@@ -407,7 +430,7 @@ export async function POST(request: NextRequest) {
       const operation = findOperation(step.nodeId, step.operationId, step.kind);
       if (!operation) {
         return jsonResponse({
-          error: "Gemini selected " + step.nodeId + "." + step.operationId + ", which is not in Rexnora's executable node registry. No draft was saved and no AI credit was charged. Retry with registered integrations only.",
+          error: "The AI planner selected " + step.nodeId + "." + step.operationId + ", which is not in Rexnora's executable node registry. No draft was saved and no AI credit was charged. Retry with registered integrations only.",
           errorCode: "AI_NODE_NOT_REGISTERED",
         }, { status: 422 });
       }
@@ -677,13 +700,13 @@ export async function POST(request: NextRequest) {
     }
 
     const { providerModelUsed, providerFallbackUsed, providerUsage, ...publicResult } = result;
+    const successfulModel = latestSuccessfulModel || providerModelUsed || configuredModelForProvider(latestSuccessfulProvider);
     logOperationalEvent({
       event: "workflow_generation", requestId, operationId, route: "/api/ai/generate-workflow",
       outcome: "success", statusCode: 200,
       durationMs: Math.max(0, Date.now() - startedAt),
-      provider: latestSuccessfulProvider, model: latestSuccessfulModel || providerModelUsed || (latestSuccessfulProvider === "groq"
-        ? (process.env.GROQ_AI_MODEL || "openai/gpt-oss-120b").trim()
-        : (process.env.GEMINI_AI_MODEL || "gemini-3.8-flash").trim()),
+      ...(latestSuccessfulProvider ? { provider: latestSuccessfulProvider } : {}),
+      ...(successfulModel ? { model: successfulModel } : {}),
       fallbackUsed: providerFallbackUsed === true,
       providerInputTokens: providerUsage?.inputTokens,
       providerOutputTokens: providerUsage?.outputTokens,
@@ -731,15 +754,18 @@ export async function POST(request: NextRequest) {
       message: "Workflow generation failed safely (" + code + "). No Rexnora AI credit was charged. Please try again or share the request ID with support.",
     };
     if (mapped.status >= 500 || (error && typeof error === "object" && "providerStatus" in error)) {
+      const reportedProviderModel = error && typeof error === "object" && "providerModel" in error &&
+        typeof (error as { providerModel?: unknown }).providerModel === "string"
+        ? (error as { providerModel: string }).providerModel
+        : undefined;
+      const failureModel = latestAttemptModel || reportedProviderModel || configuredModelForProvider(latestAttemptProvider);
       logOperationalEvent({
         event: "workflow_generation", requestId, operationId, route: "/api/ai/generate-workflow",
         outcome: "failure", statusCode: mapped.status,
         durationMs: Math.max(0, Date.now() - startedAt),
         errorCode: code,
-        provider: latestAttemptProvider,
-        model: latestAttemptModel || (error && typeof error === "object" && "providerModel" in error && typeof (error as { providerModel?: unknown }).providerModel === "string"
-          ? (error as { providerModel: string }).providerModel
-          : (latestAttemptProvider === "groq" ? (process.env.GROQ_AI_MODEL || "openai/gpt-oss-120b").trim() : (process.env.GEMINI_AI_MODEL || "gemini-3.8-flash").trim())),
+        ...(latestAttemptProvider ? { provider: latestAttemptProvider } : {}),
+        ...(failureModel ? { model: failureModel } : {}),
         providerStatus: error && typeof error === "object" && "providerStatus" in error ? Number((error as { providerStatus?: unknown }).providerStatus) : undefined,
         providerReason: error && typeof error === "object" && "providerReason" in error ? (error as { providerReason?: unknown }).providerReason : undefined,
         providerType: error && typeof error === "object" && "providerType" in error ? (error as { providerType?: unknown }).providerType : undefined,
@@ -751,21 +777,21 @@ export async function POST(request: NextRequest) {
     }
     const errorRecord = error && typeof error === "object" ? error as Record<string, unknown> : {};
     const providerCandidate = typeof errorRecord.provider === "string" ? errorRecord.provider : latestAttemptProvider;
-    const safeProvider = ["gemini", "groq", "cloudflare"].includes(providerCandidate) ? providerCandidate : latestAttemptProvider;
-    const configuredModel = safeProvider === "groq"
-      ? (process.env.GROQ_AI_MODEL || "openai/gpt-oss-120b").trim()
-      : safeProvider === "cloudflare"
-        ? (process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim()
-        : (process.env.GEMINI_AI_MODEL || "gemini-3.8-flash").trim();
+    const safeProvider: AIProviderId | undefined =
+      typeof providerCandidate === "string" && ["gemini", "groq", "cloudflare"].includes(providerCandidate)
+        ? providerCandidate as AIProviderId
+        : undefined;
+    const configuredModel = configuredModelForProvider(safeProvider);
     const modelCandidate = typeof errorRecord.providerModel === "string"
       ? errorRecord.providerModel
       : latestAttemptModel || configuredModel;
-    const safeModel = /^[a-zA-Z0-9@._:/-]{1,100}$/.test(modelCandidate) ? modelCandidate : undefined;
+    const safeModel = typeof modelCandidate === "string" && /^[a-zA-Z0-9@._:/-]{1,100}$/.test(modelCandidate)
+      ? modelCandidate : undefined;
     const rawProviderStatus = Number(errorRecord.providerStatus ?? errorRecord.status);
     const diagnostics = {
       requestId,
       errorCode: code,
-      provider: safeProvider,
+      ...(safeProvider ? { provider: safeProvider } : {}),
       ...(safeModel ? { model: safeModel } : {}),
       ...(Number.isSafeInteger(rawProviderStatus) && rawProviderStatus >= 100 && rawProviderStatus <= 599
         ? { providerStatus: rawProviderStatus } : {}),
