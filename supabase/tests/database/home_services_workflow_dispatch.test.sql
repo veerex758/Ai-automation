@@ -460,11 +460,11 @@ select throws_ok(
 );
 
 select throws_ok(
- $select public.dispatch_home_services_request_workflow(
+ $q$select public.dispatch_home_services_request_workflow(
   'aa110000-0000-4000-8000-000000000101','aa110000-0000-4000-8000-000000000401',
   (select workflow_id from dispatch_workflow_fixtures where fixture='approval_first'),1,'aa110000-0000-4000-8000-000000000001',
   'home-service-request-live-v2',1,'live'
- )$,
+ )$q$,
  '23505', null,
  'a business request cannot be independently dispatched to a second live run'
 );
