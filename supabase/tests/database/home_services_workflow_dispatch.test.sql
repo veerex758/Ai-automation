@@ -369,6 +369,29 @@ select is(
  'request links to the latest live workflow run without deleting earlier run history'
 );
 
+-- Temporary diagnostic of the exact persisted definition consumed by the
+-- SQL-level Private Clinic pilot validator.
+select diag((
+ select jsonb_build_object(
+   'step_count', jsonb_array_length(w.definition -> 'steps'),
+   'system', w.definition -> 'steps' -> 2 -> 'input' ->> 'system',
+   'prompt', w.definition -> 'steps' -> 2 -> 'input' ->> 'prompt',
+   'message', w.definition -> 'steps' -> 3 -> 'input' ->> 'message',
+   'has_loop', exists(
+     select 1 from jsonb_array_elements(w.definition -> 'steps') as item(step)
+     where item.step ? 'loop'
+   ),
+   'forbidden_references', (
+     select coalesce(jsonb_agg(item.step ->> 'id'), '[]'::jsonb)
+     from jsonb_array_elements(w.definition -> 'steps') as item(step)
+     where coalesce(item.step -> 'input', '{}'::jsonb)::text
+       ~* '\\{\\{\\s*manual\\.payload\\.businessRequest\\.(customerName|email|phone|consentText|patientName|patientEmail|patientPhone|clinicalNotes|symptoms|diagnosis|medication|medicalHistory|treatmentRecommendation|id|industry|source|contactPreference|consentStatus|consentAt|urgency|serviceArea|requestSummary|createdAt)\\s*\\}\\}'
+   )
+ )
+ from public.workflows as w
+ where w.id=(select workflow_id from pg_temp.dispatch_workflow_fixtures where fixture='private_clinic')
+)::text);
+
 -- The Private Clinic path uses the shared dispatcher and a minimal
 -- administrative payload. It must not forward customer identifiers or consent.
 create temporary table clinic_dry_dispatch as
