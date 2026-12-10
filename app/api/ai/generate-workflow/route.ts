@@ -495,7 +495,7 @@ export async function POST(request: NextRequest) {
           ["AI_TIMEOUT", "AI_PROVIDER_UNAVAILABLE", "AI_REQUEST_TOO_LARGE", "AI_CONTEXT_TOO_LARGE", "AI_DEADLINE_EXCEEDED"].includes(code);
         if (transient || code) throw repairError;
         return jsonResponse({
-          error: "Gemini supplied invalid inputs for registered operations and the single schema-repair attempt did not produce a valid repair. No draft was saved and no AI credit was charged.",
+          error: "The AI planner supplied invalid inputs for registered operations and its single schema-repair attempt did not produce a valid repair. No draft was saved and no AI credit was charged.",
           errorCode: "AI_NODE_INPUT_REPAIR_FAILED",
           invalidOperations: invalidInputs.map((step) => ({ stepId: step.id, nodeId: step.nodeId, operationId: step.operationId })),
         }, { status: 422 });
@@ -504,7 +504,7 @@ export async function POST(request: NextRequest) {
       const repairsById = new Map(repairedInputs.map((repair) => [repair.id, repair.input]));
       if (repairsById.size !== invalidInputs.length || invalidInputs.some((step) => !repairsById.has(step.id))) {
         return jsonResponse({
-          error: "Gemini's schema repair did not return exactly the invalid operation inputs. No draft was saved and no AI credit was charged.",
+          error: "The AI planner's schema repair did not return exactly the invalid operation inputs. No draft was saved and no AI credit was charged.",
           errorCode: "AI_NODE_INPUT_REPAIR_FAILED",
         }, { status: 422 });
       }
@@ -518,7 +518,7 @@ export async function POST(request: NextRequest) {
         const validation = operation.inputSchema.safeParse(repairedInput);
         if (!validation.success) {
           return jsonResponse({
-            error: "Gemini's single schema-repair attempt still returned invalid input for " + step.nodeId + "." + step.operationId + ". No draft was saved and no AI credit was charged.",
+            error: "The AI planner's single schema-repair attempt still returned invalid input for " + step.nodeId + "." + step.operationId + ". No draft was saved and no AI credit was charged.",
             errorCode: "AI_NODE_INPUT_INVALID",
             validationIssues: validation.error.issues.slice(0, 8).map((issue) => ({ path: issue.path.map(String).join("."), code: issue.code })),
           }, { status: 422 });
