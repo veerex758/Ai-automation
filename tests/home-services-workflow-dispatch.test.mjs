@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { validateDefinition } = require("../lib/workflows/validate-definition.cjs");
 
 const route = readFileSync(new URL("../app/api/business-requests/[requestId]/dispatch/route.ts", import.meta.url), "utf8");
 const workflowCreateRoute = readFileSync(new URL("../app/api/workflows/route.ts", import.meta.url), "utf8");
@@ -123,6 +127,27 @@ test("the Business Requests inbox exposes safe-test and approval-gated live cont
   assert.match(page, /Queue live approval/);
   assert.match(page, /Test safely/);
   assert.match(page, /The workflow must pause at its first human-approval step/);
+});
+
+test("canvas validation accepts only ai.generate_text through the shared workspace gateway", () => {
+  const definition = {
+    version: 1,
+    nodes: [
+      { id: "manual", type: "trigger", title: "Manual request", description: "Start from a saved request.", settings: { event: "manual" } },
+      { id: "qualify", type: "action", title: "Qualify request", description: "Prepare an internal qualification.", settings: { provider: "ai", operation: "generate_text" } },
+    ],
+    edges: [{ id: "manual_to_ai", source: "manual", target: "qualify", label: "next" }],
+  };
+  const accepted = validateDefinition(definition);
+  assert.ok(accepted.definition, accepted.error || "ai.generate_text should be accepted");
+
+  const rejected = validateDefinition({
+    ...definition,
+    nodes: definition.nodes.map((node) => node.id === "qualify"
+      ? { ...node, settings: { provider: "ai", operation: "send_message" } }
+      : node),
+  });
+  assert.equal(rejected.error, "Choose an operation that matches the selected service.");
 });
 
 test("database canvas validation permits only the registered provider-neutral AI operation", () => {
