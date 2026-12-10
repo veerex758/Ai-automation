@@ -91,7 +91,7 @@ begin
         from pg_catalog.jsonb_each(node_settings) as setting(key, value)
     loop
       if (node_type = 'trigger' and setting_key not in ('event'))
-         or (node_type = 'action' and setting_key not in ('provider', 'operation', 'recipient', 'message', 'url'))
+         or (node_type = 'action' and setting_key not in ('provider', 'operation', 'recipient', 'message', 'url', 'delay'))
          or (node_type = 'condition' and setting_key not in ('field', 'operator', 'value')) then
         raise exception 'Step settings contain an unsupported field' using errcode = '22023';
       end if;
@@ -128,6 +128,10 @@ begin
          or (action_provider = 'webhook' and action_operation <> 'http_request')
          or (action_provider = 'ai' and action_operation <> 'generate_text') then
         raise exception 'Choose an operation that matches the selected service' using errcode = '22023';
+      end if;
+      if coalesce(node_settings ->> 'delay', '') <> ''
+         and node_settings ->> 'delay' not in ('immediate', '15_minutes', '1_hour', '1_day') then
+        raise exception 'Choose a supported follow-up delay' using errcode = '22023';
       end if;
       if action_operation = 'send_email'
          and coalesce(node_settings ->> 'recipient', '') !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' then
