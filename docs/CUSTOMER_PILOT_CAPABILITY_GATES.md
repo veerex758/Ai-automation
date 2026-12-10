@@ -48,3 +48,17 @@ Direct synchronous legacy live-run routes are disabled. Live execution must use 
 ## Success measures
 
 Qualified design partners, pilot starts, successful end-to-end runs, time-to-first-value, weekly active workflows, execution success, recovery time, usage/customer, pilot-to-paid conversion, and retention.
+
+## In-flight pilot implementation — PR #312
+
+The following capability is implemented in the PR branch but is not yet a merged or staging-accepted capability:
+
+| Capability | Implementation in PR #312 | Verification boundary |
+|---|---|---|
+| Shared request lifecycle | Workspace-member owner assignment, status update, follow-up timestamp, controlled industry outcome, and a compact audit timeline | Permission-checked API; service-only writer RPC; workspace actor/assignee checks; audit metadata contains only operational field names/values; exact-head CI and clean migration replay pending |
+| Private Clinic request handling | Administrative outcomes and staff follow-up only | Cannot set scheduled status; does not send messages, book or confirm appointments, or store clinical notes |
+| Home Services request handling | Controlled callbacks, estimate/inspection requests, service status and outcome tracking | Recording an outcome is an operator action, not proof of a verified quote, technician slot or customer notification |
+
+Follow-up timestamps are staff reminders only. They do not create a scheduled workflow, send an email/WhatsApp message, or call an external provider. The last three lifecycle audit entries are displayed without exposing before/after data, patient/customer contact details, consent wording, or free text.
+
+Do not move these rows into the verified implementation table or claim pilot acceptance until the exact PR head passes CI, clean migration replay/pgTAP and database-service integration, then the relevant authenticated staging and representative-user gates.
