@@ -11,7 +11,14 @@ type BusinessRequestAuditEvent = {
   created_at: string;
   changed_fields: string[];
 };
+type BusinessRequestExecution = {
+  status: "queued" | "running" | "retry_wait" | "waiting" | "succeeded" | "dead_letter" | "cancelled";
+  attempts: number;
+  max_attempts: number;
+  available_at: string;
+};
 type BusinessRequest = {
+  execution_state: BusinessRequestExecution | null;
   id: string;
   industry: Industry;
   request_type: string;
@@ -124,6 +131,18 @@ function titleCase(value: string) {
 function serviceLabel(request: BusinessRequest) {
   const choices = request.industry === "home_services" ? homeServices : clinicServices;
   return choices.find((choice) => choice.value === request.requested_service)?.label ?? titleCase(request.requested_service);
+}
+
+function executionStatusLabel(status: BusinessRequestExecution["status"]) {
+  switch (status) {
+    case "queued": return "Queued";
+    case "running": return "Running";
+    case "retry_wait": return "Retry scheduled";
+    case "waiting": return "Paused / waiting";
+    case "succeeded": return "Completed";
+    case "dead_letter": return "Stopped after retry limit";
+    case "cancelled": return "Cancelled";
+  }
 }
 
 export default function BusinessRequestsPage() {
@@ -578,7 +597,15 @@ export default function BusinessRequestsPage() {
                       ))}
                     </section>
                   )}
-                  {request.workflow_run_id && <small className="br-linked-run">Latest linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
+                  {request.workflow_run_id && <small className="br-linked-run">
+                    Latest workflow run: {request.execution_state
+                      ? executionStatusLabel(request.execution_state.status) + " · attempt " + request.execution_state.attempts + "/" + request.execution_state.max_attempts
+                      : request.workflow_run_id.slice(0, 8)}
+                    {request.execution_state && ["retry_wait", "waiting"].includes(request.execution_state.status)
+                      ? " · Next attempt or resume: " + formatDate(request.execution_state.available_at)
+                      : ""}
+                    {" · "}<Link href={"/dashboard/activity/" + encodeURIComponent(request.workflow_run_id)}>View run details</Link>
+                  </small>}
                   {(request.industry === "home_services" || request.industry === "private_clinic") && (request.status === "new" || request.status === "needs_review") && (
                     <div className="br-workflow-controls">
                       <label>Workflow to test
