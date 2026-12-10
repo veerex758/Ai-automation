@@ -135,3 +135,14 @@ test("business request list returns a workspace-scoped, redacted lifecycle timel
   assert.match(route, /lifecycle_events: lifecycleByRequest\.get/);
   assert.doesNotMatch(route, /metadata\.before|metadata\.after/);
 });
+
+
+test("request inbox exposes only workspace-scoped durable execution status metadata", () => {
+  assert.match(route, /db\\.from\\("execution_jobs"\\)/);
+  assert.match(route, /\\.eq\\("workspace_id", workspace\\.id\\)/);
+  assert.match(route, /\\.in\\("run_id", runIds\\)/);
+  assert.match(route, /execution_state: typeof row\\.workflow_run_id === "string"/);
+  assert.match(route, /allowedExecutionStatuses = new Set\\(\\[/);
+  assert.match(route, /attempts: Number\\.isInteger\\(job\\.attempts\\)/);
+  assert.doesNotMatch(route, /workflow_definition|lease_token|worker_id|job\\.payload|execution_checkpoints/);
+});
