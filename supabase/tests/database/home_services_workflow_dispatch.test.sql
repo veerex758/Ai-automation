@@ -45,7 +45,7 @@ from public.create_workflow_with_definition(
   "nodes":[
    {"id":"manual","type":"trigger","title":"Manual request","description":"A saved Home Services request is dispatched.","settings":{"event":"manual"}},
    {"id":"approval","type":"action","title":"Review dispatch","description":"Human approval is required.","settings":{"provider":"internal","operation":"create_task"}},
-   {"id":"qualify","type":"action","title":"Qualify service request","description":"Prepare an internal service qualification.","settings":{"provider":"internal","operation":"create_task"}},
+   {"id":"qualify","type":"action","title":"Qualify service request","description":"Prepare an internal service qualification.","settings":{"provider":"ai","operation":"generate_text"}},
    {"id":"notify","type":"action","title":"Notify staff","description":"Internal staff notification after approval.","settings":{"provider":"slack","operation":"send_message","recipient":"internal","message":"New service request"}}
   ],
   "edges":[
@@ -57,7 +57,7 @@ from public.create_workflow_with_definition(
   "steps":[
    {"id":"manual","nodeId":"manual","operationId":"start","kind":"trigger","input":{}},
    {"id":"approval","nodeId":"approval","operationId":"request","kind":"action","input":{"title":"Review dispatch"}},
-   {"id":"qualify","nodeId":"gemini","operationId":"generate_text","kind":"action","input":{"model":"gemini-2.5-flash","prompt":"Qualify the saved Home Services request for staff review. Do not include customer identifiers or make service commitments."}},
+   {"id":"qualify","nodeId":"ai","operationId":"generate_text","kind":"action","input":{"task":"summarization","system":"You assist a Home Services operations team with staff-only service qualification. Do not include customer identifiers or make service commitments.","prompt":"Qualify the saved Home Services request for staff review. Do not include customer identifiers or make service commitments."}},
    {"id":"notify","nodeId":"slack","operationId":"send_message","kind":"action","input":{"message":"New service request"}}
   ]
  }
