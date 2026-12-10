@@ -88,14 +88,15 @@ test("decision inbox requires operations.view and the resolver requires operatio
 });
 
 test("decision cards include workspace-scoped, privacy-minimized business request context", () => {
-  const requestQuery = inboxRoute.match(/db\\.from\\("workspace_business_requests"\\)([\\s\\S]*?)\\.select\\("([^"]+)"\\)/);
+  const requestQuery = inboxRoute.match(/db\\.from\\("workspace_business_requests"\\)[\\s\\S]*?\\.in\\("workflow_run_id", runIds\\)/);
   assert.ok(requestQuery, "decision inbox must load linked business requests");
+  const projection = requestQuery[0].match(/\\.select\\("([^"]+)"\\)/);
+  assert.ok(projection, "linked business request query must use an explicit field projection");
   assert.equal(
-    requestQuery[2],
+    projection[1],
     "id,workflow_run_id,industry,request_type,requested_service,urgency,service_area,preferred_appointment_at",
   );
-  assert.match(requestQuery[1], /\\.eq\\("workspace_id", workspace\\.id\\)/);
-  assert.match(requestQuery[1], /\\.in\\("workflow_run_id", runIds\\)/);
+  assert.match(requestQuery[0], /\\.eq\\("workspace_id", workspace\\.id\\)/);
   assert.match(inboxRoute, /workflow_name: workflowNames\\.get/);
   assert.match(inboxRoute, /business_request: requestByRun\\.get/);
   assert.match(page, /decision\\.business_request/);
