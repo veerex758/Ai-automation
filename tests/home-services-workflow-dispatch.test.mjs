@@ -14,6 +14,7 @@ const sharedDispatchMigration = readFileSync(new URL("../supabase/migrations/202
 const migration = readFileSync(new URL("../supabase/migrations/20261209130000_rexnora_home_services_workflow_dispatch.sql", import.meta.url), "utf8");
 const businessRequestMigration = readFileSync(new URL("../supabase/migrations/20261209170000_rexnora_shared_business_request_workflow_dispatch.sql", import.meta.url), "utf8");
 const aiCanvasSaveMigration = readFileSync(new URL("../supabase/migrations/20261210100000_rexnora_ai_canvas_save_compat.sql", import.meta.url), "utf8");
+const aiGenerationRoute = readFileSync(new URL("../app/api/ai/generate-workflow/route.ts", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../lib/workflows/durable-worker.ts", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../nodes/workflow-runner.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
@@ -127,6 +128,15 @@ test("the Business Requests inbox exposes safe-test and approval-gated live cont
   assert.match(page, /Queue live approval/);
   assert.match(page, /Test safely/);
   assert.match(page, /The workflow must pause at its first human-approval step/);
+});
+
+test("AI workflow generation remains vendor-neutral in errors and provider diagnostics", () => {
+  assert.match(aiGenerationRoute, /createWorkspaceAIGateway\(workspace\.id\)/);
+  assert.doesNotMatch(aiGenerationRoute, /Gemini selected/);
+  assert.doesNotMatch(aiGenerationRoute, /latestSuccessfulProvider = "gemini"/);
+  assert.doesNotMatch(aiGenerationRoute, /latestAttemptProvider = "gemini"/);
+  assert.match(aiGenerationRoute, /AI_PROVIDER_ID_MISSING/);
+  assert.match(aiGenerationRoute, /configuredModelForProvider/);
 });
 
 test("canvas validation accepts only ai.generate_text through the shared workspace gateway", () => {
