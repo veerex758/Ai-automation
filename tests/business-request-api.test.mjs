@@ -65,16 +65,16 @@ const lifecycleMigration = readFileSync(new URL("../supabase/migrations/20261210
 const lifecyclePage = readFileSync(new URL("../app/dashboard/business-requests/page.tsx", import.meta.url), "utf8");
 
 test("request lifecycle API checks workspace operations permission before privileged reads or writes", () => {
-  assert.match(lifecycleRoute, /supabase\\.auth\\.getUser\\(\\)/);
-  assert.match(lifecycleRoute, /"operations\\.manage"/);
+  assert.match(lifecycleRoute, /supabase\.auth\.getUser\(\)/);
+  assert.match(lifecycleRoute, /"operations\.manage"/);
   assert.ok(lifecycleRoute.indexOf('"operations.manage"') < lifecycleRoute.indexOf("createAdminClient()"));
-  assert.match(lifecycleRoute, /\\.eq\\("workspace_id", workspace\\.id\\)/);
+  assert.match(lifecycleRoute, /\.eq\("workspace_id", workspace\.id\)/);
   assert.match(lifecycleRoute, /update_workspace_business_request/);
-  assert.match(lifecycleRoute, /p_actor_user_id: user\\.id/);
+  assert.match(lifecycleRoute, /p_actor_user_id: user\.id/);
 });
 
 test("request lifecycle API accepts only the four bounded operational fields", () => {
-  assert.match(lifecycleRoute, /allowedKeys = \\["status", "assignedTo", "followUpAt", "outcomeCode"\\]/);
+  assert.match(lifecycleRoute, /allowedKeys = \["status", "assignedTo", "followUpAt", "outcomeCode"\]/);
   assert.match(lifecycleRoute, /Follow-up time must be a valid ISO timestamp with a timezone/);
   assert.match(lifecycleRoute, /Assignee must be a valid workspace member ID or null/);
   assert.match(lifecycleRoute, /Choose an outcome available for this request's industry/);
@@ -82,26 +82,26 @@ test("request lifecycle API accepts only the four bounded operational fields", (
 });
 
 test("Clinic lifecycle cannot claim an appointment was scheduled or booked", () => {
-  assert.match(lifecycleRoute, /existing\\.industry === "private_clinic" && body\\.status === "scheduled"/);
+  assert.match(lifecycleRoute, /existing\.industry === "private_clinic" && body\.status === "scheduled"/);
   assert.match(lifecycleRoute, /Clinic appointment scheduling is not enabled/);
-  assert.match(lifecycleMigration, /request_row\\.industry = 'private_clinic' and v_status = 'scheduled'/);
+  assert.match(lifecycleMigration, /request_row\.industry = 'private_clinic' and v_status = 'scheduled'/);
   assert.match(lifecycleMigration, /appointment_request_received/);
   assert.match(lifecycleMigration, /staff_follow_up_required/);
   assert.doesNotMatch(lifecycleMigration, /appointment_confirmed|booking_confirmed|diagnosis|prescription|treatment_recommendation/i);
 });
 
 test("the database lifecycle RPC is service-role-only and verifies actor and assignee tenancy", () => {
-  assert.match(lifecycleMigration, /auth\\.role\\(\\) is distinct from 'service_role'/);
-  assert.match(lifecycleMigration, /workspace\\.owner_id = p_actor_user_id/);
-  assert.match(lifecycleMigration, /member\\.workspace_id = workspace\\.id[\\s\\S]*?member\\.user_id = p_actor_user_id/);
+  assert.match(lifecycleMigration, /auth\.role\(\) is distinct from 'service_role'/);
+  assert.match(lifecycleMigration, /workspace\.owner_id = p_actor_user_id/);
+  assert.match(lifecycleMigration, /member\.workspace_id = workspace\.id[\s\S]*?member\.user_id = p_actor_user_id/);
   assert.match(lifecycleMigration, /Assignee must be a member of this workspace/);
-  assert.match(lifecycleMigration, /revoke all on function public\\.update_workspace_business_request[^;]*from public,anon,authenticated/);
-  assert.match(lifecycleMigration, /grant execute on function public\\.update_workspace_business_request[^;]*to service_role/);
+  assert.match(lifecycleMigration, /revoke all on function public\.update_workspace_business_request[^;]*from public,anon,authenticated/);
+  assert.match(lifecycleMigration, /grant execute on function public\.update_workspace_business_request[^;]*to service_role/);
 });
 
 test("lifecycle changes write a privacy-minimized workspace audit event", () => {
-  assert.match(lifecycleMigration, /aivanta\\.allow_history_audit_write/);
-  assert.match(lifecycleMigration, /'business_request\\.updated'/);
+  assert.match(lifecycleMigration, /aivanta\.allow_history_audit_write/);
+  assert.match(lifecycleMigration, /'business_request\.updated'/);
   assert.match(lifecycleMigration, /'workspace_business_request'/);
   assert.match(lifecycleMigration, /'changed_fields'/);
   assert.match(lifecycleMigration, /'before'/);
