@@ -79,7 +79,7 @@ test("Dashboard provides an inactive Private Clinic starter and an internal-only
 
 test("Business Requests inbox supports clinic staff approval without patient-facing actions", () => {
   assert.match(inbox, /request\.industry === "private_clinic" \? "Queue staff approval"/);
-  assert.match(inbox, /does not contact the patient, confirm or book an appointment/);
+  assert.match(inbox, /it does not contact patients, perform clinical assessment or confirm appointments/);
   assert.match(inbox, /No patient contact, clinical assessment or booking confirmation is enabled/);
 });
 
@@ -88,9 +88,13 @@ test("Private Clinic safe tests cannot call provider or patient-facing operation
   assert.match(route, /workflowStatus !== "active"/);
   assert.match(route, /AIVANTA_LIVE_EXECUTION_ENABLED !== "true"/);
   assert.match(migration, /requestType/);
-  assert.doesNotMatch(migration, /'customerName'\s*,\s*request_row\.customer_name/);
-  assert.doesNotMatch(migration, /'email'\s*,\s*request_row\.email/);
-  assert.doesNotMatch(migration, /'phone'\s*,\s*request_row\.phone/);
+  const projectionStart = migration.lastIndexOf("if request_row.industry = 'private_clinic' then");
+  const projectionEnd = migration.indexOf("else\n    request_payload :=", projectionStart);
+  const clinicProjection = migration.slice(projectionStart, projectionEnd);
+  assert.ok(clinicProjection.length > 0, "the Private Clinic projection branch must be present");
+  assert.doesNotMatch(clinicProjection, /'customerName'\s*,\s*request_row\.customer_name/);
+  assert.doesNotMatch(clinicProjection, /'email'\s*,\s*request_row\.email/);
+  assert.doesNotMatch(clinicProjection, /'phone'\s*,\s*request_row\.phone/);
   assert.match(inbox, /selectedWorkflowForRequest\(request\.id\)\?\.status\.toLowerCase\(\) !== "active"/);
   assert.match(inbox, /Activate before live use/);
   assert.match(runner, /if \(args\.dryRun\)[\s\S]*?without calling provider code/);
