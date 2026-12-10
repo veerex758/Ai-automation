@@ -6,6 +6,11 @@ import DashboardSidebar from "../dashboard-sidebar";
 import "./business-requests.css";
 
 type Industry = "home_services" | "private_clinic";
+type BusinessRequestAuditEvent = {
+  actor: "you" | "workspace_member" | "system";
+  created_at: string;
+  changed_fields: string[];
+};
 type BusinessRequest = {
   id: string;
   industry: Industry;
@@ -28,6 +33,7 @@ type BusinessRequest = {
   assigned_to: string | null;
   follow_up_at: string | null;
   outcome_code: string | null;
+  lifecycle_events: BusinessRequestAuditEvent[];
   created_at: string;
   updated_at: string;
 };
@@ -560,6 +566,18 @@ export default function BusinessRequestsPage() {
                     </div>
                     <small>{request.industry === "private_clinic" ? "Administrative tracking only. Scheduling, patient messaging and clinical decisions are not enabled." : "Recording a follow-up or outcome does not automatically contact the customer or confirm technician availability."}</small>
                   </section>
+                  {request.lifecycle_events.length > 0 && (
+                    <section className="br-request-timeline" aria-label="Recent request audit history">
+                      <strong>Recent updates</strong>
+                      {request.lifecycle_events.map((event, index) => (
+                        <div key={request.id + "-audit-" + index}>
+                          <span>{formatDate(event.created_at)}</span>
+                          <span>{event.actor === "you" ? "Updated by you" : event.actor === "workspace_member" ? "Updated by a workspace member" : "System update"}</span>
+                          <small>{event.changed_fields.map(titleCase).join(" · ") || "Request updated"}</small>
+                        </div>
+                      ))}
+                    </section>
+                  )}
                   {request.workflow_run_id && <small className="br-linked-run">Latest linked workflow run: {request.workflow_run_id.slice(0, 8)}</small>}
                   {(request.industry === "home_services" || request.industry === "private_clinic") && (request.status === "new" || request.status === "needs_review") && (
                     <div className="br-workflow-controls">
