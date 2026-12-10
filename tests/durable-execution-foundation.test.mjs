@@ -125,6 +125,9 @@ test("durable workflow AI supports Rexnora credits and BYOK without hard-coding 
   assert.doesNotMatch(workerService, /excludedProviders:\s*\["gemini"\]/);
   assert.match(workerService, /AI_WORKFLOW_CREDIT_SETTLEMENT_UNKNOWN/);
   assert.match(workerService, /AI_WORKFLOW_CREDIT_SETTLEMENT_FAILED/);
+  assert.match(workerService, /model: "credit-reservation"/);
+  assert.match(workerService, /task: "workflow_generation"/);
+  assert.doesNotMatch(workerService, /model: "workflow-ai-credit"/);
 });
 
 test("durable worker executes registered steps only for explicitly gated live jobs", () => {
