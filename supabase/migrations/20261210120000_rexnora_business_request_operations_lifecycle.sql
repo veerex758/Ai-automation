@@ -5,6 +5,9 @@ alter table public.workspace_business_requests
   add column if not exists follow_up_at timestamptz,
   add column if not exists outcome_code text;
 
+-- The permission-checked server route reads only workspace-scoped lifecycle metadata.
+grant select on public.audit_events to service_role;
+
 alter table public.workspace_business_requests
   drop constraint if exists workspace_business_requests_outcome_industry;
 alter table public.workspace_business_requests
