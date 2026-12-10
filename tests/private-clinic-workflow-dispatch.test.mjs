@@ -15,8 +15,8 @@ test("Private Clinic dispatch uses the same approval-first registered graph and 
   assert.match(route, /mode === "live" && workflowStatus !== "active"/);
   assert.match(route, /mode === "dry_run" && !\["draft", "active"\]/);
   assert.match(route, /if \(mode === "live"\) \{\s+const livePolicyError = validateDurableLiveSteps\(steps\)/);
-  assert.match(migration, /p_execution_mode = 'live' and workflow_row\.status = 'active'/);
-  assert.match(migration, /p_execution_mode = 'dry_run' and workflow_row\.status in \('draft','active'\)/);
+  assert.match(migration, /p_execution_mode = 'live' and w\.status = 'active'/);
+  assert.match(migration, /p_execution_mode = 'dry_run' and w\.status in \('draft','active'\)/);
   assert.match(route, /dispatch_business_request_workflow/);
   assert.match(route, /runDurableWorker\(\)/);
   assert.match(route, /PRIVATE_CLINIC_PILOT_SCOPE/);
