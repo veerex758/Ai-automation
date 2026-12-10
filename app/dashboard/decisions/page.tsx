@@ -47,7 +47,7 @@ function formatDate(value: string | null) {
 }
 
 function titleCase(value: string) {
-  return value.replaceAll("_", " ").replace(/\\b\\w/g, (letter) => letter.toUpperCase());
+  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function timeRemaining(value: string) {
