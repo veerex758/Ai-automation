@@ -88,21 +88,21 @@ test("decision inbox requires operations.view and the resolver requires operatio
 });
 
 test("decision cards include workspace-scoped, privacy-minimized business request context", () => {
-  const requestQuery = inboxRoute.match(/db\\.from\\("workspace_business_requests"\\)[\\s\\S]*?\\.in\\("workflow_run_id", runIds\\)/);
+  const requestQuery = inboxRoute.match(/db\.from\("workspace_business_requests"\)[\s\S]*?\.in\("workflow_run_id", runIds\)/);
   assert.ok(requestQuery, "decision inbox must load linked business requests");
-  const projection = requestQuery[0].match(/\\.select\\("([^"]+)"\\)/);
+  const projection = requestQuery[0].match(/\.select\("([^"]+)"\)/);
   assert.ok(projection, "linked business request query must use an explicit field projection");
   assert.equal(
     projection[1],
     "id,workflow_run_id,industry,request_type,requested_service,urgency,service_area,preferred_appointment_at",
   );
-  assert.match(requestQuery[0], /\\.eq\\("workspace_id", workspace\\.id\\)/);
-  assert.match(inboxRoute, /workflow_name: workflowNames\\.get/);
-  assert.match(inboxRoute, /business_request: requestByRun\\.get/);
-  assert.match(page, /decision\\.business_request/);
+  assert.match(requestQuery[0], /\.eq\("workspace_id", workspace\.id\)/);
+  assert.match(inboxRoute, /workflow_name: workflowNames\.get/);
+  assert.match(inboxRoute, /business_request: requestByRun\.get/);
+  assert.match(page, /decision\.business_request/);
   assert.match(page, /PRIVATE CLINIC · ADMINISTRATIVE REQUEST/);
   assert.match(page, /not an available slot or a confirmed booking/);
-  assert.doesNotMatch(page, /business_request\\.(customer_name|email|phone|consent_text|request_summary)/);
+  assert.doesNotMatch(page, /business_request\.(customer_name|email|phone|consent_text|request_summary)/);
 });
 
 test("the decision inbox makes resume consequences explicit and requires an intentional confirmation", () => {
