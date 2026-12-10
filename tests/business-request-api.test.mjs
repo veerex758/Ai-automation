@@ -120,7 +120,7 @@ test("request cards expose owner, follow-up and bounded industry-specific outcom
 });
 
 test("the service role has an explicit server-only grant for lifecycle audit reads", () => {
-  assert.match(lifecycleMigration, /grant select on public\\.audit_events to service_role/);
+  assert.match(lifecycleMigration, /grant select on public\.audit_events to service_role/);
 });
 
 test("business request list returns a workspace-scoped, redacted lifecycle timeline", () => {
