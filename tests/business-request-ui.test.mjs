@@ -77,3 +77,14 @@ test("requests remain workspace-scoped in the rendered view and are paginated", 
   assert.match(page, /Load more requests/);
   assert.match(page, /offset: String\(offset\)/);
 });
+
+
+test("business request cards show the durable run state and link to safe run diagnostics", () => {
+  assert.match(page, /execution_state: BusinessRequestExecution \\| null/);
+  assert.match(page, /function executionStatusLabel/);
+  assert.match(page, /Retry scheduled/);
+  assert.match(page, /Paused \/ waiting/);
+  assert.match(page, /Stopped after retry limit/);
+  assert.match(page, /View run details/);
+  assert.match(page, /\\/dashboard\\/activity\\/.*encodeURIComponent\\(request\\.workflow_run_id\\)/);
+});
