@@ -119,6 +119,10 @@ test("request cards expose owner, follow-up and bounded industry-specific outcom
   assert.match(lifecyclePage, /method: "PATCH"/);
 });
 
+test("the service role has an explicit server-only grant for lifecycle audit reads", () => {
+  assert.match(lifecycleMigration, /grant select on public\\.audit_events to service_role/);
+});
+
 test("business request list returns a workspace-scoped, redacted lifecycle timeline", () => {
   assert.match(route, /db\.from\("audit_events"\)/);
   assert.match(route, /\.eq\("workspace_id", workspace\.id\)/);
