@@ -58,7 +58,8 @@ export async function GET(request: NextRequest) {
       total: count ?? 0,
       limit,
       offset,
-      currentUserId: user.id,\n      workspace: { id: workspace.id, name: workspace.name },
+      currentUserId: user.id,
+      workspace: { id: workspace.id, name: workspace.name },
     }, { headers });
   } catch (error) {
     console.error("Business request list failed", error);
