@@ -131,6 +131,8 @@ function isPrivateClinicPilotWorkflow(steps: RegisteredWorkflowStep[]) {
     && system.includes("do not diagnose")
     && system.includes("do not prescribe")
     && system.includes("do not triage")
+    && system.includes("do not prescribe")
+    && system.includes("do not triage")
     && prompt.includes("{{manual.payload.businessRequest.requestType}}")
     && prompt.includes("{{manual.payload.businessRequest.requestedService}}")
     && prompt.includes("{{manual.payload.businessRequest.preferredAppointmentAt}}")
