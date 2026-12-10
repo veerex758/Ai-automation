@@ -118,3 +118,16 @@ test("request cards expose owner, follow-up and bounded industry-specific outcom
   assert.match(lifecyclePage, /Administrative tracking only/);
   assert.match(lifecyclePage, /method: "PATCH"/);
 });
+
+test("business request list returns a workspace-scoped, redacted lifecycle timeline", () => {
+  assert.match(route, /db\.from\("audit_events"\)/);
+  assert.match(route, /\.eq\("workspace_id", workspace\.id\)/);
+  assert.match(route, /\.eq\("resource_type", "workspace_business_request"\)/);
+  assert.match(route, /\.eq\("event_type", "business_request\.updated"\)/);
+  assert.match(route, /allowedChangedFields = new Set\(\["status", "assigned_to", "follow_up_at", "outcome_code"\]\)/);
+  assert.match(route, /changed_fields: changedFields/);
+  assert.match(route, /actor: event\.actor_user_id === user\.id \? "you"/);
+  assert.match(route, /history\.length < 3/);
+  assert.match(route, /lifecycle_events: lifecycleByRequest\.get/);
+  assert.doesNotMatch(route, /metadata\.before|metadata\.after/);
+});
