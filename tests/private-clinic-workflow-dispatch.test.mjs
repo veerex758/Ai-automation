@@ -97,5 +97,5 @@ test("Private Clinic safe tests cannot call provider or patient-facing operation
   assert.doesNotMatch(clinicProjection, /'phone'\s*,\s*request_row\.phone/);
   assert.match(inbox, /selectedWorkflowForRequest\(request\.id\)\?\.status\.toLowerCase\(\) !== "active"/);
   assert.match(inbox, /Activate before live use/);
-  assert.match(runner, /if \(args\.dryRun\)[\s\S]*?without calling provider code/);
+  assert.match(runner, /if \(args\.dryRun\)[\s\S]*?provider and other action code is never called/);
 });
