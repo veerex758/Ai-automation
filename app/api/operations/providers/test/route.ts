@@ -20,7 +20,7 @@ function explain(code: string, status?: number): string {
   if (code === "AI_PROVIDER_AUTH_ERROR" || status === 401 || status === 403) return "The provider rejected its credentials. Verify the API key, account ID and required permissions.";
   if (code === "AI_RATE_LIMITED" || status === 429) return "The provider rate-limited the test. Check quota and retry after the provider's limit resets.";
   if (code === "AI_PROVIDER_OVERLOADED" || status === 503) return "The provider is temporarily overloaded.";
-  if (code === "AI_TIMEOUT" || status === 408 || status === 504) return "The provider did not respond within the 8-second test window.";
+  if (code === "AI_TIMEOUT" || status === 408 || status === 504) return "The provider did not respond within the 12-second test window.";
   if (code === "AI_PROVIDER_UNAVAILABLE" || code === "AI_NETWORK_ERROR") return "The deployment could not reach the provider. Check network and endpoint configuration.";
   if (code === "AI_INVALID_REQUEST" || status === 400 || status === 404 || status === 422) return "The provider rejected the configured model or endpoint.";
   if (code === "AI_INVALID_RESPONSE") return "The provider responded, but its response could not be read.";
@@ -123,8 +123,8 @@ export async function POST(request: Request) {
     }, {
       task: "summarization",
       operationId: randomUUID(),
-      timeoutMs: 8_000,
-      deadlineAt: started + 8_500,
+      timeoutMs: 12_000,
+      deadlineAt: started + 13_000,
     });
     try {
       await circuitStore.record(provider, {
