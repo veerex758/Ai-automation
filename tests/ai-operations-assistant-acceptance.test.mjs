@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import failureExplanations from "../lib/workflows/failure-explanations.cjs";
+import { createDraftSavePayload } from "../lib/workflows/conversational-builder.cjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const generationRoute = read("../app/api/ai/generate-workflow/route.ts");
@@ -28,7 +29,16 @@ test("semantic clarification is bounded, inactive, and returned before credit co
 
 test("AI builder stores generated workflows only after explicit draft-save action", () => {
   assert.match(assistantPage, /async function persistDraft/);
-  assert.match(assistantPage, /status: "draft"/);
+  const savePayload = createDraftSavePayload({
+    name: "Acceptance draft",
+    description: "Test workflow",
+    definition: { version: 1, nodes: [] },
+    registrySteps: [{ id: "step-1", nodeId: "manual", operationId: "trigger", kind: "trigger", input: {} }],
+  });
+  assert.equal(savePayload.status, "draft");
+  assert.deepEqual(savePayload.registrySteps, [{ id: "step-1", nodeId: "manual", operationId: "trigger", kind: "trigger", input: {} }]);
+  assert.match(assistantPage, /async function saveDraft\(\)/);
+  assert.match(assistantPage, /const workflowId = await persistDraft\(\);/);
   assert.match(assistantPage, /function saveDraftAndConnect/);
   assert.match(assistantPage, /Save draft & edit workflow/);
   assert.match(assistantPage, /Save draft & connect/);
